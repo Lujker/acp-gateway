@@ -4,9 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#080f1c">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
   <title>ACP Gateway · Your agents in Telegram</title>
   <meta name="description" content="Run agents on your computers, approve requests from Telegram and return to saved answers. A self-hosted, open source gateway for one owner.">
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ACP Gateway">
   <meta property="og:title" content="ACP Gateway · Your agents in Telegram">
   <meta property="og:description" content="Send tasks to your PC from a private chat. Inspect approvals and retrieve saved results from your phone.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%237af4d1' d='M1 14Q1 1 14 1H26Q39 1 39 14V23Q39 36 26 36H14L3 40Q1 40 1 38Z'/%3E%3Cpath fill='none' stroke='%23080f1c' stroke-width='3.7' stroke-linecap='round' stroke-linejoin='round' d='M11 12l6 6-6 6m10 0h8'/%3E%3C/svg%3E">
@@ -147,6 +150,7 @@
     .step .n { font: 600 .9rem var(--mono); color: var(--mint); margin-right: 12px }
     .terminal { margin: 16px 0 10px; background: #07101f; border: 1px solid #30435f; border-radius: 16px }
     .terminal .row { padding: 5px 12px 5px 18px; background: #17243b; border-radius: 16px 16px 0 0; color: var(--soft); font-size: .82rem; font-weight: 600 }
+    .terminal .row, .demo-label, .language, .n { user-select: none }
     .copy { white-space: nowrap; padding: 6px 9px; background: transparent; color: var(--mint); font-size: .83rem }
     .copy .icon { width: 16px; height: 16px }
     pre { padding: 16px 18px 18px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; font-size: clamp(14px,1.23vw,16px) }
@@ -421,7 +425,7 @@
         <div class="kicker" data-ru="Первая установка">Quick start</div>
         <h2 id="setup-heading" data-ru="Подключите первый компьютер">Connect your first computer</h2>
         <p data-ru="Начните с одного владельца, сервера Ubuntu и ПК с Windows и Hermes Desktop. Для этого примера понадобится личный бот Telegram.">Start with one owner, an Ubuntu server and a Windows PC running Hermes Desktop. You’ll also need your own Telegram bot.</p>
-        <a href="https://github.com/Lujker/acp-gateway/blob/0b41261327eb58680338ea0721c599a5379dae51/docs/setup/self-install-pypi.ru.md" data-ru="Пошаговая инструкция →">Full walkthrough in Russian →</a>
+        <a href="https://github.com/Lujker/acp-gateway/blob/ff3504425ccbd47380688a5c5dd8471428f52c5d/docs/setup/self-install-pypi.ru.md" data-ru="Пошаговая инструкция →">Full walkthrough in Russian →</a>
       </div>
       <ol class="steps" role="list">
         <li class="step">
