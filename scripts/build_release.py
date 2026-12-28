@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import posixpath
 import re
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import tarfile
 import tempfile
 import tomllib
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 
@@ -65,6 +67,33 @@ def _source_tree(git, parent, commit, *, dirty):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)
     return source
+
+
+def _pin_source_links(source: Path, root: Path, commit: str) -> None:
+    """Keep bundled pages local. Link repository-only references to this exact revision."""
+    members = {p.relative_to(root).as_posix() for p in root.rglob("*")}
+    source_only = {
+        p.relative_to(source).as_posix() for p in source.rglob("*") if p.is_file()
+    } - members
+    base = f"https://github.com/Lujker/acp-gateway/blob/{commit}/"
+    links = re.compile(r"\]\(([^\s:?#()]+)(?=[#)])")
+
+    def rewrite(page: Path) -> None:
+        directory = page.parent.relative_to(root).as_posix()
+
+        def resolve(match):
+            target = posixpath.normpath(posixpath.join(directory, match[1]))
+            if target not in source_only:
+                return match[0]
+            return "](" + base + quote(target)
+
+        original = page.read_bytes().decode("utf-8")
+        updated = links.sub(resolve, original)
+        if updated != original:
+            page.write_bytes(updated.encode("utf-8"))
+
+    for page in root.rglob("*.md"):
+        rewrite(page)
 
 
 def build(destination: Path, image: str, *, include_image=False, allow_dirty=False) -> Path:
@@ -128,7 +157,10 @@ def build(destination: Path, image: str, *, include_image=False, allow_dirty=Fal
         compose = yaml.safe_load((deployment / "compose.yaml").read_text(encoding="utf-8"))
         compose["services"]["gateway"].pop("build")
         compose["services"]["gateway"]["image"] = "${ACPGW_IMAGE:-" + image + "}"
-        (deployment / "compose.yaml").write_text(yaml.safe_dump(compose, sort_keys=False))
+        (deployment / "compose.yaml").write_text(
+            yaml.safe_dump(compose, sort_keys=False), encoding="utf-8", newline="\n"
+        )
+        _pin_source_links(source, root, commit)
         if include_image:
             docker = shutil.which("docker")
             if docker is None:
@@ -149,7 +181,9 @@ def build(destination: Path, image: str, *, include_image=False, allow_dirty=Fal
                 },
                 indent=2,
             )
-            + "\n"
+            + "\n",
+            encoding="utf-8",
+            newline="\n",
         )
         package_files = sorted(root.glob("*.whl")) + sorted(root.glob("*.tar.gz"))
         for file in package_files:

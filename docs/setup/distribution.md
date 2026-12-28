@@ -33,6 +33,8 @@ and data paths. A direct reinstall can bypass the service lifecycle checks.
 
 A release bundle contains a wheel, source distribution, locked requirements,
 installer, documentation and an independent Docker deployment directory.
+The demo and included guides open locally. Links to files outside the bundle
+open the corresponding source revision on GitHub and require internet access.
 Download a reviewed `acpgw-VERSION-bundle.tar.gz` and `SHA256SUMS` from this
 repository's GitHub Release, verify the archive's checksum, then extract it.
 A release must actually be published before its download URL can be used.

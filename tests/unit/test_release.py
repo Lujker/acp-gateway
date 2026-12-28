@@ -130,6 +130,35 @@ def test_archive_omits_ignored_files_even_in_preview(checkout, monkeypatch, tmp_
         assert manifest["commit"] == checkout.sha and manifest["dirty"] is dirty
 
 
+def test_bundle_keeps_local_guides_and_pins_source_links_to_the_commit(
+    checkout, monkeypatch, tmp_path
+):
+    fake_build_tools(monkeypatch)
+    guide = checkout.root / "docs/setup/guide.md"
+    guide.write_text(
+        "[Главная](../../README.ru.md) [Release](../releases/1.0.0.md)\n"
+        "[Source](../../scripts/demo.py#intro) [Notes](../../road-notes.md)\n"
+        "[External](https://example.org/road-notes.md) [Heading](#overview)\n",
+        encoding="utf-8",
+    )
+    (checkout.root / "scripts/demo.py").write_text("# source only", encoding="utf-8")
+    (checkout.root / "road-notes.md").write_text("Notes", encoding="utf-8")
+    checkout.git("add", ".")
+    checkout.git("commit", "-m", "source references")
+    commit = checkout.git("rev-parse", "HEAD")
+    source = f"https://github.com/Lujker/acp-gateway/blob/{commit}"
+    archive = build_release.build(tmp_path / "out", "ghcr.io/lujker/acp-gateway:1.0.0")
+    with tarfile.open(archive) as tar:
+        assert "acpgw-1.0.0/scripts/demo.py" not in tar.getnames()
+        result = tar.extractfile("acpgw-1.0.0/docs/setup/guide.md").read().decode("utf-8")
+    assert result.splitlines() == [
+        "[Главная](../../README.ru.md) [Release](../releases/1.0.0.md)",
+        f"[Source]({source}/scripts/demo.py#intro) [Notes]({source}/road-notes.md)",
+        "[External](https://example.org/road-notes.md) [Heading](#overview)",
+    ]
+    assert checkout.git("status", "--porcelain") == ""
+
+
 def test_bundle_refuses_existing_destination(checkout, monkeypatch, tmp_path):
     fake_build_tools(monkeypatch)
     dest = tmp_path / "existing"
