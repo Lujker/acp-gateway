@@ -58,8 +58,12 @@ uv tool update-shell
    WSS для подключений ПК и добавьте свой Telegram ID в список доступа бота.
    Отдельно [создайте владельца](docs/setup/connector-pairing.md#dispatcher-owner-bootstrap)
    и запустите службу диспетчера.
-2. **На компьютере** запустите `acpgw connect`. Введите адрес сервера и ID
-   владельца. Сверьте номер запроса, компьютер и проверочное значение из
+2. **На компьютере** запустите `acpgw connect`. Введите ID владельца и
+   [адрес диспетчера](docs/setup/self-install-pypi.ru.md#подключение-по-домену).
+   Для стандартного пути на порту 443 достаточно домена, например `gw.example.net`.
+   Для другого пути укажите полный адрес, например `wss://gw.example.net/acpgw/connect`.
+   Открывать входящий порт на ПК не нужно.
+   Сверьте номер запроса, компьютер и проверочное значение из
    `/pairing` с [данными на экране ПК](docs/setup/connector-pairing.md#new-connector).
    Подтвердите подключение, настройте [Hermes](docs/setup/hermes-attach.md#interactive-setup-development)
    под той же учётной записью Windows и запустите коннектор.
