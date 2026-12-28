@@ -55,7 +55,10 @@ Open a new terminal and verify the installation with `acpgw version --json`.
    a WSS endpoint and add your Telegram ID to the bot allowlist. Explicitly
    [create the owner](docs/setup/connector-pairing.md#dispatcher-owner-bootstrap)
    and start the dispatcher service.
-2. **On the PC**, run `acpgw connect`. Enter the server address and owner ID.
+2. **On the PC**, run `acpgw connect`. Enter the owner ID and the dispatcher
+   address. Use your domain, such as `gw.example.net`, for the default route
+   on port 443. For a custom path, enter the full address, for example
+   `wss://gw.example.net/acpgw/connect`. The PC needs no inbound port.
    Compare the request ID, target and verification value in `/pairing`
    with the [local pairing screen](docs/setup/connector-pairing.md#new-connector)
    before approval. Configure [Hermes](docs/setup/hermes-attach.md#interactive-setup-development)
