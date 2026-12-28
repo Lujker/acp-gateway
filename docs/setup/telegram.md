@@ -1,10 +1,13 @@
 # Telegram channel
 
-Published 0.2.0 includes durable result delivery, status edits, inline controls,
-Markdown rendering, dialogue execution modes, **Computers** and **Jobs**.
+Start with [installation](self-install-pypi.ru.md) and
+[connector pairing](connector-pairing.md). For a missing reply, check
+`/jobs`, then `/delivery JOB_ID` and `/result JOB_ID` before sending another prompt.
 See [recovery and status configuration](telegram-recovery.md).
-Current working-branch recovery, button-driven renaming and actionable error
-cards are not published; see the [P2.5 journal](../items/telegram-recovery.ru.md).
+
+This guide covers the development branch. For the commands in stable 0.2.8,
+use the [versioned guide](https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram.md).
+P4.19 features require a newer build.
 
 Navigation buttons edit their panel; agent answers and approval cards remain
 separate messages. Job history and saved results belong to the requesting chat
@@ -421,7 +424,7 @@ identity; selection itself does not create another process.
 
 Managed Claude keeps a dedicated child per open dialogue. Managed Codex uses an
 app-server process per transport, which may serve several dialogues. After an
-answer, these processes can wait in the background; there is no idle timeout.
+answer, these processes can wait in the background. Stable 0.2.8 has no idle timeout.
 With Windows→WSL profiles, the processes run inside the configured distribution.
 `running_sessions: 0` means no active turns, not zero resident agent processes.
 A waiting process alone is not evidence of a hung turn.
@@ -429,8 +432,12 @@ A waiting process alone is not evidence of a hung turn.
 Use `/jobs` to inspect work and `/stop` to request cancellation of supported jobs
 in this Telegram chat. Cancellation ends a turn; it does not promise process
 termination. Stopping the connector service invokes cleanup of its owned agent
-processes; the gateway does not shut down the entire WSL distribution. Automatic
-idle cleanup and a process list are future [P4.19 work](../items/ops-improvements.ru.md).
+processes; the gateway does not shut down the entire WSL distribution.
+
+In [P4.19 development builds](../plans/p4.19-progress.ru.md), a connector
+can close an entire idle managed transport after 1,800 seconds by default.
+An active dialogue keeps its shared transport alive. Use `idle_timeout: 0`
+in the agent settings to disable cleanup.
 
 ### Dialogue actions on results
 
@@ -517,7 +524,7 @@ cleanup; its native integration tests have not run in this Linux environment.
 The prepared WSL path has not been validated on Windows. Frozen binary and live
 Telegram acceptance remain pending.
 
-## Updates (source development after 0.2.0)
+## Updates
 
 `/updates` shows versions; `/updates_check` explicitly checks the stable PyPI version.
 When updates are enabled locally and an independent companion is running, the panel
@@ -527,5 +534,5 @@ private chat receives a completion/unknown notification; reading status does not
 repeat installation. Older peers keep agent operation without update commands.
 
 See [the companion setup and recovery guide](remote-updates.md) for native uv services,
-Windows paths, Docker-host policy, immutable images and rollback boundaries. These
-changes are source development and have not been published in stable 0.2.0.
+Windows paths, Docker-host policy, immutable images and rollback boundaries.
+For a new installation, start with [update setup](updates-out-of-box.md).

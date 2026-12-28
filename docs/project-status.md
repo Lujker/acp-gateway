@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Roadmap and current queue](../road-map.md)
 
-Snapshot: **2026-10-27**. Stable was **0.2.8**, published to GitHub, PyPI and GHCR. The architecture direction changed on **2026-10-29**; deployments were not checked during that discussion. [Owner decisions](plans/p4.20-paperclip-direction.ru.md).
+Release snapshot: **2026-10-27**. Stable was **0.2.8**, published to GitHub, PyPI and GHCR. The architecture direction changed on **2026-10-29**; deployments were not checked during that discussion. [Owner decisions](plans/p4.20-paperclip-direction.ru.md).
 
 ## Versions and deployment
 
@@ -62,8 +62,13 @@ Switching agent or dialogue changes where subsequent messages go. It does not
 cancel the previous job or close its native process. Claude uses a dedicated
 child per dialogue; Codex uses an app-server process per transport, which can
 host multiple dialogues. Idle processes can remain alive, including inside WSL;
-there is no idle timeout today. `running_sessions: 0` counts active turns, not
+stable 0.2.8 has no idle timeout. `running_sessions: 0` counts active turns, not
 resident processes. [User-facing explanation](setup/telegram.md#switching-and-background-processes).
+
+In the [P4.19 development build](plans/p4.19-progress.ru.md), the connector
+can close a fully idle managed Codex or Claude transport after 30 minutes by
+default. Set `idle_timeout: 0` in the agent settings to disable this behavior.
+Individual Claude children on a busy transport are outside this policy.
 
 Registry updates require a supported uv install. Docker replacement needs a host
 companion and an allowed immutable image; editable Git updates remain manual.

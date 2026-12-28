@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACP Gateway · Your computers, one Telegram bot</title>
+<meta name="description" content="A self-hosted gateway for sending tasks to agents on your computers, reviewing approvals and retrieving results from Telegram.">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--ink:#f4f7ff;--muted:#a9b5c9;--mint:#78f3cc;--line:#293448}
+body{margin:0;background:#0a0f1a;color:var(--ink);font:17px/1.6 system-ui,sans-serif}
+main,header,footer{overflow-wrap:anywhere;width:min(1120px,90%);margin:auto}
+header,footer,nav,.brand,.links,.row{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+header,footer,.row{justify-content:space-between}
+header,footer{padding:25px 0;font-size:15px}
+.brand{font-size:20px;letter-spacing:-.7px;gap:10px;font-weight:750}
+.mark{width:30px;height:30px;border:6px solid var(--mint);border-radius:11px 11px 11px 2px;box-shadow:inset 0 0 0 4px #0a0f1a;background:var(--mint)}
+a{color:var(--mint);text-underline-offset:4px}
+nav a,.links a,footer a{text-decoration:none;font-weight:600}
+nav a{color:var(--ink)}
+a:hover{text-decoration:underline}
+:focus-visible{outline:3px solid #ffc882;outline-offset:5px}
+.hero,.setup{display:grid;grid-template-columns:1.12fr 1fr;gap:6%;align-items:center;padding:80px 0}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(38px,5.1vw,70px);line-height:1.04;letter-spacing:-.065em;margin:19px 0 24px}
+h1 span,.label,code{color:var(--mint)}
+p,footer{color:var(--muted)}
+.hero p{font-size:19px;max-width:45ch}
+.label,code,pre,.tag{font-family:ui-monospace,Consolas,monospace}
+.label,.tag{font-size:12px;letter-spacing:.11em;text-transform:uppercase;font-weight:bold}
+.links{margin-top:30px}
+.button{background:var(--mint);color:#08241e;padding:12px 21px;border-radius:10px}
+.demo{background:radial-gradient(ellipse at top right,#273858,transparent 70%),#111b2c;border:1px solid #394962;border-radius:24px;padding:26px;box-shadow:0 25px 80px #04081480}
+.row{gap:10px;font-weight:650}
+.tag{color:#c6d6f7;font-size:11px}
+.chat{border-block:1px solid #ffffff20;margin:20px 0;padding:24px 0;display:grid;gap:15px;font-size:16px}
+.bubble{padding:14px 18px;border-radius:16px 16px 16px 3px;background:#243149;width:fit-content;max-width:90%}
+.me{justify-self:end;background:#b9cdfd;color:#0c1a32;border-radius:16px 16px 3px}
+small{display:block;color:var(--mint);font-size:13px;font-weight:600;margin-bottom:4px}
+details{padding:12px 0;color:var(--muted)}
+summary{color:var(--ink);cursor:pointer;font-weight:600}
+details p{padding:10px 0 0;font-size:16px!important}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:4%;padding:44px 0}
+.steps,.setup,footer{border-top:1px solid var(--line)}
+h3{font-size:21px;letter-spacing:-.03em;margin:10px 0}
+h2{font-size:38px;letter-spacing:-.05em;line-height:1.15;margin-bottom:16px}
+.setup{align-items:start;padding:56px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;padding:18px;border:1px solid var(--line);border-radius:12px;background:#101929;color:var(--mint)}
+.support{color:#ffb5ce}
+@media(max-width:850px){
+.hero,.steps,.setup{grid-template-columns:1fr;gap:32px;padding:38px 0}
+header,nav,footer{gap:16px}
+.demo{padding:18px}
+h1{font-size:clamp(36px,10vw,62px)}
+nav{font-size:14px;gap:12px}
+.hero p{font-size:17px}
+.links{gap:16px;font-size:16px}
+}
+</style>
+</head>
+<body>
+<header>
+<div class="brand"><span class="mark"></span>ACP Gateway</div>
+<nav aria-label="Main"><a href="#setup">Install</a><a href="https://github.com/Lujker/acp-gateway/tree/main/docs">Docs</a><a href="https://github.com/Lujker/acp-gateway">GitHub ↗</a><a class="support" href="https://web.tribute.tg/d/WsB">♥ Support</a></nav>
+</header>
+<main>
+<section class="hero">
+<div>
+<div class="label">Self-hosted · MIT · v0.2.8</div>
+<h1>Your agents.<br><span>One bot.</span></h1>
+<p>Send a task to your PC from Telegram, review approval requests and get the answer on your phone. The agent runs where your files live.</p>
+<div class="links"><a class="button" href="#setup">Get started ↓</a><a href="https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram.md">Bot commands ↗</a></div>
+</div>
+<div class="demo">
+<div class="row"><span>Telegram · Home PC</span><span class="tag">Example chat</span></div>
+<div class="chat">
+<div class="bubble me">Which test failed in the last run?</div>
+<div class="bubble"><small>Hermes · Approval requested</small>Read the local test report?</div>
+<div class="bubble me">Approved once</div>
+<div class="bubble"><small>Hermes · Home PC</small>One test failed. The export contains two header rows instead of one.</div>
+</div>
+<details><summary>What if I miss the reply?</summary><p>Find the task in <code>/jobs</code>. Use <code>/delivery JOB_ID</code> to check delivery or <code>/result JOB_ID</code> to read the saved answer without running the task again.</p></details>
+</div>
+</section>
+<section class="steps" aria-label="How it works">
+<div><span class="label">01 / Dispatcher</span><h3>Host your gateway</h3><p>Run one dispatcher on a server you control. It routes requests and stores dialogue history and results.</p></div>
+<div><span class="label">02 / Connector</span><h3>Pair each computer</h3><p>Each connector opens an outbound connection. Choose a computer and an agent in <code>/computers</code>.</p></div>
+<div><span class="label">03 / Dialogue</span><h3>Pick up the thread</h3><p>Start with <code>/new</code> or return with <code>/switch ID</code>. Check active tasks in <code>/jobs active</code>.</p></div>
+</section>
+<section class="setup" id="setup">
+<div><h2>Start with one PC</h2>
+<p>Install <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a> on both hosts. Run these commands on each, then reopen the terminal if needed.</p>
+<pre>uv tool install --python 3.12 "acp-gateway==0.2.8"
+uv tool update-shell</pre>
+<p>Run <code>acpgw setup</code> on the dispatcher first. After configuring the owner and Telegram, use <code>acpgw connect</code> on your PC.</p>
+<div class="links"><a href="https://github.com/Lujker/acp-gateway/blob/main/docs/setup/self-install-pypi.ru.md">Setup guide (RU) ↗</a><a href="https://github.com/Lujker/acp-gateway/blob/main/docs/setup/connector-pairing.md">Pairing (EN) ↗</a></div>
+</div>
+<div><h2>Before you connect</h2>
+<details open><summary>Which agents can I use?</summary><p>Start with Hermes Desktop. Managed Codex and Claude Code are experimental. See <a href="https://github.com/Lujker/acp-gateway/blob/main/docs/project-status.md">support and limitations</a>.</p></details>
+<details><summary>Who has access?</summary><p>Designed for one owner. Restrict the bot to your Telegram ID and keep the owner API on loopback. Agents have local permissions. Review approval requests carefully.</p></details>
+<details><summary>Can I use a terminal instead?</summary><p>Yes. The CLI can handle approvals too. MCP clients can submit tasks and retrieve results, but human approvals require Telegram or CLI.</p></details>
+</div>
+</section>
+</main>
+<footer><span>ACP Gateway · MIT license</span><a href="https://github.com/Lujker/acp-gateway/releases">Releases ↗</a><a class="support" href="https://web.tribute.tg/d/WsB">♥ Support development via Tribute</a></footer>
+</body>
+</html>
