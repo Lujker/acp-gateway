@@ -24,15 +24,26 @@ if TYPE_CHECKING:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="acpgw",
-        description="ACP Gateway: route conversations to ACP agents with human approvals.",
-        epilog="Getting started: acpgw setup (interactive) → acpgw start. "
-        "Use acpgw setup --non-interactive to create templates for automation. "
-        "Use acpgw <command> --help for details.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "ACP Gateway routes conversations to agents with human approvals.\n\n"
+            "First steps\n"
+            "  acpgw setup      Configure the gateway in a terminal\n"
+            "  acpgw connect    Pair this computer with a dispatcher\n"
+            "  acpgw doctor     Check the configuration\n"
+            "  acpgw start      Run the configured role"
+        ),
+        epilog=(
+            "Use acpgw COMMAND --help for options and acpgw menu for the console.\n"
+            "Use acpgw setup --non-interactive to create configuration templates."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"acpgw {__version__}")
     parser.add_argument("--config", type=Path, help="path to config.yaml")
     parser.add_argument("--env-file", type=Path, help="path to the .env file with secrets")
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(
+        title="commands", dest="command", metavar="COMMAND", required=True
+    )
 
     version = commands.add_parser("version", help="show version and installation manager")
     version.add_argument("--json", action="store_true")

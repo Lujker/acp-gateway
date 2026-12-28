@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import textwrap
@@ -34,6 +35,35 @@ def test_entrypoint_does_not_map_extensions_needed_by_windows_maintenance():
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_help_is_readable_in_a_redirected_windows_terminal():
+    result = subprocess.run(
+        [sys.executable, "-m", "acp_gateway", "--help"],
+        env={**os.environ, "PYTHONIOENCODING": "cp1251", "COLUMNS": "80", "NO_COLOR": "1"},
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    help_text = result.stdout.decode("cp1251")
+    assert max(map(len, help_text.splitlines())) <= 80
+    assert "acpgw setup" in help_text and "acpgw start" in help_text
+    assert "acpgw connect" in help_text and "acpgw doctor" in help_text
+
+
+def test_nested_help_has_no_unencodable_characters_or_hidden_worker_commands():
+    from acp_gateway.cli.main import _build_parser
+
+    def inspect_help(parser):
+        help_text = parser.format_help()
+        help_text.encode("cp1251")
+        assert "__shell-worker" not in help_text and "__shell-supervisor" not in help_text
+        for action in parser._actions:
+            if isinstance(action.choices, dict):
+                for subcommand in action.choices.values():
+                    inspect_help(subcommand)
+
+    inspect_help(_build_parser())
 
 
 def test_version(capsys):
