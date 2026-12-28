@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="en" id="top">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080f1c">
+  <title>ACP Gateway · Your agents in Telegram</title>
+  <meta name="description" content="Run agents on your computers, approve requests from Telegram and return to saved answers. A self-hosted, open source gateway for one owner.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="ACP Gateway · Your agents in Telegram">
+  <meta property="og:description" content="Send tasks to your PC from a private chat. Inspect approvals and retrieve saved results from your phone.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%237af4d1' d='M1 14Q1 1 14 1H26Q39 1 39 14V23Q39 36 26 36H14L3 40Q1 40 1 38Z'/%3E%3Cpath fill='none' stroke='%23080f1c' stroke-width='3.7' stroke-linecap='round' stroke-linejoin='round' d='M11 12l6 6-6 6m10 0h8'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080f1c;
+      --fg: #f3f7ff;
+      --soft: #b1bed3;
+      --mint: #78f3cc;
+      --blue: #a9c7ff;
+      --pink: #ffb4ca;
+      --line: #273448;
+      --mono: ui-monospace, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+      font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: var(--fg);
+      background: var(--bg);
+      scroll-padding-top: 20px;
+    }
+    * { box-sizing: border-box }
+    body, h1, h2, h3, p, pre, figure { margin: 0 }
+    body {
+      background:
+        radial-gradient(ellipse 730px 640px at 75% 290px, #152e468f, transparent 90%),
+        radial-gradient(ellipse 420px 480px at 10% 1260px, #0d253ca8, transparent);
+      overflow-wrap: anywhere;
+    }
+    [hidden], .js-only { display: none !important }
+    .js .js-only:not([hidden]) { display: inline-flex !important }
+    .wrap { width: min(1120px, 90%); margin-inline: auto }
+    a { color: var(--mint); text-underline-offset: .24em; text-decoration-thickness: 1px }
+    a:hover { color: #fff }
+    a, button { -webkit-tap-highlight-color: transparent; touch-action: manipulation }
+    button, summary { cursor: pointer }
+    button { font: inherit; background: none; color: inherit; padding: 0; border: 0 }
+    :focus-visible { outline: 3px solid #ffdc92; outline-offset: 5px }
+    .skip { position: absolute; top: -99px; padding: 10px 24px; background: var(--bg); z-index: 4 }
+    .skip:focus { top: 8px; left: 8px }
+    svg { display: block; flex-shrink: 0 }
+    .icon { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+    .inline, .row, nav, .brand, .btn, .links, .badge, .eyebrow, .support, .chat-head {
+      display: flex; align-items: center; gap: .55rem;
+    }
+    .row { justify-content: space-between }
+    header { min-height: 92px }
+    header a, .brand, .btn, .badge, .support, .links a { text-decoration: none }
+    .brand { font-size: 21px; font-weight: 760; letter-spacing: -.8px; color: var(--fg); white-space: nowrap; gap: 11px }
+    .mark { width: 34px; height: 34px; color: var(--mint) }
+    nav { gap: clamp(14px, 2.2vw, 36px); font-weight: 580; font-size: .94rem }
+    nav a { color: #d3dded; min-height: 42px; display: inline-flex; align-items: center; gap: 5px }
+    nav a:hover, .links .text-link:hover { color: var(--mint) }
+    nav .icon { width: 16px; height: 16px }
+    .support { color: var(--pink); font-weight: 640; gap: 7px }
+    .language { padding: 3px; border-radius: 12px; border: 1px solid #303d50; gap: 2px }
+    .language button { color: var(--soft); padding: 6px 10px; font-size: .8rem; font-weight: 680; border-radius: 8px }
+    .language [aria-pressed=true] { color: var(--fg); background: #27364d }
+    .hero {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .91fr);
+      gap: 6%; align-items: center; padding: clamp(52px, 6vw, 88px) 0 clamp(58px, 7vw, 98px);
+    }
+    .eyebrow { font: 600 .77rem/1.6 var(--mono); color: var(--soft); gap: 14px; letter-spacing: .07em; text-transform: uppercase; flex-wrap: wrap }
+    .badge { color: var(--mint); font-weight: 700; font-size: .82rem; text-transform: none; letter-spacing: .02em; background: #0c2628; border: 1px solid #1c504b; padding: 4px 11px; border-radius: 30px }
+    .dot { width: 7px; height: 7px; background: var(--mint); border-radius: 50%; box-shadow: 0 0 12px #63e3b777 }
+    h1 { font-size: clamp(48px, 5.78vw, 74px); line-height: 1.07; letter-spacing: -.067em; font-weight: 770; margin: 24px 0 }
+    h1 span { display: block }
+    .accent { color: var(--mint) }
+    @supports (background-clip: text) {
+      .accent { background: linear-gradient(104deg, var(--mint) 20%, #7adefd 98%); background-clip: text; color: transparent }
+    }
+    .intro { text-wrap: pretty; font-size: clamp(17px, 1.44vw, 20px); line-height: 1.6; color: var(--soft); max-width: 49ch }
+    .links { flex-wrap: wrap; gap: 14px 26px; font-weight: 650; margin-top: 30px }
+    .btn { border-radius: 14px; justify-content: center; background: var(--mint); padding: 14px 21px; font-size: 1rem; color: #06241e; font-weight: 720; gap: 14px }
+    .btn:hover { color: #05221c; background: #a2f9df }
+    .links .text-link { color: #d8e6fa; min-height: 44px }
+    .text-link .icon { width: 16px; height: 16px }
+    .demo { position: relative; min-width: 0; isolation: isolate; margin: 0 10px }
+    .routes {
+      position: absolute; z-index: -1; width: 126%; height: 120%;
+      top: -10%; left: -13%; color: #3e7994; pointer-events: none;
+    }
+    .chat {
+      background: linear-gradient(155deg,#192b43f5,#0e1b30f9 68%);
+      border: 1px solid #39536d; border-radius: 26px; box-shadow: 0 24px 80px #02081488, inset 0 1px 0 #ffffff0f;
+      padding: 0 24px; position: relative;
+    }
+    .chat-head { padding: 19px 0; gap: 13px; border-bottom: 1px solid #34445a }
+    .avatar { display: grid; place-items: center; border-radius: 50%; background: linear-gradient(165deg,#7bf3d0,#64cdec); width: 42px; height: 42px; color: #0b2433; flex-shrink: 0 }
+    .avatar .icon { width: 24px; height: 24px; stroke-width: 2.3 }
+    .chat-head strong { display: block; line-height: 1.4; letter-spacing: -.02em }
+    .chat small { font-size: .8rem; display: block; color: var(--soft); line-height: 1.45 }
+    .demo-label { margin-left: auto; white-space: nowrap; flex-shrink: 0; font: bold .71rem var(--mono); letter-spacing: .12em; color: #b8ceff; background: #223b5c; border-radius: 7px; padding: 5px 9px }
+    .transcript { font-size: .96rem; line-height: 1.5; padding: 22px 0; min-height: 280px }
+    .bubble { width: fit-content; max-width: 90%; border-radius: 17px 17px 17px 4px; background: #233650; padding: 12px 16px; margin-top: 14px }
+    .out { margin: 0 0 0 auto; border-radius: 17px 17px 4px 17px; color: #101d35; background: #b9d1ff }
+    .bubble small { color: var(--mint); font-weight: 660; margin-bottom: 4px }
+    .bubble code { overflow-wrap: anywhere; color: #d0e0ff; font-size: .84rem }
+    .bubble .no { color: var(--pink) }
+    .decision { gap: 10px; margin-top: 12px; max-width: 100%; flex-wrap: wrap }
+    .decision button, .copy, .reset {
+      border-radius: 11px; font-weight: 630; font-size: .9rem; min-height: 44px; padding: 9px 16px;
+      color: var(--blue); background: #243c59; justify-content: center;
+    }
+    .decision button:first-child { color: var(--mint); background: #123e3e }
+    .decision .icon { width: 17px; height: 17px; stroke-width: 2 }
+    .decision button:hover, .reset:hover, .copy:hover { background: #304b67; color: white }
+    .demo-foot { border-top: 1px solid #2d4056; min-height: 67px; gap: 7px }
+    .demo-foot .icon { width: 16px; height: 16px }
+    .demo-foot small { font-size: .77rem }
+    .reset { color: #c1d9fe; background: transparent; padding: 8px; font-size: .82rem; flex-shrink: 0 }
+    .demo-foot .inline { gap: 6px }
+    .demo-foot > .inline { color: var(--soft) }
+    .pop { position: absolute; z-index: 1; background: #162e43; box-shadow: 0 15px 40px #020b1a66; border: 1px solid #3c6179; border-radius: 18px; padding: 14px; pointer-events: none }
+    .pop .icon { width: 26px; height: 26px; stroke-width: 1.7 }
+    .pop.send { right: -39px; top: 98px; color: #8adfff; transform: rotate(9deg) }
+    .pop.term { left: -38px; bottom: 76px; color: var(--mint); transform: rotate(-8deg) }
+    .route-list { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6%; padding: 54px 0 64px; border-block: 1px solid var(--line) }
+    .route-list article { min-width: 0 }
+    .route-heading { gap: 14px; margin-bottom: 16px }
+    .route-heading span { font: bold .76rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--blue) }
+    .route-heading .icon { width: 26px; height: 26px; color: var(--mint) }
+    .route-list article:not(:last-child) .route-heading::after { content: ""; flex: 1; border-top: 1px dashed #385570; margin-left: 6px }
+    h1, h2, h3, summary { text-wrap: balance }
+    h2 { font-size: clamp(32px,3.8vw,48px); line-height: 1.12; letter-spacing: -.05em; font-weight: 730 }
+    h3 { font-size: 1.27rem; letter-spacing: -.032em; line-height: 1.4 }
+    p { color: var(--soft) }
+    article p { margin-top: 8px }
+    code { font: .9em/1.5 var(--mono); color: var(--mint) }
+    .guide, .questions { display: grid; gap: 8%; grid-template-columns: minmax(0,.82fr) minmax(0,1.18fr); align-items: start; padding: 82px 0 }
+    .kicker { font: bold .81rem/1.5 var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--mint); margin-bottom: 16px }
+    .lead p { margin: 18px 0 0; max-width: 46ch }
+    .lead a { display: inline-block; margin-top: 18px; font-weight: 620 }
+    .steps { margin: 0; padding: 0; list-style: none }
+    .step p.notice { font-weight: 580; font-size: .88rem; color: var(--mint); margin: 0 }
+    .step { padding: 20px 0; border-bottom: 1px solid var(--line) }
+    .step:first-child { padding-top: 0 }
+    .step:last-child { padding-bottom: 0; border: none }
+    .step p { margin-top: 7px }
+    .step .n { font: 600 .9rem var(--mono); color: var(--mint); margin-right: 12px }
+    .terminal { margin: 16px 0 10px; background: #07101f; border: 1px solid #30435f; border-radius: 16px }
+    .terminal .row { padding: 5px 12px 5px 18px; background: #17243b; border-radius: 16px 16px 0 0; color: var(--soft); font-size: .82rem; font-weight: 600 }
+    .copy { white-space: nowrap; padding: 6px 9px; background: transparent; color: var(--mint); font-size: .83rem }
+    .copy .icon { width: 16px; height: 16px }
+    pre { padding: 16px 18px 18px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; font-size: clamp(14px,1.23vw,16px) }
+    .questions { border-top: 1px solid var(--line) }
+    details { border-bottom: 1px solid var(--line) }
+    summary { font-size: 1.08rem; line-height: 1.4; letter-spacing: -.015em; font-weight: 650; display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 19px 0; list-style: none }
+    summary::-webkit-details-marker { display: none }
+    summary::after { content: "+"; color: var(--mint); font: 1.45rem var(--mono) }
+    details[open] summary::after { content: "−" }
+    summary:hover { color: var(--mint) }
+    details p { padding-bottom: 19px }
+    .faq details:first-child summary { padding-top: 0 }
+    footer { border-top: 1px solid var(--line); padding: 32px 0 42px; font-size: .92rem }
+    footer .inline { flex-wrap: wrap; gap: 16px 24px }
+    footer a { color: var(--soft); text-decoration: none }
+    footer .brand { font-size: 1.05rem }
+    footer .mark { width: 25px; height: 25px }
+    @media (prefers-reduced-motion: no-preference) {
+      :root { scroll-behavior: smooth }
+      a, button { transition: background-color .18s, color .18s, transform .18s }
+      .btn:hover { transform: translateY(-2px) }
+      .reply:not([hidden]) { animation: arrive .22s ease-out }
+      @keyframes arrive { from { opacity: 0; transform: translateY(5px) } }
+    }
+    @media (forced-colors: active) {
+      .accent { color: CanvasText }
+      .btn, button, .bubble, .chat { border: 1px solid CanvasText }
+    }
+    @media (max-width: 1160px) {
+      .routes { width: 118%; left: -9% }
+      .demo { margin: 0 }
+      .pop { padding: 10px; border-radius: 14px }
+      .pop.term { left: -32px }
+      .pop.send { right: -33px }
+      .chat { padding: 0 21px }
+      .hero { gap: 5% }
+      .guide, .questions { gap: 5%; grid-template-columns: minmax(0,.76fr) minmax(0,1.24fr) }
+      .transcript { min-height: 306px }
+    }
+    @media (max-width: 940px) {
+      .hero { padding-block: 48px 66px; grid-template-columns: minmax(0,1fr); gap: 52px }
+      .headline { max-width: 610px; margin-inline: auto; text-align: center }
+      .eyebrow, .links { justify-content: center }
+      h1 { font-size: clamp(46px,8.5vw,70px) }
+      .intro { margin-inline: auto; font-size: 18px }
+      .demo { width: min(94%,500px); margin-inline: auto }
+      .pop { padding: 14px }
+      .pop.send { right: -40px }
+      .pop.term { left: -40px }
+      .transcript { min-height: 282px }
+      .guide, .questions { grid-template-columns: minmax(0,1fr); padding: 60px 0; gap: 38px }
+      .lead p, .guide ol { max-width: 62ch }
+      .route-list { gap: 4% }
+      .route-heading { gap: 10px }
+      .route-heading span { font-size: .73rem; letter-spacing: .03em }
+      .route-list article:not(:last-child) .route-heading::after { display: none }
+      nav { gap: 16px }
+      nav a { font-size: .88rem }
+      nav .icon { display: none }
+      footer { flex-wrap: wrap }
+    }
+    @media (max-width: 720px) {
+      header { min-height: 76px }
+      header .brand { font-size: 18px; gap: 8px }
+      header .mark { width: 29px; height: 29px }
+      nav .optional { display: none }
+      .route-list { grid-template-columns: 1fr; gap: 28px; padding-block: 40px }
+      .route-heading { margin-bottom: 10px }
+      .route-list article p { max-width: 52ch; margin-top: 5px }
+      .hero { padding-block: 36px 46px; gap: 44px }
+      .routes { width: 112%; left: -6% }
+      .pop { padding: 9px; border-radius: 14px }
+      .pop.term { left: -26px }
+      .pop.send { right: -26px }
+      .pop .icon { width: 20px; height: 20px }
+      .language button { font-size: .78rem; min-width: 36px; min-height: 34px; padding: 4px }
+      footer.row { align-items: flex-start; gap: 20px; flex-direction: column }
+      footer .inline { gap: 14px 22px }
+      .guide, .questions { gap: 30px; padding: 46px 0 }
+      .demo-foot { min-height: 58px }
+    }
+    @media (max-width: 520px) {
+      .wrap { width: calc(100% - 36px) }
+      h1 { font-size: clamp(35px, 11vw, 56px); margin: 18px 0 }
+      :lang(ru) h1 { font-size: clamp(34px,10.6vw,54px) }
+      .headline { text-align: left }
+      .eyebrow { font-size: .7rem; gap: 10px; letter-spacing: .05em }
+      .eyebrow, .links { justify-content: flex-start }
+      .intro { font-size: 1rem; line-height: 1.55 }
+      .links { margin-top: 22px; gap: 9px 17px }
+      .links a { font-size: .9rem }
+      .btn { padding: 13px 15px; gap: 8px }
+      .text-link { gap: 4px }
+      .demo { width: 100% }
+      .chat { border-radius: 20px; padding: 0 16px }
+      .routes { width: 106%; left: -3%; top: -6%; height: 112% }
+      .pop { display: none }
+      .chat-head { padding: 16px 0; gap: 10px }
+      .avatar { width: 36px; height: 36px }
+      .avatar .icon { width: 20px; height: 20px }
+      .transcript { font-size: .9rem; min-height: 279px; padding-block: 18px }
+      .bubble { padding: 11px 13px; max-width: 96% }
+      .decision { gap: 7px }
+      .decision button { font-size: .83rem; padding: 8px 12px; gap: 5px }
+      .demo-foot small { font-size: .71rem }
+      .reset { font-size: .76rem; padding-inline: 5px }
+      header nav { gap: 13px }
+      header nav .support { font-size: 0; gap: 0 }
+      header nav .support .icon { display: block; width: 21px; height: 21px }
+      h3 { font-size: 1.18rem }
+      pre { padding-inline: 13px }
+      .terminal .row { padding-inline: 13px 4px }
+      .terminal code { font-size: .95em }
+      .step .n { margin-right: 9px }
+    }
+    @media (max-width: 365px) {
+      .language { padding: 2px }
+      .demo-label { padding-inline: 6px; font-size: .64rem }
+      .chat-head { gap: 8px }
+      .chat-head small { font-size: .75rem }
+      .terminal .row { font-size: .75rem; gap: 3px }
+      .copy { padding-inline: 7px; font-size: .75rem; gap: 6px }
+      .step h3 { font-size: 1.09rem }
+      header .brand { font-size: 16px; gap: 6px }
+      header nav { gap: 7px }
+      header .mark { width: 25px; height: 25px }
+      .language button { min-width: 31px }
+      .decision .icon { display: none }
+      .demo-foot > .inline .icon { display: none }
+      .links a { font-size: .85rem }
+      .btn { padding-inline: 13px }
+      .text-link .icon { display: none }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="logo" viewBox="0 0 40 40">
+      <path fill="currentColor" d="M1 14Q1 1 14 1H26Q39 1 39 14V23Q39 36 26 36H14L3 40Q1 40 1 38Z"/>
+      <path fill="none" stroke="#080f1c" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round" d="M11 12l6 6-6 6m10 0h8"/>
+    </symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></symbol>
+    <symbol id="heart" viewBox="0 0 24 24"><path d="M20 5c-2-2-5.5-2-8 1.3C9.5 3 6 3 4 5c-3 3-2.2 7.5 1 10.5L12 21l7-5.5c3.2-3 4-7.5 1-10.5Z"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="m3 10 18-7-7 18-3-8-8-3Zm8 3L21 3"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
+    <symbol id="ok" viewBox="0 0 24 24"><path d="m4 13 5 5L20 6"/></symbol>
+    <symbol id="no" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M4 5v6h6M4 11a8 8 0 1 1 2 7"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5l8-3Zm-3 9 2 2 4-4"/></symbol>
+    <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.2M7 17.5h.2"/></symbol>
+    <symbol id="laptop" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="13" rx="2"/><path d="M2 19h20M9 8l2 2-2 2m4 0h2"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></symbol>
+  </svg>
+  <a class="skip" href="#content" data-ru="К содержанию">Skip to content</a>
+  <header class="row wrap">
+    <a class="brand" href="#top"><svg class="mark" aria-hidden="true"><use href="#logo"/></svg>ACP Gateway</a>
+    <nav aria-label="Navigation" data-aria-ru="Навигация">
+      <a class="optional" href="#setup" data-ru="Установка">Install</a>
+      <a class="optional" href="https://github.com/Lujker/acp-gateway/tree/main/docs" data-ru="Инструкции">Docs</a>
+      <a class="optional" href="https://github.com/Lujker/acp-gateway">GitHub<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      <a class="support" href="https://web.tribute.tg/d/WsB"><svg class="icon" aria-hidden="true"><use href="#heart"/></svg><span data-ru="Поддержать">Support</span></a>
+      <div class="language js-only" role="group" aria-label="Language" data-aria-ru="Язык">
+        <button type="button" lang="en" aria-label="English" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" lang="ru" aria-label="Русский" data-lang="ru" aria-pressed="false">RU</button>
+      </div>
+    </nav>
+  </header>
+  <main class="wrap" id="content">
+    <section class="hero" aria-labelledby="headline">
+      <div class="headline">
+        <div class="eyebrow">
+          <a class="badge" href="https://github.com/Lujker/acp-gateway/releases/tag/v0.2.8"><span class="dot"></span>v0.2.8</a>
+          <span data-ru="Свой сервер · MIT">Self-hosted · MIT</span>
+        </div>
+        <h1 id="headline"><span data-ru="Ваши агенты">Your agents.</span> <span class="accent" data-ru="в Telegram.">In Telegram.</span></h1>
+        <p class="intro" data-ru="Ставьте задачи, проверяйте запросы доступа и читайте ответы с телефона. Агент работает на вашем компьютере.">Send tasks to your computer, approve requests and read results from your phone. The agent runs where your files live.</p>
+        <div class="links">
+          <a class="btn" href="#setup"><span data-ru="Начать">Get started</span><svg class="icon" aria-hidden="true"><use href="#down"/></svg></a>
+          <a class="text-link inline" href="https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram.md"><span data-ru="Команды бота">Bot commands</span><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+      </div>
+      <section class="demo" aria-label="Interactive example" data-aria-ru="Интерактивный пример">
+        <svg class="routes" viewBox="0 0 580 550" preserveAspectRatio="none" fill="none" aria-hidden="true">
+          <defs>
+            <pattern id="grid" width="17" height="17" patternUnits="userSpaceOnUse">
+              <circle cx="2" cy="2" r="1" fill="#487392" opacity=".55"/>
+            </pattern>
+          </defs>
+          <rect x="4" y="5" width="572" height="540" rx="74" fill="url(#grid)"/>
+          <path stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 7" d="M92 80V43q0-24 24-24h312q26 0 26 26v14m32 98h54q19 0 19 20v156q0 24-21 24h-36m-405-188H54q-35 0-35 35v166q0 34 31 34h40m43 52v51q0 24 24 24h294q21 0 21-26v-31"/>
+          <g fill="#78f3cc">
+            <circle cx="226" cy="19" r="4"/><circle cx="19" cy="300" r="3"/>
+            <circle cx="559" cy="244" r="3"/><circle cx="355" cy="531" r="4"/>
+          </g>
+        </svg>
+        <span class="pop send" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#send"/></svg></span>
+        <span class="pop term" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg></span>
+        <div class="chat">
+          <div class="chat-head">
+            <span class="avatar"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg></span>
+            <div>
+              <strong>Hermes</strong>
+              <small data-ru="Домашний ПК · проект Shop">Home PC · Shop project</small>
+            </div>
+            <span class="demo-label" data-ru="ПРИМЕР">DEMO</span>
+          </div>
+          <div class="transcript">
+            <div class="bubble out" data-ru="Какой тест упал в последней сборке?">Which test failed in the last build?</div>
+            <div aria-live="polite" aria-atomic="true">
+              <div data-view="request">
+                <div class="bubble">
+                  <small data-ru="Запрос доступа">Approval requested</small>
+                  <span data-ru="Разрешить чтение отчёта о тестах?">Allow me to read the test report?</span><br>
+                  <code>reports/pytest.xml</code>
+                </div>
+                <div class="decision inline js-only">
+                  <button class="inline" type="button" data-scene="allowed"><svg class="icon" aria-hidden="true"><use href="#ok"/></svg><span data-ru="Разрешить">Allow once</span></button>
+                  <button class="inline" type="button" data-scene="denied"><svg class="icon" aria-hidden="true"><use href="#no"/></svg><span data-ru="Отклонить">Deny</span></button>
+                </div>
+                <noscript><div class="bubble">You decide whether the agent can read this file.</div></noscript>
+              </div>
+              <div class="reply" data-view="allowed" hidden>
+                <div class="bubble">
+                  <small data-ru="Разрешено один раз · задача 42">Allowed once · Job 42</small>
+                  <code>test_checkout</code><span data-ru=" не прошёл. Сервер не ответил за 5 секунд. Остальные 63 теста прошли."> failed. The server timed out after 5 seconds. The other 63 tests passed.</span>
+                </div>
+                <div class="decision inline">
+                  <button class="inline" type="button" data-scene="saved"><span data-ru="Открыть сохранённый ответ">View saved result</span><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+                </div>
+              </div>
+              <div class="reply" data-view="denied" hidden>
+                <div class="bubble" tabindex="-1">
+                  <small class="no" data-ru="Доступ запрещён">Access denied</small>
+                  <span data-ru="Я не открывал файл. Можете прислать нужную часть отчёта в чат.">I left the file unopened. You can paste the relevant part of the report here.</span>
+                </div>
+              </div>
+              <div class="reply" data-view="saved" hidden>
+                <div class="bubble" tabindex="-1">
+                  <small data-ru="Сохранённый ответ · /result 42">Saved answer · /result 42</small>
+                  <code>test_checkout</code><span data-ru=" не прошёл. Сервер не ответил за 5 секунд. Остальные 63 теста прошли."> failed. The server timed out after 5 seconds. The other 63 tests passed.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="demo-foot row">
+            <div class="inline"><svg class="icon" aria-hidden="true"><use href="#shield"/></svg><small data-ru="Пример без связи с ботом">Offline example · No bot connected</small></div>
+            <button type="button" class="reset js-only inline" data-scene="request" hidden><svg class="icon" aria-hidden="true"><use href="#refresh"/></svg><span data-ru="Сначала">Reset</span></button>
+          </div>
+        </div>
+      </section>
+    </section>
+    <section class="route-list" aria-label="How it works" data-aria-ru="Как это работает">
+      <article>
+        <div class="route-heading inline"><svg class="icon" aria-hidden="true"><use href="#send"/></svg><span>01 / Telegram</span></div>
+        <h3 data-ru="Вы ставите задачу">Send a task</h3>
+        <p data-ru="В личном чате с ботом выберите компьютер, агента и диалог. Проверяйте запросы доступа прямо с телефона.">Pick a computer, agent and dialogue in a private bot chat. Review permission requests on your phone.</p>
+      </article>
+      <article>
+        <div class="route-heading inline"><svg class="icon" aria-hidden="true"><use href="#server"/></svg><span data-ru="02 / Диспетчер">02 / Dispatcher</span></div>
+        <h3 data-ru="Сервер хранит ответы">Keep the conversation</h3>
+        <p data-ru="Диспетчер на вашем сервере хранит историю и результаты. Пропустили уведомление? Откройте сохранённый ответ.">Your server keeps the job history and results. If a notification goes missing, retrieve the saved answer.</p>
+      </article>
+      <article>
+        <div class="route-heading inline"><svg class="icon" aria-hidden="true"><use href="#laptop"/></svg><span data-ru="03 / Коннектор">03 / Connector</span></div>
+        <h3 data-ru="Агент работает на ПК">Work on your PC</h3>
+        <p data-ru="Коннектор сам подключается к серверу. Агент получает доступ к проекту в пределах прав, заданных на компьютере.">The connector opens an outbound connection to your server. The agent uses your local tools and permissions.</p>
+      </article>
+    </section>
+    <section class="guide" id="setup" aria-labelledby="setup-heading">
+      <div class="lead">
+        <div class="kicker" data-ru="Первая установка">Quick start</div>
+        <h2 id="setup-heading" data-ru="Подключите первый компьютер">Connect your first computer</h2>
+        <p data-ru="Начните с одного владельца, сервера Ubuntu и ПК с Windows и Hermes Desktop. Для этого примера понадобится личный бот Telegram.">Start with one owner, an Ubuntu server and a Windows PC running Hermes Desktop. You’ll also need your own Telegram bot.</p>
+        <a href="https://github.com/Lujker/acp-gateway/blob/0b41261327eb58680338ea0721c599a5379dae51/docs/setup/self-install-pypi.ru.md" data-ru="Пошаговая инструкция →">Full walkthrough in Russian →</a>
+      </div>
+      <ol class="steps" role="list">
+        <li class="step">
+          <h3><span class="n" aria-hidden="true">01</span><span data-ru="Установите на сервер и ПК">Install on both machines</span></h3>
+          <p><span data-ru="Сначала установите ">First install </span><a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a><span data-ru=", затем выполните команды в терминале на обоих устройствах.">, then run these commands in each terminal.</span></p>
+          <div class="terminal">
+            <div class="row"><span>PowerShell / Bash</span><button type="button" class="copy inline js-only" id="copy-command"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg><span data-ru="Копировать">Copy</span></button></div>
+            <pre><code id="install">uv tool install --python 3.12 "acp-gateway==0.2.8"
+uv tool update-shell</code></pre>
+          </div>
+          <p class="notice" role="status" id="copied"></p>
+          <p><span data-ru="Откройте новый терминал и проверьте версию командой ">Reopen your terminal and check the version with </span><code>acpgw version --json</code>.</p>
+        </li>
+        <li class="step">
+          <h3><span class="n" aria-hidden="true">02</span><span data-ru="Настройте диспетчер">Set up the dispatcher</span></h3>
+          <p><span data-ru="На сервере запустите ">On the server, run </span><code>acpgw setup</code><span data-ru=". Выберите роль сервера. Настройте WSS для подключения ПК и его привязки через /pair. Оставьте API владельца на localhost. Добавьте свой Telegram ID в список доступа, отдельно создайте владельца и запустите службу.">. Select the server role, set up WSS for both the connector path and its /pair endpoint, and keep the owner API on localhost. Allow your Telegram ID, create the owner separately and start the service.</span></p>
+        </li>
+        <li class="step">
+          <h3><span class="n" aria-hidden="true">03</span><span data-ru="Свяжите компьютер с сервером">Pair your PC</span></h3>
+          <p><span data-ru="На ПК запустите ">Run </span><code>acpgw connect</code><span data-ru=", укажите адрес и ID владельца. Сверьте данные в "> on the PC and enter the server address and owner ID. Check the request in </span><code>/pairing</code><span data-ru=", подтвердите подключение и настройте "> before approving it, then configure </span><a href="https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/hermes-attach.md#interactive-setup-development">Hermes</a><span data-ru=". Запустите коннектор.">. Start the connector.</span></p>
+        </li>
+        <li class="step">
+          <h3><span class="n" aria-hidden="true">04</span><span data-ru="Начните диалог">Start a conversation</span></h3>
+          <p><span data-ru="В личном чате с ботом отправьте ">In the private bot chat, send </span><code>/start</code><span data-ru=", выберите ПК и агента в ">, pick a PC and agent in </span><code>/computers</code><span data-ru=" и откройте диалог через ">, then open a dialogue with </span><code>/new</code><span data-ru=". Отправьте задачу и следите за ней в ">. Send a task and track it in </span><code>/jobs</code>.</p>
+        </li>
+      </ol>
+    </section>
+    <section class="questions" aria-labelledby="questions-heading">
+      <div class="lead">
+        <div class="kicker" data-ru="Вопросы и ответы">FAQ</div>
+        <h2 id="questions-heading" data-ru="Перед запуском">Before you start</h2>
+        <a href="https://github.com/Lujker/acp-gateway/tree/main/docs" data-ru="Открыть документацию →">Browse the docs →</a>
+      </div>
+      <div class="faq">
+        <details>
+          <summary data-ru="Что делать, если ответ не пришёл?">What if a reply never arrives?</summary>
+          <p><span data-ru="Найдите номер задачи в ">Find the job ID in </span><code>/jobs</code><span data-ru=". Проверьте доставку через ">. Check </span><code>/delivery JOB_ID</code><span data-ru=" и запросите сохранённый результат через ">, then retrieve the saved answer with </span><code>/result JOB_ID</code><span data-ru=". Повторная отправка исходного сообщения может запустить задачу ещё раз.">. Resending the original message could start a second job.</span></p>
+        </details>
+        <details>
+          <summary data-ru="Какие агенты поддерживаются?">Which agents can I use?</summary>
+          <p><span data-ru="Для первого запуска рекомендуем Hermes Desktop. Поддержка управляемых профилей Codex и Claude Code экспериментальная. Для работы нужны локально настроенные агенты и их учётные записи.">Hermes Desktop is the recommended starting point. Managed Codex and Claude Code support is experimental. Set up your agents and their accounts locally.</span> <a href="https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram-agent-profiles.md" data-ru="Профили агентов">Agent profiles</a></p>
+        </details>
+        <details>
+          <summary data-ru="Кто видит сообщения и даёт разрешения?">Who sees messages and approves requests?</summary>
+          <p><span data-ru="Шлюз рассчитан на одного владельца. Сообщения проходят через Telegram и ваш диспетчер. Агент может обращаться к внешней модели. Не отправляйте секреты в чат. Подтверждения доступны в Telegram и CLI. В MCP таких кнопок нет.">The gateway is for one owner. Messages pass through Telegram and your dispatcher. An agent may use a remote model. Keep secrets out of chat. Human approvals are available through Telegram and the CLI. MCP has no approval controls.</span></p>
+        </details>
+        <details>
+          <summary data-ru="Нужно ли открывать порт на компьютере?">Does the PC need an open inbound port?</summary>
+          <p><span data-ru="Нет. Коннектор устанавливает исходящее соединение. Для доступа через интернет настройте защищённый адрес WSS на сервере и сверьте запрос на подключение.">No. The connector opens an outbound connection. For internet access, configure a WSS endpoint on the server and verify the pairing request.</span> <a href="https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/connector-pairing.md" data-ru="Инструкция по подключению">Pairing guide</a></p>
+        </details>
+        <details>
+          <summary data-ru="Как обновить существующую установку?">How do I upgrade an existing installation?</summary>
+          <p><span data-ru="Сохраните резервную копию и обновите диспетчер и коннекторы. Для восстановления соединения после краткого сбоя версия 0.2.8 нужна с обеих сторон.">Back up your data, then upgrade the dispatcher and connectors. Both ends need 0.2.8 to recover streams after short disconnects.</span> <a href="https://github.com/Lujker/acp-gateway/blob/main/docs/setup/update-0.2.8.ru.md" data-ru="Порядок обновления">Upgrade guide in Russian</a></p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer class="row wrap">
+    <a class="brand" href="#top"><svg class="mark" aria-hidden="true"><use href="#logo"/></svg>ACP Gateway</a>
+    <div class="inline">
+      <a href="https://github.com/Lujker/acp-gateway">GitHub</a>
+      <a href="https://pypi.org/project/acp-gateway/">PyPI</a>
+      <a href="https://github.com/Lujker/acp-gateway/blob/main/LICENSE">MIT</a>
+      <a href="https://github.com/Lujker/acp-gateway/issues" data-ru="Сообщить об ошибке">Report an issue</a>
+      <a class="support" href="https://web.tribute.tg/d/WsB"><svg class="icon" aria-hidden="true"><use href="#heart"/></svg><span data-ru="Поддержать проект">Support the project</span></a>
+    </div>
+  </footer>
+  <script>
+    (() => {
+      "use strict";
+      const root = document.documentElement;
+      const all = selector => [...document.querySelectorAll(selector)];
+      const translations = all("[data-ru]").map(node => [node, node.textContent]);
+      const labels = all("[data-aria-ru]").map(node => [node, node.getAttribute("aria-label")]);
+      const languages = all("[data-lang]");
+      const notice = document.getElementById("copied");
+      const copyButton = document.getElementById("copy-command");
+      const reset = document.querySelector(".reset");
+      const title = document.title;
+      const locationUrl = new URL(location.href);
+      const preferred = locationUrl.searchParams.get("lang");
+      const initial = ["en", "ru"].includes(preferred) ? preferred :
+        (navigator.language.toLowerCase().startsWith("ru") ? "ru" : "en");
+      let copyTimer;
+
+      function translate(lang) {
+        const russian = lang === "ru";
+        root.lang = lang;
+        document.title = russian ? "ACP Gateway · Ваши агенты в Telegram" : title;
+        notice.textContent = "";
+        translations.forEach(([node, en]) => {
+          node.textContent = russian ? node.dataset.ru : en;
+        });
+        labels.forEach(([node, en]) => {
+          node.setAttribute("aria-label", russian ? node.dataset.ariaRu : en);
+        });
+        languages.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.lang === lang)));
+      }
+      languages.forEach(button => button.addEventListener("click", () => {
+        translate(button.dataset.lang);
+        const url = new URL(location.href);
+        url.searchParams.set("lang", root.lang);
+        try {
+          history.replaceState(null, "", url);
+        } catch {
+          // A local file may not allow URL changes. Translation still works.
+        }
+      }));
+
+      const views = all("[data-view]");
+      all("[data-scene]").forEach(button => button.addEventListener("click", () => {
+        const next = views.find(view => view.dataset.view === button.dataset.scene);
+        if (!next) return;
+        views.forEach(view => { view.hidden = view !== next; });
+        reset.hidden = next.dataset.view === "request";
+        next.querySelector('button, [tabindex="-1"]').focus({preventScroll: true});
+      }));
+
+      copyButton.addEventListener("click", async () => {
+        const commands = document.getElementById("install");
+        clearTimeout(copyTimer);
+        try {
+          await navigator.clipboard.writeText(commands.textContent);
+          notice.textContent = root.lang === "ru" ? "Команды скопированы" : "Commands copied";
+        } catch {
+          const selection = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(commands);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          notice.textContent = root.lang === "ru" ? "Скопируйте выделенные команды" : "Copy the selected commands";
+        }
+        copyTimer = setTimeout(() => { notice.textContent = ""; }, 4500);
+      });
+      translate(initial);
+      root.classList.add("js");
+    })();
+  </script>
+</body>
+</html>
