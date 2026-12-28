@@ -351,48 +351,97 @@ managed cycles above. Windows selects the connector task.
 
 ## VPS Docker installation without Git
 
-Extract the bundle on the VPS, then:
+Extract the bundle on the Linux VPS. With `uv`, Docker Compose and a working
+systemd user manager, select the same overlay files for both host preparation
+and operation. This example uses the standalone HTTPS overlay.
 
 ```bash
-python3 deploy/docker/prepare.py
+python3 deploy/docker/prepare.py --compose-file compose.nginx.yaml
 cd deploy/docker
-# Set ACPGW_IMAGE in .env if using another reviewed registry/tag/digest.
-# Edit runtime/gateway.yaml and runtime/gateway.env before starting.
-# With an image-inclusive bundle:
-docker load -i ../../gateway-image.tar
-# Otherwise, for an image already published in your registry: docker compose pull
-# Continue with the IP or nginx override in the VPS acceptance runbook.
+# Set the gateway configuration, credentials and TLS files before starting.
+if [ -f ../../gateway-image.tar ]; then
+  docker load -i ../../gateway-image.tar
+else
+  docker compose -f compose.yaml -f compose.nginx.yaml pull gateway
+fi
+docker compose -f compose.yaml -f compose.nginx.yaml config --quiet
 ```
 
-Bundle Compose uses a versioned image and contains no source-build requirement.
-The image must be published, included in the bundle with --include-image, transferred with docker save/load, or overridden
-with an already available local image. No owner API/MCP ports are published.
-Follow [VPS acceptance](vps-acceptance.md)
+See the [host updater guide](updates-out-of-box.md#standard-linux-docker-deployment)
+for readiness and the explicit `--no-updater` option. Bundle Compose uses a
+versioned image. A Git checkout also supports local builds. Only the connector
+ingress belongs on the public proxy. The owner API and MCP stay inside the
+gateway. Follow [VPS acceptance](vps-acceptance.md)
 ([на русском](vps-acceptance.ru.md)) for two computers and Telegram.
 
-For image updates, finish active jobs, back up private runtime/state while the
-Gateway is stopped, change `ACPGW_IMAGE` in `.env`, then pull and recreate using
-exactly the active override files. Example for the HTTPS stage:
+With the host helper ready, check `/updates_check` in the owner's private
+Telegram chat or use the following read-only checks in the container.
 
 ```bash
-docker compose -f compose.yaml -f compose.nginx.yaml stop gateway
-docker compose -f compose.yaml -f compose.nginx.yaml pull gateway
-docker compose -f compose.yaml -f compose.nginx.yaml up -d
-docker compose exec gateway acpgw --config /config/gateway.yaml --env-file /config/gateway.env status
+docker compose exec gateway acpgw --config /config/gateway.yaml --env-file /config/gateway.env update --check
+docker compose exec gateway acpgw --config /config/gateway.yaml --env-file /config/gateway.env update --status
 ```
 
-A Git checkout retains `docker compose build` as its independent source-build
-route. Never run the Python updater inside the Gateway container.
+The host handles image pulls and container replacement. An unknown result
+requires local inspection before any additional attempt. Keep private backups
+of the configuration and consistent SQLite snapshots.
+
+## Prepare a stable release
+
+[Инструкция на русском](release.ru.md)
+
+From a prepared checkout, run any one of these commands. The first two only
+inspect local state. The third builds a new local preview from a clean commit
+and verifies the contents of all five artifacts. None publishes a release.
+
+```bash
+uv run --frozen python scripts/release.py --dry-run
+uv run --frozen python scripts/release.py --check
+uv run --frozen python scripts/release.py --build-only
+```
+
+The default is a dry run. Use `--check` to fail on local publication blockers.
+Prepare a reviewed stable version in `pyproject.toml`, the matching `uv.lock`
+and `docs/releases/X.Y.Z.md` before the release. The notes must start with
+`# ACP Gateway X.Y.Z`. Merge through the normal review process. The script
+never switches branches, commits or pushes changes to main.
+
+**Only after explicit release approval**, from the clean `main` tip of the
+canonical repository with GitHub CLI access and the PyPI publisher configured,
+replace the placeholder with the exact approved tag.
+
+```bash
+uv run --frozen python scripts/release.py --publish vX.Y.Z
+```
+
+This checks the remote commit and version, builds and scans the artifacts,
+creates an annotated tag and uploads a draft. It verifies
+[GitHub asset digests](https://docs.github.com/en/rest/releases/assets?apiVersion=2026-03-10#get-a-release-asset),
+runs the existing platform and image checks on that tag, checks the public
+GHCR manifest and publishes the GitHub Release. It then verifies the Python
+distributions, publishes them via the same workflow and compares the public
+PyPI hashes. Both PyPI jobs receive the SHA-256 of the locally reviewed
+`SHA256SUMS`. Each [workflow dispatch](https://docs.github.com/en/rest/actions/workflows?apiVersion=2026-03-10#create-a-workflow-dispatch-event)
+is tracked by its returned run ID and the selected commit.
+
+Each attempted step is recorded in `dist/release/vX.Y.Z/progress.json` before
+a remote write. After interruption check the remote state, including draft
+assets, tags, Actions and both registries. A failed command may already have
+published some artifacts. The script stops on uncertain outcomes and refuses
+to overwrite a previous attempt. On success, review `publication.md` in that
+directory for the release record. Machine deployments are separate.
 
 ## Build and publish manually
 
-From a clean reviewed checkout:
+For a standalone build, use an empty output directory. In this example
+`VERSION` comes from the current checkout.
 
 ```bash
-uv run --frozen python scripts/build_release.py --image ghcr.io/lujker/acp-gateway:0.1.0
-uv run --frozen python scripts/smoke_installation.py dist/release/acp_gateway-0.1.0-py3-none-any.whl
-uv run --frozen python scripts/smoke_installation.py dist/release/acp_gateway-0.1.0-py3-none-any.whl --git-ref HEAD --bundle dist/release/acpgw-0.1.0-bundle.tar.gz
-uv run --frozen python scripts/smoke_platform.py dist/release/acp_gateway-0.1.0-py3-none-any.whl
+VERSION=$(uv run --frozen python -c 'from acp_gateway import __version__; print(__version__)')
+uv run --frozen python scripts/build_release.py --output dist/manual
+WHEEL="dist/manual/acp_gateway-${VERSION}-py3-none-any.whl"
+uv run --frozen python scripts/smoke_installation.py "$WHEEL" --git-ref HEAD --bundle "dist/manual/acpgw-${VERSION}-bundle.tar.gz"
+uv run --frozen python scripts/smoke_platform.py "$WHEEL"
 ```
 
 To produce one bundle that can be transferred to a VPS before registry
@@ -400,7 +449,8 @@ publication, first build the selected local image, then add `--include-image`
 to `build_release.py`. The archive will contain `gateway-image.tar` for
 `docker load`; only the build's current platform is included.
 
-The build creates `dist/release/`: wheel, sdist, deployment bundle and SHA256SUMS.
+The selected directory contains the wheel, sdist, deployment bundle,
+`requirements.lock.txt` and `SHA256SUMS`.
 `release.json` records version, source commit, dirty state and intended image.
 The build does not publish anything and refuses a dirty checkout. Development
 previews require `--allow-dirty` and are marked in `release.json`.
@@ -412,7 +462,7 @@ explicit rollback and the Windows installer. The manually triggered
 `Platform release checks` workflow runs the wheel lifecycle and frozen CLI on
 native runners. No push/PR/tag/release trigger is configured.
 
-### First PyPI publication
+### PyPI publisher configuration
 
 The owner needs a [PyPI account](https://pypi.org/account/register/) with verified
 email and two-factor authentication. Prefer
@@ -433,38 +483,21 @@ or permanent token is needed. A pending publisher creates the project on its
 first successful upload; it does not reserve the package name beforehand.
 
 The manual `Platform release checks` workflow accepts `publish_pypi=true` and
-`release_tag=v0.1.0`. It downloads the exact wheel and sdist from the existing
+`release_tag=vX.Y.Z` for the reviewed version. It downloads the exact wheel and sdist from the existing
 public GitHub Release, verifies both against `SHA256SUMS`, and never rebuilds
 them. `pypi_dry_run=true` is the default: files are checked without uploading.
 After configuring the publisher, explicitly select `pypi_dry_run=false` to
 publish. Only the publication job gets OIDC permission. This mode skips the
 platform build matrix and Docker publication, which already ran for this release.
-Use a workflow ref containing these inputs (`feat/vps-acceptance` until merged).
+Select the reviewed release tag as the workflow ref. Supply `manifest_sha256`
+from the local build to pin the release manifest.
 
 After upload, verify the project's owner and repository URL and install into a
 fresh uv tool environment. Published versions cannot be replaced.
 
-As an alternative, publish the exact reviewed files locally with `UV_PUBLISH_TOKEN`
-supplied by a secret manager or hidden prompt outside chat and the repository:
-
-```bash
-uv publish dist/release/acp_gateway-0.1.0-py3-none-any.whl dist/release/acp_gateway-0.1.0.tar.gz
-```
-
-Authenticate separately to your container registry, then build, test and push:
-
-```bash
-docker build -t ghcr.io/lujker/acp-gateway:0.1.0 .
-uv run --frozen python scripts/smoke_docker.py --image ghcr.io/lujker/acp-gateway:0.1.0
-docker push ghcr.io/lujker/acp-gateway:0.1.0
-```
-
-The local image build targets the current architecture. Other architectures
-need their own build and smoke before being advertised. Make the registry package
-readable by intended users. Create a matching GitHub Release/tag manually and
-attach the bundle, wheel, sdist and SHA256SUMS. Published version numbers are
-immutable: increment the version for subsequent releases. No new automatic
-build or publication triggers are introduced.
+The local build targets the current architecture. Other architectures need
+their own build and smoke checks before release. Never reuse a published
+version number or replace a tag. All publication jobs remain manual.
 
 The manual `Platform release checks` workflow has an optional `publish_image`
 input (off by default). When explicitly enabled, a separate job builds and

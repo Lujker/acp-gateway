@@ -23,6 +23,11 @@ on:
         required: false
         type: string
         default: 'v0.1.0'
+      manifest_sha256:
+        description: 'Expected SHA-256 of SHA256SUMS from the reviewed local build'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -60,6 +65,7 @@ jobs:
             --pattern "acp_gateway-$version.tar.gz"
       - name: Verify both distribution checksums
         env:
+          MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           python3 - <<'PY'
@@ -72,8 +78,12 @@ jobs:
           files = list(Path('publish-dist').iterdir())
           if {p.name for p in files} != expected:
               raise SystemExit('Release must contain exactly the selected wheel and sdist')
+          manifest = Path('release-manifest/SHA256SUMS').read_bytes()
+          pin = os.environ.get('MANIFEST_SHA256')
+          if pin and hashlib.sha256(manifest).hexdigest() != pin:
+              raise SystemExit('Release manifest differs from the verified local build')
           sums = {}
-          for line in Path('release-manifest/SHA256SUMS').read_text().splitlines():
+          for line in manifest.decode('utf-8').splitlines():
               digest, name = line.split(maxsplit=1)
               if name in sums:
                   raise SystemExit(f'Duplicate checksum entry: {name}')
@@ -92,6 +102,9 @@ jobs:
   publish-image:
     if: ${{ inputs.publish_image && !inputs.publish_pypi }}
     needs: [build, native]
+    concurrency:
+      group: ghcr-release
+      cancel-in-progress: false
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     permissions:

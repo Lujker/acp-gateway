@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tarfile
@@ -26,9 +27,50 @@ DEPLOY_FILES = (
 )
 
 
+def _source_tree(git, parent, commit, *, dirty):
+    """Build from exactly one commit, or an explicitly requested development preview."""
+    source = parent / "source"
+    source.mkdir()
+    if not dirty:
+        archive = parent / "source.tar"
+        subprocess.run(  # noqa: S603 — immutable local object ID, no network
+            [git, "archive", "--format=tar", "--output", str(archive), commit],
+            cwd=REPO,
+            check=True,
+            timeout=60,
+        )
+        with tarfile.open(archive) as tar:
+            if any(not (entry.isfile() or entry.isdir()) for entry in tar):
+                raise ValueError("Release sources must be regular files")
+            tar.extractall(source, filter="data")
+        return source
+
+    # A dirty preview can include new docs, but never ignored settings or logs.
+    listing = subprocess.check_output(  # noqa: S603 — local Git file list
+        [git, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=REPO,
+        timeout=60,
+    )
+    for name in listing.decode("utf-8").split("\0"):
+        if not name:
+            continue
+        path = REPO / name
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError("Preview sources must not use symlinks")
+        if not path.exists():
+            continue
+        if not path.is_file():
+            raise ValueError("Preview sources must be regular files")
+        target = source / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+    return source
+
+
 def build(destination: Path, image: str, *, include_image=False, allow_dirty=False) -> Path:
-    version = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"]
     destination = destination.resolve()
+    if destination.exists() and any(destination.iterdir()):
+        raise ValueError("Release output must be empty; existing artifacts are never overwritten")
     destination.mkdir(parents=True, exist_ok=True)
     uv = shutil.which("uv")
     git = shutil.which("git")
@@ -45,16 +87,23 @@ def build(destination: Path, image: str, *, include_image=False, allow_dirty=Fal
     if dirty and not allow_dirty:
         raise ValueError("Release requires a clean checkout; use --allow-dirty for preview builds")
     with tempfile.TemporaryDirectory(prefix="acpgw-release-") as temporary:
+        source = _source_tree(git, Path(temporary), commit, dirty=dirty)
+        version = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+            "version"
+        ]
+        if not isinstance(version, str) or not re.fullmatch(r"[0-9][0-9a-z.]{0,62}", version):
+            raise ValueError("Invalid version in release sources")
         root = Path(temporary) / f"acpgw-{version}"
         root.mkdir()
         subprocess.run(  # noqa: S603 — fixed command, explicit argv
-            [uv, "build", "--out-dir", str(root)], cwd=REPO, check=True
+            [uv, "build", "--out-dir", str(root)], cwd=source, check=True
         )
         subprocess.run(  # noqa: S603
             [
                 uv,
                 "export",
                 "--frozen",
+                "--no-header",
                 "--no-dev",
                 "--no-emit-project",
                 "--format",
@@ -62,23 +111,23 @@ def build(destination: Path, image: str, *, include_image=False, allow_dirty=Fal
                 "--output-file",
                 str(root / "requirements.lock.txt"),
             ],
-            cwd=REPO,
+            cwd=source,
             check=True,
             stdout=subprocess.DEVNULL,
         )
-        shutil.copy(REPO / "scripts/install_release.sh", root / "install.sh")
-        shutil.copy(REPO / "scripts/install_release.ps1", root / "install.ps1")
+        shutil.copy(source / "scripts/install_release.sh", root / "install.sh")
+        shutil.copy(source / "scripts/install_release.ps1", root / "install.ps1")
         for name in ("README.md", "LICENSE"):
-            shutil.copy(REPO / name, root / name)
+            shutil.copy(source / name, root / name)
         docs = root / "docs/setup"
         docs.mkdir(parents=True)
-        # Include all public docs so relative links continue to work offline.
-        shutil.copytree(REPO / "docs", root / "docs", dirs_exist_ok=True)
+        # Only the selected sources are present, including all public docs.
+        shutil.copytree(source / "docs", root / "docs", dirs_exist_ok=True)
         deployment = root / "deploy/docker"
         deployment.mkdir(parents=True)
         for name in DEPLOY_FILES:
-            shutil.copy(REPO / "deploy/docker" / name, deployment / name)
-        compose = yaml.safe_load((deployment / "compose.yaml").read_text())
+            shutil.copy(source / "deploy/docker" / name, deployment / name)
+        compose = yaml.safe_load((deployment / "compose.yaml").read_text(encoding="utf-8"))
         compose["services"]["gateway"].pop("build")
         compose["services"]["gateway"]["image"] = "${ACPGW_IMAGE:-" + image + "}"
         (deployment / "compose.yaml").write_text(yaml.safe_dump(compose, sort_keys=False))
@@ -114,7 +163,9 @@ def build(destination: Path, image: str, *, include_image=False, allow_dirty=Fal
         shutil.copy(root / runtime_lock.name, runtime_lock)
         files = [destination / file.name for file in package_files] + [archive, runtime_lock]
         (destination / "SHA256SUMS").write_text(
-            "".join(f"{checksum(file)}  {file.name}\n" for file in files)
+            "".join(f"{checksum(file)}  {file.name}\n" for file in files),
+            encoding="utf-8",
+            newline="\n",
         )
     print(f"Prepared {archive}; no packages, images or releases were published.")
     return archive
@@ -134,7 +185,9 @@ if __name__ == "__main__":
     )
     parser.add_argument("--allow-dirty", action="store_true", help="allow a development preview")
     args = parser.parse_args()
-    version = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"]
+    version = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "version"
+    ]
     build(
         args.output,
         args.image or f"ghcr.io/lujker/acp-gateway:{version}",
