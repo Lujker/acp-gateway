@@ -1,6 +1,6 @@
 [project]
 name = "acp-gateway"
-version = "0.2.8"
+version = "0.3.0"
 description = "Run ACP agents on your computers from Telegram with permission prompts and saved results."
 requires-python = ">=3.12"
 license = "MIT"
@@ -46,7 +46,7 @@ text = '''
 **Run tasks on your computers from Telegram.** Pick a computer and an agent,
 review permission requests on your phone and return to the saved answer later.
 
-[English guide](https://github.com/Lujker/acp-gateway#readme) · [Русский](https://github.com/Lujker/acp-gateway/blob/9c5bdec4ec76fd90167edd6deb8014b87b64c53f/README.ru.md) · [Documentation](https://github.com/Lujker/acp-gateway/tree/main/docs)
+[Interactive demo](https://lujker.github.io/acp-gateway/?lang=en) · [Русский](https://github.com/Lujker/acp-gateway/blob/main/README.ru.md) · [Documentation](https://github.com/Lujker/acp-gateway/tree/main/docs)
 
 ## First installation
 
@@ -75,7 +75,7 @@ read the saved answer with `/result JOB_ID` without starting another run.
 '''
 
 [project.urls]
-Homepage = "https://github.com/Lujker/acp-gateway"
+Homepage = "https://lujker.github.io/acp-gateway/"
 Repository = "https://github.com/Lujker/acp-gateway"
 Issues = "https://github.com/Lujker/acp-gateway/issues"
 Documentation = "https://github.com/Lujker/acp-gateway/tree/main/docs"
