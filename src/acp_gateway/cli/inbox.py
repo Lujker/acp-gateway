@@ -14,7 +14,7 @@ from acp_gateway.cli.inbox_view import InboxView
 
 _ROUTES = "/api/v1"
 _SESSIONS = "/client-sessions"
-_FILTERS = ("channel", "computer", "agent", "status", "before", "limit")
+_FILTERS = ("channel", "computer", "agent", "status", "delivery", "attention", "before", "limit")
 
 
 def _connect(url, token):

@@ -150,6 +150,9 @@ class InboxView:
                 print_line(f"{i:2}  {self._status(row['status'])}  {job}")
                 print_line(f"    {_column(channel + ' / ' + agent, max(10, width - 4)).rstrip()}")
                 print_line("    " + self._style(created, "2"))
+            if row.get("needs_approval"):
+                label = self._t("Waiting for human approval", "Ожидает подтверждения")
+                print_line("    " + self._style(label, "33"))
             if row["delivery"]:
                 label = self._t("Delivery", "Доставка")
                 print_line(f"    {label}  {self._status(row['delivery'])}")

@@ -159,3 +159,29 @@ def test_list_does_not_read_content_or_perform_a_full_sort(db):
     )
     plan = [r["detail"] for r in db._conn.execute("EXPLAIN QUERY PLAN " + seen[0])]
     assert not any("TEMP B-TREE" in detail for detail in plan)
+
+
+def test_attention_and_delivery_filters_remain_scoped_including_cursor(db):
+    seed(db, "cli", "other", "failed", status=JobStatus.FAILED)
+    seed(db, "cli", "other", "interrupted", status=JobStatus.INTERRUPTED)
+    seed(db, "cli", "other", "cancelled", status=JobStatus.CANCELLED)
+    for job in ("a0", "bad"):
+        assert db.deliveries.claim("telegram-private", job)
+        db.deliveries.settle("telegram-private", job, "unknown")
+    feed = db.task_feed
+    scope = access("cli", "telegram")
+    before = db._conn.total_changes
+    assert ids(feed.page(scope, attention=True)) == ["interrupted", "failed", "a0"]
+    assert ids(feed.page(scope, attention=True, waiting=frozenset({"a1"}))) == [
+        "interrupted",
+        "failed",
+        "a1",
+        "a0",
+    ]
+    assert ids(feed.page(scope, delivery="unknown")) == ["a0"]
+    assert ids(feed.page(scope, delivery="unknown", before="a0")) == []
+    with pytest.raises(LookupError):
+        feed.page(scope, delivery="unknown", before="bad")
+    with pytest.raises(LookupError):
+        feed.page(scope, delivery="unknown", before="a1")
+    assert db._conn.total_changes == before

@@ -27,10 +27,11 @@ def test_complete_id_and_separate_delivery_survive_wrapping(width, lang, capsys,
     monkeypatch.setenv("COLUMNS", str(width))
     monkeypatch.setenv("NO_COLOR", "1")
     view = InboxView(lang, False)
-    row = ROW | {"agent": "漢字" * 50 + "\x1b]8;;\x07"}
+    row = ROW | {"needs_approval": True, "agent": "漢字" * 50 + "\x1b]8;;\x07"}
     view.page({"tasks": [row], "next_before": row["id"]})
     out = capsys.readouterr().out
     assert row["id"] in out and "--before" in out
+    assert "approval" in out if lang == "en" else "подтверждения" in out
     assert "unknown" in out if lang == "en" else "неизвестно" in out
     assert "completed" in out if lang == "en" else "готово" in out
     assert "\x1b" not in out and "\x07" not in out
@@ -79,6 +80,8 @@ def test_changed_page_resets_cursor_and_denied_result_is_not_replayed(capsys, mo
 
     args = SimpleNamespace(
         nodes=False,
+        delivery=None,
+        attention=None,
         interactive=True,
         channel="cli",
         agent=None,

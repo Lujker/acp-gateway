@@ -14,7 +14,13 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from acp_gateway.connectors.addresses import AGENT_REF, COMPUTER_REF
-from acp_gateway.core.bus import JobFinished, JobStarted
+from acp_gateway.core.bus import (
+    ApprovalRequested,
+    ApprovalResolved,
+    DeliveryChanged,
+    JobFinished,
+    JobStarted,
+)
 from acp_gateway.core.devices import ClientDevices, Device
 from acp_gateway.core.errors import RateLimited
 from acp_gateway.log import redact_text
@@ -22,6 +28,7 @@ from acp_gateway.storage import JobStatus
 
 Source = Literal["cli", "telegram", "mcp"]
 Permission = Literal["results", "nodes"]
+Delivery = Literal["waiting", "pending", "sending", "delivered", "failed", "unknown"]
 Computer = Annotated[str, Field(max_length=253, pattern=rf"^{COMPUTER_REF}$")]
 _IDENTIFIER = r"^[A-Za-z0-9_-]{1,64}$"
 JobId = Annotated[str, Path(pattern=_IDENTIFIER)]
@@ -79,6 +86,11 @@ class TaskFilter(BaseModel):
     before: str | None = Field(default=None, pattern=_IDENTIFIER)
     channel: Source | None = None
     status: JobStatus | None = None
+    delivery: Delivery | None = None
+    attention: bool = Field(
+        default=False,
+        description="Waiting for approval, failed, interrupted or delivery failed/unknown",
+    )
     agent: Agent | None = None
     computer: Computer | None = None
 
@@ -88,7 +100,8 @@ class TaskInfo(BaseModel):
     channel: Source
     agent: str
     status: JobStatus
-    delivery: Literal["waiting", "pending", "sending", "delivered", "failed", "unknown"] | None
+    delivery: Delivery | None
+    needs_approval: bool
     created_at: datetime
     finished_at: datetime | None
 
@@ -205,7 +218,12 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
                 raise HTTPException(404, "invalid cursor, refresh the task list") from None
             return {"tasks": [], "next_before": None}
         try:
-            return feed.page(request.state.device.scope, **criteria)
+            scope = request.state.device.scope
+            waiting = core.approvals.waiting_jobs(scope.allows)
+            page = feed.page(scope, waiting=waiting, **criteria)
+            for row in page["tasks"]:
+                row["needs_approval"] = row["id"] in waiting
+            return page
         except LookupError:
             raise HTTPException(404, "invalid cursor, refresh the task list") from None
 
@@ -214,6 +232,9 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
         row = feed.task(request.state.device.scope, job_id)
         if row is None:
             raise HTTPException(404, "task not found")
+        row["needs_approval"] = job_id in core.approvals.waiting_jobs(
+            request.state.device.scope.allows
+        )
         return row
 
     @router.get("/tasks/{job_id}/result", response_model=Result)
@@ -304,9 +325,11 @@ async def _events(bus, devices: ClientDevices, device: Device):
     # Never serialize bus payloads. Queue only changes relevant to this grant,
     # coalesce bursts, and recover from a disconnect by re-reading the list.
     def relevant(event):
-        return isinstance(event, (JobStarted, JobFinished)) and device.scope.allows(
-            event.conversation
-        )
+        if isinstance(event, ApprovalResolved) and not event.approver_channels:
+            return False
+        return isinstance(
+            event, (JobStarted, JobFinished, DeliveryChanged, ApprovalRequested, ApprovalResolved)
+        ) and device.scope.allows(event.conversation)
 
     if not devices.live(device) or len(device.streams) >= 2:
         return

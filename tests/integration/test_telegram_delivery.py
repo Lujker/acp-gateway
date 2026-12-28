@@ -403,3 +403,18 @@ async def test_running_delivery_offers_refresh_without_a_finished_result(telegra
         for item in row
     )
     assert not server.log
+
+
+async def test_delivery_change_refreshes_readers_after_ack_without_exposing_text(telegram):
+    from acp_gateway.core.bus import DeliveryChanged
+
+    core, channel, _, server = telegram
+    await feed(channel, 1, "/start")
+    await pause_sender(channel)
+    job = saved(core, channel, "private answer")
+    with core.bus.subscribe(lambda e: isinstance(e, DeliveryChanged)) as changes:
+        await channel._deliver_result(core.store.deliveries.due(channel.namespace))
+        event = await asyncio.wait_for(changes.get(), 1)
+        assert event.conversation == job.conversation and "private answer" not in repr(event)
+        assert core.store.deliveries.get(channel.namespace, job.id)["state"] == "delivered"
+        assert not server.log

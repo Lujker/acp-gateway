@@ -17,6 +17,15 @@ def add_commands(commands):
     inbox.add_argument(
         "--status", choices=("running", "completed", "failed", "cancelled", "interrupted")
     )
+    inbox.add_argument(
+        "--delivery", choices=("waiting", "pending", "sending", "delivered", "failed", "unknown")
+    )
+    inbox.add_argument(
+        "--attention",
+        action="store_true",
+        default=None,
+        help="pending approvals, failures, interruptions and unconfirmed delivery",
+    )
     inbox.add_argument("--before", metavar="ID", help="continue from next_before")
     inbox.add_argument("--limit", type=int, help="page size (1-50)")
     inbox.add_argument("--nodes", action="store_true", help="list computers and online agents")

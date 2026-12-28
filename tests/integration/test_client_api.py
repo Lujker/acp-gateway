@@ -341,6 +341,10 @@ async def test_revocation_closes_event_stream_without_private_payload(api):
         job = core.store.job("bbb")
         core.bus.publish(JobFinished(job.conversation, job))
         assert (await read())["body"] == b'event: refresh\ndata: {"reason":"changed"}\n\n'
+        from acp_gateway.core.bus import DeliveryChanged
+
+        core.bus.publish(DeliveryChanged(job.conversation))
+        assert (await read())["body"] == b'event: refresh\ndata: {"reason":"changed"}\n\n'
         await client.delete("/client-sessions/" + device["id"])
         assert (await read())["body"] == b""
         await asyncio.wait_for(task, 2)
@@ -411,3 +415,45 @@ async def test_named_grant_is_canonical_and_filters_never_widen_or_disclose_mapp
         "/client-sessions", json={"name": "local", "computer": "bad.example.org"}
     )
     assert invalid.status_code == 422 and "bad.example.org" not in invalid.text
+
+
+async def test_attention_only_exposes_waiting_state_and_cannot_decide(api):
+    from acp_gateway.agents import PermissionOption, PermissionRequest
+
+    client, app, core = api
+    _, headers = await grant(client)
+    _, limited = await grant(client, computer="home")
+    route = ROOT + "/tasks?attention=true"
+    get = await client.get(route, headers=headers)
+    assert get.status_code == 200 and not get.json()["tasks"]
+    assert not app.state.cli.connected
+    lease = app.state.cli.attach("owner")
+    request = PermissionRequest(
+        "private-session",
+        "secret-tool",
+        "private title",
+        "execute",
+        {"path": "/private"},
+        (PermissionOption("reject_once", "reject_once", "reject_once"),),
+    )
+    job = core.store.job("fff")
+    pending = asyncio.create_task(core.approvals.request(job.conversation, job.id, request))
+    try:
+        await asyncio.sleep(0)
+        (approval,) = core.pending_approvals("cli")
+        response = await client.get(route, headers=headers)
+        (task,) = response.json()["tasks"]
+        assert task["id"] == "fff" and task["needs_approval"] is True
+        assert approval.id not in response.text and "private" not in response.text
+        assert (await client.get(route, headers=limited)).json()["tasks"] == []
+        assert (await client.get(ROOT + "/tasks/fff", headers=headers)).json() == task
+        assert (
+            await client.post(ROOT + "/approvals/" + approval.id, headers=headers)
+        ).status_code == 404
+        assert not pending.done()
+    finally:
+        core.approvals.cancel_job(job.id)
+        app.state.cli.detach(lease)
+        await asyncio.wait_for(pending, 2)
+    assert not (await client.get(route, headers=headers)).json()["tasks"]
+    assert not app.state.cli.connected

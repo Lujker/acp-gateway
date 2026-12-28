@@ -65,6 +65,14 @@ class ApprovalManager:
     def pending_count(self) -> int:
         return len(self._pending)
 
+    def waiting_jobs(self, visible: Callable[[Conversation], bool]) -> frozenset[str]:
+        """Only report which visible jobs are waiting. Never create an approver lease."""
+        return frozenset(
+            pending.approval.job_id
+            for pending in self._pending.values()
+            if pending.approval.approver_channels and visible(pending.approval.conversation)
+        )
+
     def pending(self, channel: str) -> list[Approval]:
         if not self._eligible(channel):
             raise PolicyDenied("this channel is not a connected human approver")

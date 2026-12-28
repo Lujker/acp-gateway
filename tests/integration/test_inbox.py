@@ -85,6 +85,8 @@ async def terminal(tmp_path, monkeypatch):
 
 async def test_owner_gets_filtered_pages_and_saved_answer_with_no_session_left(terminal, capsys):
     t = terminal
+    assert await t.run("inbox", "--attention", "--delivery", "unknown", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["tasks"] == []
     assert await t.run("inbox", "--limit", "1", "--json") == 0
     page = json.loads(capsys.readouterr().out)
     assert page["tasks"][0]["id"] == "job_3" and page["next_before"] == "job_3"

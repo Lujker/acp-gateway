@@ -12,9 +12,10 @@ from acp_gateway.storage.records import Conversation, JobStatus
 # Keep the rowid internal: cursors refer to a public job ID and are re-resolved
 # against current grants and filters. No rowid is persisted or sent to a client.
 _FROM = " FROM jobs j CROSS JOIN sessions s ON s.id=j.session_id "
+_PAGE_FROM = _FROM + "LEFT JOIN outbound_deliveries d ON d.job_id=j.id "
 _METADATA = (
     "SELECT j.id, j.status, j.created_at, j.finished_at, s.channel, s.agent, "
-    "d.state AS delivery" + _FROM + "LEFT JOIN outbound_deliveries d ON d.job_id=j.id "
+    "d.state AS delivery" + _PAGE_FROM
 )
 
 
@@ -68,6 +69,9 @@ class TaskFeed:
         before: str | None = None,
         channel: str | None = None,
         status: JobStatus | None = None,
+        delivery: str | None = None,
+        attention: bool = False,
+        waiting: frozenset[str] = frozenset(),
         agent: str | None = None,
         computer: str | None = None,
     ) -> dict:
@@ -78,13 +82,26 @@ class TaskFeed:
             prefix = computer + "/"
             condition += " AND substr(s.agent,1,length(?))=?"
             values.extend((prefix, prefix))
-        for column, value in (("s.channel", channel), ("j.status", status), ("s.agent", agent)):
+        if attention:
+            condition += (
+                " AND (j.status IN ('failed','interrupted') OR d.state IN ('failed','unknown')"
+            )
+            if waiting:
+                condition += " OR j.id IN (" + ",".join("?" for _ in waiting) + ")"
+                values.extend(sorted(waiting))
+            condition += ")"
+        for column, value in (
+            ("s.channel", channel),
+            ("j.status", status),
+            ("s.agent", agent),
+            ("d.state", delivery),
+        ):
             if value is not None:
                 condition += f" AND {column}=?"
                 values.append(value)
         if before is not None:
             cursor = self._conn.execute(
-                "SELECT j.rowid" + _FROM + "WHERE j.id=? AND " + condition,
+                "SELECT j.rowid" + _PAGE_FROM + "WHERE j.id=? AND " + condition,
                 [before, *values],
             ).fetchone()
             if cursor is None:

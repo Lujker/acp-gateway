@@ -66,7 +66,13 @@ from acp_gateway.channels.telegram_work import WorkCards
 from acp_gateway.config import TelegramSettings
 from acp_gateway.connectors.diagnostics import computer_diagnostics
 from acp_gateway.core import GatewayError
-from acp_gateway.core.bus import ApprovalRequested, ApprovalResolved, JobFinished, JobProgress
+from acp_gateway.core.bus import (
+    ApprovalRequested,
+    ApprovalResolved,
+    DeliveryChanged,
+    JobFinished,
+    JobProgress,
+)
 from acp_gateway.core.errors import SelectionChanged
 from acp_gateway.log import get_logger, redact_text, register_secret
 from acp_gateway.storage import Conversation, Job
@@ -482,6 +488,7 @@ class TelegramChannel(
         job_id = row["job_id"]
         if not deliveries.claim(self.namespace, job_id):
             return
+        job = None
         try:
             chat = int(row["conversation_key"])
             if chat not in self._chats or chat not in self.settings.allowed_user_ids:
@@ -545,6 +552,10 @@ class TelegramChannel(
             # Includes loss of a local ACK commit after a successful remote send.
             deliveries.settle(self.namespace, job_id, "unknown")
             self._log.warning("Telegram delivery outcome unknown; use /result")
+        finally:
+            # Notify only after the send attempt has settled. The journal remains authoritative.
+            if job is not None:
+                self.core.bus.publish(DeliveryChanged(job.conversation))
 
     async def _update_statuses(self):
         while True:
