@@ -220,26 +220,34 @@ async def test_windows_wsl_shell_cancel_after_start_cleans_up_without_partial_ou
     assert not result["output"] and result["exit_code"] is None
 
 
+def process_manager(tmp_path, local):
+    from acp_gateway.adapters.claude_code import ClaudeCodeProcessManager
+    from acp_gateway.adapters.codex import CodexProcessManager
+    from acp_gateway.config import AppConfig, SecretStore, Settings
+    from acp_gateway.connectors.launch import local_policies
+
+    profile = local.profile
+    kind = profile.kind
+    settings = getattr(profile, kind)
+    config = AppConfig(Settings(agents=[profile], data_dir=tmp_path), SecretStore(), None, None)
+    manager_type = CodexProcessManager if kind == "codex" else ClaudeCodeProcessManager
+    manager = manager_type(
+        settings, local_policies(config)[profile.alias], sessions=local.managed_sessions()
+    )
+    return config, manager
+
+
 @pytest.mark.parametrize("kind", ["codex", "claude_code"])
 async def test_windows_wsl_idle_waits_for_approval_then_releases_and_resumes(tmp_path, kind):
     """Use real Windows launchers and Linux children, with a one-second test timer."""
-    from acp_gateway.adapters.claude_code import ClaudeCodeProcessManager
-    from acp_gateway.adapters.codex import CodexProcessManager
     from acp_gateway.adapters.runtime_inventory import connector_inventory, watch_idle
-    from acp_gateway.config import AppConfig, SecretStore, Settings
-    from acp_gateway.connectors.launch import local_policies
     from acp_gateway.connectors.protocol import RuntimeSessionRef
 
     scenario = "approval" if kind == "codex" else "permission-Bash"
     local = create_client(tmp_path, kind, scenario)
     profile = local.profile
-    settings = getattr(profile, kind)
-    settings.idle_timeout = 1
-    config = AppConfig(Settings(agents=[profile]), SecretStore(), None, None)
-    manager_type = CodexProcessManager if kind == "codex" else ClaudeCodeProcessManager
-    manager = manager_type(
-        settings, local_policies(config)[profile.alias], sessions=local.managed_sessions()
-    )
+    getattr(profile, kind).idle_timeout = 1
+    _, manager = process_manager(tmp_path, local)
     managers = {profile.alias: manager}
     client = AgentClient(profile, pin_dir=tmp_path / "pins", transport_factory=manager.open)
     deciding = asyncio.Event()
@@ -294,3 +302,66 @@ async def test_windows_wsl_idle_waits_for_approval_then_releases_and_resumes(tmp
         await client.close()
         await manager.close()
     assert owned_not_running(tmp_path)
+
+
+@pytest.mark.parametrize("kind", ["codex", "claude_code"])
+async def test_windows_wsl_diagnostics_only_explicitly_initialize_and_release(tmp_path, kind):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from acp_gateway.connectors.computer_diagnostics import ComputerDiagnostics
+    from acp_gateway.connectors.maintenance import ConnectorMaintenance
+    from acp_gateway.connectors.protocol import InstallationReport, RuntimeRequest
+
+    local = create_client(tmp_path, kind, "happy")
+    config, manager = process_manager(tmp_path, local)
+    profile = local.profile
+    maintenance = ConnectorMaintenance([profile], {profile.alias: manager})
+    report = InstallationReport(
+        platform="win32", manager="unmanaged", source="editable", installed_version="0.2.8"
+    )
+    updates = SimpleNamespace(
+        report=lambda: report,
+        readiness=lambda backend: "worker_stopped" if backend == "git" else "unknown",
+    )
+    processes = []
+
+    async def factory(alias, diagnostic_failure=None):
+        assert alias == profile.alias
+        if kind == "claude_code":
+            connection = await manager.open(on_failed_cleanup=diagnostic_failure)
+        else:
+            connection = await manager.open()
+        processes.append(connection.process)
+        return connection
+
+    diagnostics = ComputerDiagnostics(config, maintenance, updates, {profile.alias: local}, factory)
+    maintenance.services.append(diagnostics)
+    try:
+        summary = await diagnostics.request(
+            RuntimeRequest(epoch=uuid4(), request=uuid4(), action="diagnostics")
+        )
+        assert summary.diagnostics.probe == "not_run"
+        assert summary.diagnostics.updater == "worker_stopped"
+        assert not processes and not (tmp_path / "native-owned.json").exists()
+        checked = await diagnostics.request(
+            RuntimeRequest(epoch=uuid4(), request=uuid4(), action="initialize", alias=profile.alias)
+        )
+        assert checked.diagnostics.probe == "ok" and checked.diagnostics.maintenance == "idle"
+        assert checked.diagnostics.probe_alias == profile.alias
+        assert len(processes) == 1 and processes[0]._wsl_cleanup_verified
+        assert processes[0].returncode is not None and owned_not_running(tmp_path)
+        assert not manager.runtime_inventory()["transports"]
+        if kind == "codex":
+            log = (tmp_path / "synthetic-peer.log").read_text().splitlines()
+            methods = [json.loads(line).get("method") for line in log]
+            assert "initialize" in methods
+            assert not {"thread/start", "thread/resume", "turn/start"}.intersection(methods)
+        else:
+            log = (tmp_path / "claude-peer.log").read_text().splitlines()
+            frames = [json.loads(line)["frame"] for line in log]
+            assert "argv" in frames[0]
+            assert [r["type"] for r in frames[1:]] == ["control_request"]
+            assert frames[1]["request"]["subtype"] == "initialize"
+    finally:
+        await manager.close()
