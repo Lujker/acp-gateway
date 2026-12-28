@@ -218,3 +218,79 @@ async def test_windows_wsl_shell_cancel_after_start_cleans_up_without_partial_ou
         result = await asyncio.wait_for(operation, timeout=15)
     assert result["state"] == "cancelled" and result["cleanup_verified"]
     assert not result["output"] and result["exit_code"] is None
+
+
+@pytest.mark.parametrize("kind", ["codex", "claude_code"])
+async def test_windows_wsl_idle_waits_for_approval_then_releases_and_resumes(tmp_path, kind):
+    """Use real Windows launchers and Linux children, with a one-second test timer."""
+    from acp_gateway.adapters.claude_code import ClaudeCodeProcessManager
+    from acp_gateway.adapters.codex import CodexProcessManager
+    from acp_gateway.adapters.runtime_inventory import connector_inventory, watch_idle
+    from acp_gateway.config import AppConfig, SecretStore, Settings
+    from acp_gateway.connectors.launch import local_policies
+    from acp_gateway.connectors.protocol import RuntimeSessionRef
+
+    scenario = "approval" if kind == "codex" else "permission-Bash"
+    local = create_client(tmp_path, kind, scenario)
+    profile = local.profile
+    settings = getattr(profile, kind)
+    settings.idle_timeout = 1
+    config = AppConfig(Settings(agents=[profile]), SecretStore(), None, None)
+    manager_type = CodexProcessManager if kind == "codex" else ClaudeCodeProcessManager
+    manager = manager_type(
+        settings, local_policies(config)[profile.alias], sessions=local.managed_sessions()
+    )
+    managers = {profile.alias: manager}
+    client = AgentClient(profile, pin_dir=tmp_path / "pins", transport_factory=manager.open)
+    deciding = asyncio.Event()
+    release = asyncio.Event()
+    decisions = []
+
+    async def choose(request):
+        deciding.set()
+        await release.wait()
+        decisions.append(request)
+        return request.option("reject_once").option_id
+
+    client.set_permission_handler(choose)
+    prompt = watcher = None
+    try:
+        sid = await client.new_session()
+        refs = [RuntimeSessionRef(alias=profile.alias, session_id=sid)]
+
+        def snapshot():
+            return connector_inventory([profile], managers, 1, refs)
+
+        prompt = asyncio.create_task(client.ask(sid, "hello"))
+        await asyncio.wait_for(deciding.wait(), timeout=12)
+        stream = next(iter(manager._streams))
+        watcher = asyncio.create_task(watch_idle(managers, interval=0.05))
+        # Wait past a real deadline with a permission pending. Polling the
+        # inventory must not prevent the next idle shutdown.
+        await asyncio.sleep(1.2)
+        busy = snapshot()
+        assert busy.matched == [0] and sid not in busy.model_dump_json()
+        row = busy.profiles[0]
+        assert row.environment == "wsl" and row.launchers == row.approvals == row.turns == 1
+        assert row.idle_timeout == 1 and not row.closing
+        release.set()
+        assert (await prompt).text == ("Hello world" if kind == "codex" else "hello")
+        async with asyncio.timeout(12):
+            while snapshot().profiles[0].launchers or manager._streams:
+                await asyncio.sleep(0.05)
+        empty = snapshot()
+        assert empty.matched == [] and not empty.profiles[0].uncertain
+        assert stream.process._wsl_cleanup_verified and owned_not_running(tmp_path)
+        assert (await client.ask(sid, "hello")).text == (
+            "Hello world" if kind == "codex" else "hello|hello"
+        )
+        assert len(decisions) == 2 and snapshot().matched == [0]
+    finally:
+        release.set()
+        for task in (watcher, prompt):
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        await client.close()
+        await manager.close()
+    assert owned_not_running(tmp_path)
