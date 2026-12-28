@@ -18,6 +18,20 @@ import uuid
 from pathlib import Path
 
 
+def _notice(message: str, *, error: bool = False) -> None:
+    """Console output must never change a completed operation or its status file."""
+    stream = sys.stderr if error else sys.stdout
+    if stream is None:
+        return
+    with contextlib.suppress(OSError, ValueError):
+        try:
+            print(message, file=stream, flush=True)
+        except UnicodeEncodeError:
+            print(
+                message.encode("ascii", "backslashreplace").decode("ascii"), file=stream, flush=True
+            )
+
+
 @contextlib.contextmanager
 def lease(path: Path, *, exclusive: bool):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -168,7 +182,7 @@ def restore(plan: dict, backup: Path) -> None:
             # The restored prefix is complete and independent. Busy DLLs in
             # this retired directory must not turn successful recovery into
             # a partially installed program or destroy its snapshot.
-            print(f"Retired environment cleanup deferred: {retired}", flush=True)
+            _notice(f"Retired environment cleanup deferred: {retired}")
 
 
 def health(plan: dict) -> None:
@@ -243,10 +257,7 @@ def execute(plan: dict, backup: Path) -> int:
     except (OSError, ValueError, subprocess.SubprocessError):
         restore(plan, backup)
         shutil.rmtree(backup)
-        print(
-            "Update failed; previous environment, entry point and database were restored.",
-            flush=True,
-        )
+        _notice("Update failed; previous environment, entry point and database were restored.")
         return 1
     if current:
         temporary = current.with_suffix(".tmp")
@@ -256,7 +267,7 @@ def execute(plan: dict, backup: Path) -> int:
         temporary.replace(current)
         if previous and (previous / "plan.json").is_file():
             shutil.rmtree(previous)
-    print(f"Maintenance verified. Recovery snapshot: {backup}", flush=True)
+    _notice(f"Maintenance verified. Recovery snapshot: {backup}")
     return 0
 
 
@@ -289,12 +300,12 @@ def main() -> int:
         record_result(plan, "succeeded" if code == 0 else "failed", code)
         return code
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        print(
+        _notice(
             f"Maintenance failed: {type(exc).__name__}: {exc}. Recovery files were kept.",
-            file=sys.stderr,
+            error=True,
         )
         if Path(plan["backup"]).is_dir():
-            print(f"Recovery snapshot: {plan['backup']}", file=sys.stderr)
+            _notice(f"Recovery snapshot: {plan['backup']}", error=True)
         record_result(plan, "failed", 1)
         return 1
     finally:

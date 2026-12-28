@@ -66,6 +66,37 @@ def test_backup_includes_committed_wal(plan, tmp_path):
         connection.close()
 
 
+@pytest.mark.parametrize("mode", ["legacy", "broken", "no_stream"])
+def test_console_failure_cannot_reverse_a_verified_update(plan, tmp_path, monkeypatch, mode):
+    import io
+
+    class BrokenOutput(io.StringIO):
+        def write(self, text):
+            raise BrokenPipeError
+
+    output = {
+        "legacy": io.TextIOWrapper(io.BytesIO(), encoding="cp1252"),
+        "broken": BrokenOutput(),
+        "no_stream": None,
+    }[mode]
+    work = tmp_path / "handoff"
+    work.mkdir()
+    manifest = work / "plan.json"
+    backup = tmp_path / "Резерв 日本"
+    plan.update(backup=str(backup), result=str(tmp_path / "result.json"))
+    manifest.write_text(json.dumps(plan), encoding="utf-8")
+    monkeypatch.setattr(worker.sys, "argv", ["worker.py", str(manifest)])
+    monkeypatch.setattr(worker, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(worker, "health", lambda plan: None)
+    with monkeypatch.context() as patch:
+        patch.setattr(worker.sys, "stdout", output)
+        code = worker.main()
+    assert code == 0
+    assert json.loads(Path(plan["result"]).read_text(encoding="utf-8"))["status"] == "succeeded"
+    assert (backup / "database").is_file()
+    assert not work.exists()
+
+
 def test_success_keeps_recovery_snapshot(plan, tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "run", lambda *args, **kwargs: None)
     monkeypatch.setattr(worker, "health", lambda plan: None)

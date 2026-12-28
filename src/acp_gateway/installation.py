@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from importlib.metadata import distribution
 from pathlib import Path
 
@@ -150,6 +150,14 @@ def _service_preflight(*, uninstall: bool) -> list[str]:
     return installed
 
 
+def _report_queued(message: str, result: str) -> None:
+    """The worker already owns the request. Never publish a lossy result path."""
+    with suppress(OSError, ValueError):
+        print(message, flush=True)
+        result.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
+        print("ACPGW_MAINTENANCE_RESULT=" + result, flush=True)
+
+
 def _handoff(args, command: list[str], descriptor: int) -> None:
     from acp_gateway import maintenance_worker
 
@@ -233,18 +241,18 @@ def _handoff(args, command: list[str], descriptor: int) -> None:
                 stdout=sys.stdout,
                 stderr=sys.stderr,
             )
-            print(
-                "Maintenance queued on Windows; use update --status for the verified result.",
-                flush=True,
-            )
-            print("ACPGW_MAINTENANCE_RESULT=" + plan["result"], flush=True)
+        else:
+            os.set_inheritable(descriptor, True)
+            os.execv(base_python, [base_python, str(helper), str(manifest)])  # noqa: S606 — base interpreter
             return
-        os.set_inheritable(descriptor, True)
-        os.execv(base_python, [base_python, str(helper), str(manifest)])  # noqa: S606 — base interpreter
     except BaseException:
         maintenance_worker.record_result(plan, "failed", 1)
         shutil.rmtree(temporary, ignore_errors=True)
         raise
+    _report_queued(
+        "Maintenance queued on Windows; use update --status for the verified result.",
+        plan["result"],
+    )
 
 
 @contextmanager
@@ -428,22 +436,24 @@ def _handoff_service_update(args, descriptor):
             if args.handoff_file:
                 with args.handoff_file.open("x", encoding="utf-8") as stream:
                     json.dump(handoff, stream)
-            else:
-                subprocess.Popen(  # noqa: S603 — copied helper and base interpreter
-                    [handoff["python"], handoff["worker"], handoff["manifest"]],
-                    close_fds=True,
-                    stdin=subprocess.DEVNULL,
-                )
-                print("Service update queued; use update --status for the complete result.")
-                print("ACPGW_MAINTENANCE_RESULT=" + plan["result"])
+                return
+            subprocess.Popen(  # noqa: S603 — copied helper and base interpreter
+                [handoff["python"], handoff["worker"], handoff["manifest"]],
+                close_fds=True,
+                stdin=subprocess.DEVNULL,
+            )
+        else:
+            os.set_inheritable(descriptor, True)
+            os.execv(sys._base_executable, [sys._base_executable, str(helper), str(manifest)])  # noqa: S606
             return
-        os.set_inheritable(descriptor, True)
-        os.execv(sys._base_executable, [sys._base_executable, str(helper), str(manifest)])  # noqa: S606
     except BaseException:
         service_update_worker.record(plan, "failed", "handoff", 1)
         Path(plan["pending_pointer"]).unlink(missing_ok=True)
         shutil.rmtree(temporary, ignore_errors=True)
         raise
+    _report_queued(
+        "Service update queued; use update --status for the complete result.", plan["result"]
+    )
 
 
 def latest_stable_release() -> Version | None:
