@@ -8,6 +8,22 @@ from starlette.responses import JSONResponse
 from acp_gateway.config import is_loopback_host
 
 
+def _direct_local_request(scope, parts) -> bool:
+    # Delegation is local even when a proxy rewrites Host to localhost.
+    peer = scope.get("client")
+    if not peer or not is_loopback_host(peer[0]):
+        return False
+    headers = [name.lower() for name, _ in scope["headers"]]
+    if headers.count(b"host") != 1 or headers.count(b"authorization") != 1:
+        return False
+    if any(h in {b"origin", b"forwarded"} or h.startswith(b"x-forwarded-") for h in headers):
+        return False
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    if parts.port is not None:
+        host += f":{parts.port}"
+    return dict(scope["headers"])[b"host"].lower() == host.encode("ascii")
+
+
 def body_limit(max_prompt_length: int) -> int:
     # JSON may escape every character as \uXXXX, or a surrogate pair (12 bytes).
     return 12 * max_prompt_length + 8192
@@ -15,12 +31,20 @@ def body_limit(max_prompt_length: int) -> int:
 
 class OwnerAccess:
     def __init__(
-        self, app, *, token: str, max_body_bytes: int, mcp_app=None, startup_hold=None
+        self,
+        app,
+        *,
+        token: str,
+        max_body_bytes: int,
+        mcp_app=None,
+        startup_hold=None,
+        client_app=None,
     ) -> None:
         self.app = app
         self._token = f"Bearer {token}".encode()
         self._limit = max_body_bytes
         self._mcp_app = mcp_app
+        self._client_app = client_app
         self._startup_hold = startup_hold
 
     async def __call__(self, scope, receive, send) -> None:
@@ -60,8 +84,28 @@ class OwnerAccess:
         if not valid_host:
             await self._reject(scope, receive, send, 400, "a loopback Host header is required")
             return
-        if not secrets.compare_digest(headers.get(b"authorization", b""), self._token):
+        path = scope["path"]
+        client = self._client_app is not None and (path == "/api/v1" or path.startswith("/api/v1/"))
+        delegation = path == "/client-sessions" or path.startswith("/client-sessions/")
+        authorization = headers.get(b"authorization", b"")
+        target = self.app
+        if client:
+            # Switch the entire ASGI target. A client grant can never authorize
+            # a route in the admin application, including unknown/nested paths.
+            target = self._client_app
+            device = target.state.devices.authenticate(authorization)
+            if device is None:
+                await self._reject(scope, receive, send, 401, "invalid device credential")
+                return
+            scope = {**scope, "state": {**scope.get("state", {}), "device": device}}
+        elif not secrets.compare_digest(authorization, self._token):
             await self._reject(scope, receive, send, 401, "invalid bearer token")
+            return
+        if (client or delegation) and not _direct_local_request(scope, parts):
+            await self._reject(scope, receive, send, 403, "direct local connection required")
+            return
+        if client and len(scope.get("query_string", b"")) > 2048:
+            await self._reject(scope, receive, send, 414, "query too long")
             return
         if pending and (
             self._startup_hold.failed
@@ -70,13 +114,14 @@ class OwnerAccess:
         ):
             await self._reject(scope, receive, send, 503, "gateway awaiting activation")
             return
+        limit = min(self._limit, 8192) if client or delegation else self._limit
         body = bytearray()
         while True:
             message = await receive()
             if message["type"] == "http.disconnect":
                 return
             body.extend(message.get("body", b""))
-            if len(body) > self._limit:
+            if len(body) > limit:
                 await self._reject(scope, receive, send, 413, "request body is too large")
                 return
             if not message.get("more_body", False):
@@ -95,7 +140,7 @@ class OwnerAccess:
                 message["headers"] = [*message.get("headers", []), (b"cache-control", b"no-store")]
             await send(message)
 
-        await self.app(scope, replay, no_cache)
+        await target(scope, replay, no_cache)
 
     @staticmethod
     async def _reject(scope, receive, send, status, detail):

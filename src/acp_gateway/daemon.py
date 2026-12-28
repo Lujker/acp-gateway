@@ -196,7 +196,19 @@ def configured_app(config: AppConfig):
                 get_logger(__name__).exception("updater provisioning failed")
 
         app = create_app(
-            core, cli, token, mcp=mcp, ingress=ingress, startup=startup_updates, startup_hold=hold
+            core,
+            cli,
+            token,
+            mcp=mcp,
+            ingress=ingress,
+            startup=startup_updates,
+            startup_hold=hold,
+            pairing=pairing,
+            allowed_telegram=(
+                config.settings.telegram.allowed_user_ids
+                if config.settings.telegram.enabled
+                else ()
+            ),
         )
         app.state.dispatcher = dispatcher
         yield app

@@ -50,6 +50,8 @@ def _mask_quoted_pair(match: re.Match[str]) -> str:
 
 # Quantifiers are bounded or possessive so hostile input cannot backtrack catastrophically.
 _TEXT_PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
+    # Short-lived device credentials must not accumulate in the process registry.
+    (re.compile(r"acpgw_d1_[a-f0-9]{24}_[A-Za-z0-9_-]{43}"), MASK),
     # ?token=..., &secret=..., key=... in URLs and query strings
     (
         re.compile(r"(?i)\b([\w-]*(?:token|secret|key|passw\w*))=([^&\s'\"]+)"),

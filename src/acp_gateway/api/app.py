@@ -38,6 +38,7 @@ from acp_gateway.core.bus import Subscription
 from acp_gateway.log import get_logger, redact_value
 from acp_gateway.storage import Conversation, JobStatus
 
+from .clients import install_clients
 from .schemas import (
     ApprovalDecision,
     ConversationRequest,
@@ -70,6 +71,8 @@ def create_app(
     ingress=None,
     startup=None,
     startup_hold=None,
+    pairing=None,
+    allowed_telegram=(),
 ) -> FastAPI:
     if not token.get_secret_value():
         raise ValueError("the owner API token is required")
@@ -90,6 +93,7 @@ def create_app(
                     background = asyncio.create_task(startup())
                 yield
         finally:
+            app.state.client_devices.close()
             if background is not None:
                 background.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -100,11 +104,13 @@ def create_app(
     app = FastAPI(lifespan=lifecycle, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.core = core
     app.state.cli = cli
+    client_app = install_clients(app, core, pairing, allowed_telegram)
     app.add_middleware(
         OwnerAccess,
         token=token.get_secret_value(),
         max_body_bytes=body_limit(core.policy.settings.max_prompt_length),
         mcp_app=mcp.app if mcp is not None else None,
+        client_app=client_app,
         startup_hold=startup_hold,
     )
 
