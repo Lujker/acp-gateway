@@ -1,7 +1,7 @@
 # Behind a reverse proxy that already runs on the host (its own Compose
 # project, its own TLS certificate). The Gateway joins that proxy's Docker
 # network under the alias acpgw-dispatcher and publishes no host ports; the
-# proxy forwards the exact connector path with nginx-location.conf.example.
+# proxy forwards the connector and /pair paths using nginx-location.conf.example.
 # Set ACPGW_PROXY_NETWORK in .env to the name of the proxy's network.
 services:
   gateway:

@@ -230,8 +230,10 @@ HTTP-порт этой конфигурации не требуется. Про�
 Разрешите выбранный HTTPS-порт в политике firewall.
 
 [Конфигурация nginx](../../deploy/docker/nginx.conf.example) подключает
-[точный location коннекторов](../../deploy/docker/nginx-location.conf.example).
-Он сохраняет путь `/acpgw/connect`, заголовки WebSocket и авторизации.
+[два точных пути](../../deploy/docker/nginx-location.conf.example).
+И `/acpgw/connect`, и `/acpgw/connect/pair` нужны на одном входе коннекторов
+с сохранением пути и заголовков WebSocket. В старом комплекте мог быть только
+первый путь. Проверьте оба до привязки нового компьютера.
 Docker DNS разрешается во время запроса, поэтому отсутствие Gateway не мешает
 nginx запуститься. Owner API и MCP не проксируются; другие пути возвращают 404.
 

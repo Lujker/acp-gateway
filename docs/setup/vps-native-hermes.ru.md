@@ -1,11 +1,13 @@
 # Linux VPS без Docker: dispatcher, Telegram и два Windows Hermes
 
-[Пошаговая самостоятельная установка 0.2.0rc1](self-install-0.2.0rc1.ru.md).
+Для первой установки используйте [инструкцию для 0.2.8](self-install-pypi.ru.md).
+Ниже приведён исторический сценарий P4.8 с ручной регистрацией. Для обычной
+привязки ПК используйте [подключение с подтверждением](connector-pairing.md).
+[Пример WSS](#3-предоставить-wss) учитывает оба пути.
 
 Основной маршрут P4.8: один dispatcher в uv tool на VPS, исходящие WSS-подключения
 двух Windows connectors, отдельные диалоги в уже запущенных Hermes Desktop.
-Текущий проверенный кандидат — 0.2.0rc1; опубликованный 0.1.0 и прежний preview не покрывают
-все текущие изменения. Этот документ — сценарий развёртывания, а не отчёт о его
+Для исходного сценария проверяли кандидат 0.2.0rc1. Этот документ — сценарий развёртывания, а не отчёт о его
 выполнении. [Матрица P4.8.5](../items/p48-delivery-plan.ru.md#отдельный-этап-установка-и-приёмка-p485)
 разделяет проверки агента и действия пользователя.
 
@@ -94,13 +96,24 @@ gateway_cli doctor
 
 ## 3. Предоставить WSS
 
-На существующем HTTPS proxy направить только connector path к
-`http://127.0.0.1:18766/acpgw/connect`, сохранив path и WebSocket upgrade.
-Пример location внутри уже настроенного nginx HTTPS server с действующим
-сертификатом для `gateway.example.com`:
+В существующем HTTPS-сервере nginx направьте пути соединения и привязки
+на один вход коннекторов. Сохраните путь, заголовки
+[WebSocket](https://nginx.org/en/docs/http/websocket.html) и действующий
+сертификат. В примере задано `connector.connect_path: /acpgw/connect`.
+Для другого пути измените обе секции, оставив суффикс `/pair` у второй.
 
 ```nginx
 location = /acpgw/connect {
+    proxy_pass http://127.0.0.1:18766;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+location = /acpgw/connect/pair {
     proxy_pass http://127.0.0.1:18766;
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;

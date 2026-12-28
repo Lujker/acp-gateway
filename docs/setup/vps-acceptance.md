@@ -213,8 +213,10 @@ If another service owns it, choose a free port with `ACPGW_HTTPS_PORT=18443` in
 its port. Allow the selected HTTPS port in your firewall policy.
 
 The [nginx configuration](../../deploy/docker/nginx.conf.example) includes
-[the exact connector location](../../deploy/docker/nginx-location.conf.example).
-It preserves `/acpgw/connect` and WebSocket/authentication headers. Docker DNS is
+[the connector and pairing locations](../../deploy/docker/nginx-location.conf.example).
+Both `/acpgw/connect` and `/acpgw/connect/pair` go to the same connector listener
+with their original WebSocket paths. Older release bundles may include only the
+first location. Check both before pairing a PC. Docker DNS is
 resolved at request time, so an absent Gateway cannot prevent nginx from starting.
 Owner API and MCP are not proxied; other paths return 404.
 

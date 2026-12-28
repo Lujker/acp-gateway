@@ -77,13 +77,19 @@ echo 'ACPGW_PROXY_NETWORK=имя_сети' >> .env
 
 ### 3.2 Путь в прокси
 
-Добавьте в HTTPS-сервер прокси точный путь коннекторов. Для nginx образец —
-[`nginx-location.conf.example`](../../deploy/docker/nginx-location.conf.example):
-в блоке `http {}` прокси должны быть `resolver 127.0.0.11` и
-`map $http_upgrade $connection_upgrade`; если их нет, используйте
-`proxy_set_header Connection "upgrade"`. Адрес диспетчера — в переменной:
-nginx ищет его на каждом запросе, поэтому отсутствие диспетчера не мешает
-прокси стартовать, а путь просто отвечает 502.
+Укажите в HTTPS-сервере прокси два точных пути на один вход коннекторов.
+Основное соединение использует `/acpgw/connect`. Мастер подключения нового
+компьютера добавляет к нему `/pair`. **В образце из тега v0.2.8 второго пути
+нет.** При установке из него дополните файл на хосте по примеру ниже.
+Это также относится к файлу, смонтированному в собственный nginx из Compose.
+
+В контейнере nginx для переменного адреса нужен `resolver 127.0.0.11`
+в блоке `http {}` или выбранном `server {}`. В
+[образце](../../deploy/docker/nginx-location.conf.example) для заголовка
+`Connection` используется [map](../../deploy/docker/nginx.conf.example).
+В примере ниже для обоих путей явно указано
+[переключение на WebSocket](https://nginx.org/en/docs/http/websocket.html).
+Если диспетчер не запущен, прокси может стартовать и вернуть 502 на запрос.
 
 ```nginx
 location = /acpgw/connect {
@@ -100,10 +106,25 @@ location = /acpgw/connect {
     proxy_send_timeout 120s;
     proxy_connect_timeout 5s;
 }
+
+location = /acpgw/connect/pair {
+    set $acpgw_ingress acpgw-dispatcher:8766;
+    proxy_pass http://$acpgw_ingress;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_read_timeout 120s;
+    proxy_send_timeout 120s;
+    proxy_connect_timeout 5s;
+}
 ```
 
-Путь должен совпадать с `connector.connect_path` в `runtime/gateway.yaml`.
-Только HTTPS: в HTTP-сервер этот путь не добавляйте. Коннектор шлёт пульс
+Проверьте `connector.connect_path` в `runtime/gateway.yaml`. Если он отличается,
+измените оба пути, сохранив суффикс `/pair` у второго. При 404 во время привязки
+сначала проверьте вторую секцию. Оставьте оба пути только в HTTPS-сервере.
+Коннектор шлёт пульс
 каждые 20 секунд, поэтому таймаута 120 секунд хватает; если перед прокси
 стоит ещё один L4-прокси, его таймаут должен быть не меньше.
 
