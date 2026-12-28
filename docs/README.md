@@ -29,7 +29,7 @@ Historical documents are not current installation instructions.
 
 | Task | Guide |
 | --- | --- |
-| Telegram bot, commands and approval controls | [Telegram](setup/telegram.md) |
+| Telegram bot, commands and approval controls | [Telegram](setup/telegram.md), [памятка для версии в разработке](setup/telegram-operations.ru.md) |
 | Telegram delivery and status recovery | [Delivery and recovery](setup/telegram-recovery.md) |
 | CLI and local HTTP/SSE API | [Gateway](setup/gateway.md) |
 | Expose agents to Hermes through MCP | [Hermes MCP](setup/hermes.md) |

@@ -490,6 +490,31 @@ Use the [Docker preview instructions](telegram-preview-docker.ru.md) to try the
 unpublished branch on an existing VPS. Publication and live acceptance remain
 separate from source verification.
 
+### Private help and computer health (P4.19 development builds)
+
+Open `/help` for five short guides to computers, dialogues, jobs, updates
+and local commands. Topic buttons edit the same message. Reading help does
+not initialize an agent, contact a registry or change the selected dialogue.
+
+Choose a PC in `/computers` and open **Диагностика** or **Процессы агентов**.
+For a PC with ID `home`, the equivalent commands are listed below.
+
+| Command | What it does |
+| --- | --- |
+| `/diagnostics home` | Shows the connector version, service readiness, activity and pending requests |
+| `/diagnostics home code` | As the owner, check whether agent `code` can initialize. No dialogue or model prompt is created |
+| `/runtimes home 1` | Lists connector-managed Codex and Claude Code activity on the first page, including WSL profiles |
+| `/jobs active` | Lists the current chat's active jobs |
+| `/approvals` | Lists pending decisions |
+
+A process may stay open between turns. Refreshing this list does not reset
+the idle timer. Pending work or approvals prevent idle shutdown. A zero timeout
+disables automatic cleanup. For Claude Code, the shared connection can close
+only when all its dialogues are idle. Dialogue names are limited to matches
+from this private chat, up to 32 candidates among its 50 most recent dialogues.
+These counts cover processes owned by the connector. They exclude other
+desktop apps and independent agent sessions.
+
 ### Direct shell (P4.19 source development)
 
 Select a dialogue backed by a connected computer and send `!command` to run
@@ -539,3 +564,13 @@ repeat installation. Older peers keep agent operation without update commands.
 See [the companion setup and recovery guide](remote-updates.md) for native uv services,
 Windows paths, Docker-host policy, immutable images and rollback boundaries.
 For a new installation, start with [update setup](updates-out-of-box.md).
+
+In P4.19 development builds, long lists use **Назад** and **Далее** within
+the original message. Update buttons refer only to visible targets. A failed
+release refresh clears the cached version and artifact checks. Check again
+before preparing a new update. History distinguishes failed, cancelled and
+unknown results. For an unknown outcome, inspect the existing operation and
+the local service before taking further action. Repeating the installation
+could duplicate work.
+
+[Практическая памятка для Telegram на русском](telegram-operations.ru.md).
