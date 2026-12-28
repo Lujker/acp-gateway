@@ -68,3 +68,39 @@ def test_platform_first_install_and_installer_use_the_release_lock(tmp_path, mon
     monkeypatch.setattr(smoke_platform.shutil, "which", lambda name: name)
     with pytest.raises(InstallChecked):
         smoke_platform.smoke(wheel)
+
+
+def test_native_waits_for_the_actual_windows_worker(tmp_path, monkeypatch):
+    import json
+
+    import smoke_platform
+
+    record = tmp_path / "operation.json"
+    states = iter([{"status": "running"}, {"status": "failed", "returncode": 1}])
+    record.write_text(json.dumps({"status": "queued"}), encoding="utf-8")
+
+    def advance(_):
+        record.write_text(json.dumps(next(states)), encoding="utf-8")
+
+    monkeypatch.setattr(smoke_platform.time, "sleep", advance)
+    assert smoke_platform.maintenance_exit(record, deadline=float("inf")) == 1
+
+
+def test_native_does_not_accept_missing_or_ambiguous_worker_status(tmp_path):
+    import json
+
+    import pytest
+
+    import smoke_platform
+
+    record = tmp_path / "operation.json"
+    for status in [
+        {"status": "running"},
+        {"status": "unknown"},
+        {"status": "succeeded", "returncode": 1},
+        {"status": "failed", "returncode": 0},
+        {"status": "succeeded"},
+    ]:
+        record.write_text(json.dumps(status), encoding="utf-8")
+        with pytest.raises(RuntimeError, match="Maintenance"):
+            smoke_platform.maintenance_exit(record, deadline=0)

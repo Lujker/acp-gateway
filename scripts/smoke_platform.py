@@ -38,6 +38,23 @@ def set_fixture_version(project: Path, version: str) -> str:
     return previous
 
 
+def maintenance_exit(path: Path, *, deadline: float) -> int:
+    """Windows returns after launch. Only the worker can confirm the result."""
+    while True:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        status = record.get("status")
+        if status in ("succeeded", "failed"):
+            code = record.get("returncode")
+            require(
+                type(code) is int and code == (0 if status == "succeeded" else 1),
+                "Maintenance result and exit code disagree",
+            )
+            return code
+        require(status in ("queued", "running"), "Maintenance result is unknown")
+        require(time.monotonic() < deadline, "Maintenance did not finish")
+        time.sleep(0.2)
+
+
 def smoke(wheel: Path, binary: Path | None = None):
     uv = shutil.which("uv")
     if uv is None:
@@ -64,6 +81,8 @@ def smoke(wheel: Path, binary: Path | None = None):
             }
         )
         if os.name == "nt":
+            environment["WIN_PD_OVERRIDE_LOCAL_APPDATA"] = environment["LOCALAPPDATA"]
+            environment["WIN_PD_OVERRIDE_APPDATA"] = environment["APPDATA"]
             environment["UV_MANAGED_PYTHON"] = "true"
             environment["UV_PYTHON"] = "3.12"
         if os.name == "nt":
@@ -90,6 +109,7 @@ def smoke(wheel: Path, binary: Path | None = None):
         prefix = [str(entry), "--config", str(config), "--env-file", str(env_file)]
 
         def run(argv, *, ok=True, cwd=root):
+            deadline = time.monotonic() + 240
             result = subprocess.run(  # noqa: S603 — controlled argv
                 argv, env=environment, cwd=cwd, capture_output=True, text=True, timeout=240
             )
@@ -101,11 +121,15 @@ def smoke(wheel: Path, binary: Path | None = None):
                     if line.startswith(marker)
                 ]
                 if records:
-                    status = json.loads(Path(records[-1]).read_text(encoding="utf-8"))
+                    require(len(records) == 1, "Ambiguous Windows maintenance result")
+                    result_path = Path(records[0]).resolve(strict=True)
+                    require(result_path.is_relative_to(root.resolve()), "Unexpected result path")
+                    result.returncode = maintenance_exit(result_path, deadline=deadline)
+                elif result.returncode == 0 and argv[: len(prefix)] == prefix:
                     require(
-                        status["status"] in ("succeeded", "failed"), "Maintenance did not finish"
+                        argv[len(prefix)] not in ("update", "uninstall"),
+                        "Missing Windows maintenance result",
                     )
-                    result.returncode = status["returncode"]
             if (result.returncode == 0) != ok:
                 raise RuntimeError(f"Unexpected exit {result.returncode}: {result.stderr}")
             return result.stdout

@@ -152,10 +152,19 @@ def _service_preflight(*, uninstall: bool) -> list[str]:
 
 def _report_queued(message: str, result: str) -> None:
     """The worker already owns the request. Never publish a lossy result path."""
-    with suppress(OSError, ValueError):
+    try:
         print(message, flush=True)
         result.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
         print("ACPGW_MAINTENANCE_RESULT=" + result, flush=True)
+    except OSError:
+        # A failed buffered write may be retried at interpreter exit (code 120).
+        # Leave streams supplied by callers alone.
+        if sys.stdout is not None and sys.stdout is getattr(sys, "__stdout__", None):
+            with suppress(OSError, ValueError):
+                sys.stdout.close()
+    except ValueError:
+        # A closed stream or an unrepresentable path cannot carry the marker.
+        pass
 
 
 def _handoff(args, command: list[str], descriptor: int) -> None:
@@ -238,8 +247,8 @@ def _handoff(args, command: list[str], descriptor: int) -> None:
                 [base_python, str(helper), str(manifest)],
                 close_fds=True,
                 stdin=subprocess.DEVNULL,
-                stdout=sys.stdout,
-                stderr=sys.stderr,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
         else:
             os.set_inheritable(descriptor, True)
@@ -441,6 +450,8 @@ def _handoff_service_update(args, descriptor):
                 [handoff["python"], handoff["worker"], handoff["manifest"]],
                 close_fds=True,
                 stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
         else:
             os.set_inheritable(descriptor, True)

@@ -14,6 +14,30 @@ from acp_gateway import installation, service_update
 from acp_gateway.cli.main import _build_parser
 
 
+def test_cli_exits_cleanly_after_reader_closes_pipe():
+    # A buffered stdout may flush a second time at interpreter shutdown (exit 120).
+    import os
+
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from acp_gateway.installation import _report_queued; "
+                "_report_queued('Use update --status', 'result.json')",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=writer,
+            stderr=subprocess.PIPE,
+            timeout=30,
+        )
+    finally:
+        os.close(writer)
+    assert completed.returncode == 0, completed.stderr
+
+
 @pytest.mark.parametrize("managed", [False, True])
 @pytest.mark.parametrize("mode", ["utf8", "legacy", "broken", "spawn_error"])
 def test_worker_owns_handoff_after_spawn(tmp_path, monkeypatch, managed, mode):
@@ -46,6 +70,7 @@ def test_worker_owns_handoff_after_spawn(tmp_path, monkeypatch, managed, mode):
     def launch(argv, **kwargs):
         if mode == "spawn_error":
             raise OSError("worker could not start")
+        assert kwargs["stdout"] == kwargs["stderr"] == kwargs["stdin"] == subprocess.DEVNULL
         started.append(Path(argv[-1]))
 
     started = []
