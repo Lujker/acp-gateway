@@ -185,3 +185,35 @@ def test_attention_and_delivery_filters_remain_scoped_including_cursor(db):
     with pytest.raises(LookupError):
         feed.page(scope, delivery="unknown", before="a1")
     assert db._conn.total_changes == before
+
+
+@pytest.mark.parametrize("failures", [0, 40, 260])
+def test_attention_prefilter_keeps_full_pages_and_never_promotes_a_hidden_id(db, failures):
+    seed(db, "cli", "other", "older", status=JobStatus.FAILED)
+    seed(db, "cli", "other", "newer", status=JobStatus.INTERRUPTED)
+    for i in range(failures):
+        seed(db, "telegram", "8", f"hidden-{i}", status=JobStatus.FAILED)
+    options = dict(attention=True, limit=1, waiting=frozenset({"a1"}))
+    scope = access("cli", "telegram")
+    before = db._conn.total_changes
+    page = db.task_feed.page(scope, **options)
+    assert ids(page) == ["newer"] and page["next_before"] == "newer"
+    page = db.task_feed.page(scope, before=page["next_before"], **options)
+    assert ids(page) == ["older"] and page["next_before"] == "older"
+    page = db.task_feed.page(scope, before=page["next_before"], **options)
+    assert ids(page) == ["a1"] and page["next_before"] is None
+    with pytest.raises(LookupError):
+        db.task_feed.page(scope, before="hidden-0", **options)
+    assert not db.task_feed.page(access("mcp"), attention=True)["tasks"]
+    assert db._conn.total_changes == before
+
+
+def test_empty_attention_uses_a_bounded_probe_instead_of_joining_history(db):
+    statements = []
+    db._conn.set_trace_callback(statements.append)
+    try:
+        assert db.task_feed.page(access("cli"), attention=True)["tasks"] == []
+    finally:
+        db._conn.set_trace_callback(None)
+    assert any("UNION ALL" in s and "LIMIT" in s for s in statements)
+    assert all("JOIN sessions" not in s for s in statements)

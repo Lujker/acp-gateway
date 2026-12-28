@@ -12,6 +12,7 @@ from acp_gateway.storage.records import Conversation, JobStatus
 # Keep the rowid internal: cursors refer to a public job ID and are re-resolved
 # against current grants and filters. No rowid is persisted or sent to a client.
 _FROM = " FROM jobs j CROSS JOIN sessions s ON s.id=j.session_id "
+_ATTENTION_PROBE = 256
 _PAGE_FROM = _FROM + "LEFT JOIN outbound_deliveries d ON d.job_id=j.id "
 _METADATA = (
     "SELECT j.id, j.status, j.created_at, j.finished_at, s.channel, s.agent, "
@@ -83,6 +84,18 @@ class TaskFeed:
             condition += " AND substr(s.agent,1,length(?))=?"
             values.extend((prefix, prefix))
         if attention:
+            # Empty and sparse inboxes should not join every historical job to
+            # its session and delivery. A short list is only an optimization:
+            # check visibility and state again in the authoritative query below.
+            # When failures are common use the normal newest-first scan instead.
+            candidates = self._attention_candidates(waiting)
+            if candidates is not None:
+                if not candidates:
+                    if before is not None:
+                        raise LookupError("refresh the task list")
+                    return {"tasks": [], "next_before": None}
+                condition += " AND j.id IN (" + ",".join("?" for _ in candidates) + ")"
+                values.extend(candidates)
             condition += (
                 " AND (j.status IN ('failed','interrupted') OR d.state IN ('failed','unknown')"
             )
@@ -116,6 +129,19 @@ class TaskFeed:
             "tasks": [dict(row) for row in rows[:limit]],
             "next_before": rows[limit - 1]["id"] if len(rows) > limit else None,
         }
+
+    def _attention_candidates(self, waiting: frozenset[str]) -> list[str] | None:
+        if len(waiting) > _ATTENTION_PROBE:
+            return None
+        rows = self._conn.execute(
+            "SELECT id FROM jobs WHERE status IN ('failed','interrupted') "
+            "UNION ALL SELECT job_id FROM outbound_deliveries "
+            "WHERE state IN ('failed','unknown') LIMIT ?",
+            (_ATTENTION_PROBE + 1,),
+        ).fetchall()
+        if len(rows) + len(waiting) > _ATTENTION_PROBE:
+            return None
+        return [row[0] for row in rows] + sorted(waiting)
 
     def task(self, scope: TaskScope, job_id: str) -> dict | None:
         condition, values = scope.where()
