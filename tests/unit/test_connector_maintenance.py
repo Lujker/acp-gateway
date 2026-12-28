@@ -106,6 +106,24 @@ def _local_ipc_acl(tmp_path, monkeypatch, request):
     yield seam
 
 
+async def _post_when_published(client, path, **kwargs):
+    """Retry only a preflight refusal with proof the request was never submitted."""
+    request = client.directory / REQUEST
+    previous = request.read_bytes() if request.exists() else None
+    for _ in range(10):
+        response = await asyncio.to_thread(client.request, "POST", path, **kwargs)
+        if response.status_code != 409 or response.json() != {
+            "detail": "Live connector activity is unavailable"
+        }:
+            # Even an expected refusal must have reached the watcher.
+            assert request.read_bytes() != previous
+            return response
+        # A concurrent STATUS replacement can fail the reader's inode check.
+        assert (request.read_bytes() if request.exists() else None) == previous
+        await asyncio.sleep(0.01)
+    pytest.fail("No fresh activity available for maintenance preflight")
+
+
 @pytest.fixture
 def controller():
     return ConnectorMaintenance([SimpleNamespace(alias="hermes", backend="hermes")], {})
@@ -132,7 +150,7 @@ async def test_live_local_ipc_reserves_and_resumes_without_owner_api(tmp_path, c
             async with asyncio.timeout(10):
                 while not (tmp_path / STATUS).exists():
                     await asyncio.sleep(0.01)
-            prepared = await asyncio.to_thread(client.request, "POST", "/maintenance/prepare")
+            prepared = await _post_when_published(client, "/maintenance/prepare")
             assert prepared.status_code == 200
             published = json.loads((tmp_path / STATUS).read_bytes())["published"]
             assert 0 <= time.time() - published < 5
@@ -141,12 +159,12 @@ async def test_live_local_ipc_reserves_and_resumes_without_owner_api(tmp_path, c
             assert controller.status()["reserved"]
             with pytest.raises(Exception, match="reserved"):
                 controller.check_admission()
-            wrong = await asyncio.to_thread(
-                client.request, "POST", "/maintenance/resume", json={"token": "0" * 32}
+            wrong = await _post_when_published(
+                client, "/maintenance/resume", json={"token": "0" * 32}
             )
             assert wrong.status_code == 409
-            resumed = await asyncio.to_thread(
-                client.request, "POST", "/maintenance/resume", json={"token": token}
+            resumed = await _post_when_published(
+                client, "/maintenance/resume", json={"token": token}
             )
             assert resumed.status_code == 200
             assert not controller.status()["reserved"]
@@ -271,10 +289,10 @@ async def test_uncertain_restart_ack_crosses_live_ipc_and_still_reserves_atomica
             async with asyncio.timeout(5):
                 while not (tmp_path / STATUS).exists():
                     await asyncio.sleep(0.01)
-            denied = await asyncio.to_thread(client.request, "POST", "/maintenance/prepare")
+            denied = await _post_when_published(client, "/maintenance/prepare")
             assert denied.status_code == 409
-            prepared = await asyncio.to_thread(
-                client.request, "POST", "/maintenance/prepare", json={"restart_uncertain": True}
+            prepared = await _post_when_published(
+                client, "/maintenance/prepare", json={"restart_uncertain": True}
             )
             assert prepared.status_code == 200
             published = json.loads((tmp_path / STATUS).read_bytes())["published"]
@@ -328,9 +346,26 @@ async def test_activity_write_failure_is_logged_and_watcher_recovers(
                     assert not task.done()
                     await asyncio.sleep(0.01)
             assert attempts >= 3
+            # Emulate a STATUS replacement between the readiness observation
+            # and the client's own preflight. The real client must refuse
+            # before writing a request, then use a fresh record.
+            from acp_gateway.cli import connector_maintenance
+
+            checks = 0
+
+            def read_during_replace(directory):
+                nonlocal checks
+                checks += 1
+                if checks == 1:
+                    return {"state": "unknown", "idle_observed": False}
+                return read_status(directory)
+
+            monkeypatch.setattr(connector_maintenance, "read_status", read_during_replace)
             client = LocalClient(tmp_path, timeout=5)
-            response = await asyncio.to_thread(client.request, "POST", "/maintenance/prepare")
+            response = await _post_when_published(client, "/maintenance/prepare")
+            assert checks >= 2
             assert response.status_code == 200
+            assert response.json()["token"] == controller.token
             published = json.loads((tmp_path / STATUS).read_bytes())["published"]
             assert 0 <= time.time() - published < 5
             print(f"maintenance status age={time.time() - published:.3f}s")
