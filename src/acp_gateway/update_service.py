@@ -2,7 +2,9 @@
 
 import re
 import sqlite3
+import sys
 import time
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from acp_gateway.agents.errors import AgentError
@@ -10,7 +12,7 @@ from acp_gateway.connectors.protocol import UpdateOperation, UpdateRequest
 from acp_gateway.core import GatewayError
 from acp_gateway.update_delivery import official_image
 from acp_gateway.update_journal import ACTIVE, TERMINAL, Journal
-from acp_gateway.updates import installation_report
+from acp_gateway.updates import editable_connector, installation_report
 
 
 def public_operation(row):
@@ -27,6 +29,36 @@ class LocalUpdates:
         )
         self.path = root / "operations.db"
 
+    def git_scope(self):
+        from acp_gateway.remote_update_worker import git_scope
+
+        if not self.config.config_path or not self.config.env_file:
+            return None
+        return git_scope(Path(sys.prefix).parent, self.config.config_path, self.config.env_file)
+
+    def _worker_state(self, worker, backend=None):
+        if not isinstance(worker, dict) or not worker.get("published"):
+            return "worker_stopped"
+        if (
+            worker.get("role") != self.role
+            or worker.get("target") != self.target
+            or worker.get("backend") not in {"uv", "docker", "git"}
+            or (
+                worker.get("backend") == "git"
+                and (
+                    self.role != "connector"
+                    or not worker.get("scope")
+                    or worker["scope"] != self.git_scope()
+                )
+            )
+            or (backend is not None and worker.get("backend") != backend)
+        ):
+            return "scope_mismatch"
+        published = worker.get("published")
+        if type(published) not in {int, float} or not 0 <= time.time() - published <= 10:
+            return "heartbeat_stale"
+        return "ready"
+
     def readiness(self, backend=None):
         if not self.config.settings.updates.enabled:
             return "disabled"
@@ -36,19 +68,7 @@ class LocalUpdates:
         try:
             journal = Journal(self.path)
             worker = journal.worker()
-            if not isinstance(worker, dict) or not worker.get("published"):
-                return "worker_stopped"
-            if (
-                worker.get("role") != self.role
-                or worker.get("target") != self.target
-                or worker.get("backend") not in {"uv", "docker"}
-                or (backend is not None and worker.get("backend") != backend)
-            ):
-                return "scope_mismatch"
-            published = worker.get("published")
-            if type(published) not in {int, float} or not 0 <= time.time() - published <= 10:
-                return "heartbeat_stale"
-            return "ready"
+            return self._worker_state(worker, backend)
         except (OSError, ValueError, sqlite3.Error):
             return "unknown"
         finally:
@@ -60,32 +80,30 @@ class LocalUpdates:
 
     def report(self):
         report = installation_report(role=self.role)
+        if self.role == "connector" and editable_connector(report):
+            return report.model_copy(update={"can_update": self.available("git")})
         supported = report.platform in {"linux", "win32"} and (
             report.manager == "docker" or (report.manager == "uv" and report.source == "registry")
         )
         backend = "docker" if report.manager == "docker" else "uv"
         return report.model_copy(update={"can_update": supported and self.available(backend)})
 
+    def _allows(self, worker, version):
+        if not isinstance(worker, dict):
+            return False
+        if worker.get("backend") == "uv":
+            return True
+        if worker.get("backend") == "git":
+            return self._worker_state(worker, "git") == "ready"
+        return worker.get("backend") == "docker" and (
+            version in worker.get("versions", [])
+            or (worker.get("delivery") == "official" and official_image(version) is not None)
+        )
+
     def version_allowed(self, version):
         journal = Journal(self.path)
         try:
-            worker = journal.worker()
-            return bool(
-                isinstance(worker, dict)
-                and (
-                    worker.get("backend") == "uv"
-                    or (
-                        worker.get("backend") == "docker"
-                        and (
-                            version in worker.get("versions", [])
-                            or (
-                                worker.get("delivery") == "official"
-                                and official_image(version) is not None
-                            )
-                        )
-                    )
-                )
-            )
+            return self._allows(journal.worker(), version)
         except (OSError, ValueError, sqlite3.Error):
             return False
         finally:
@@ -111,11 +129,18 @@ class LocalUpdates:
             if request.action == "status":
                 return UpdateOperation(operation=request.operation, status="not_found")
             reason = ""
+            try:
+                worker = journal.worker()
+            except (ValueError, sqlite3.Error):
+                worker = None
+            binding = str(request.epoch)
+            if isinstance(worker, dict) and worker.get("backend") == "git":
+                binding = f"git:{worker.get('scope')}:{binding}"
             if not self.config.settings.updates.enabled:
                 reason = "disabled"
             elif not 0 < request.expires - time.time() <= 300:
                 reason = "expired"
-            elif not self.available():
+            elif self._worker_state(worker) != "ready":
                 reason = "worker_stopped"
             else:
                 if self.idle_check is not None:
@@ -140,7 +165,10 @@ class LocalUpdates:
                                     }.get(activity_reason(self.activity_status()), "busy")
                                 except Exception:
                                     reason = "activity_unknown"
-                if not reason and not self.version_allowed(request.target_version):
+                try:
+                    if not reason and not self._allows(worker, request.target_version):
+                        reason = "version_not_allowed"
+                except (OSError, ValueError, sqlite3.Error):
                     reason = "version_not_allowed"
             try:
                 row = journal.create(
@@ -150,7 +178,7 @@ class LocalUpdates:
                     target=self.target,
                     version=request.target_version,
                     current_version=request.current_version,
-                    binding=str(request.epoch),
+                    binding=binding,
                     expires=request.expires,
                     status="failed" if reason else "queued",
                 )

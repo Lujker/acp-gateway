@@ -71,7 +71,8 @@ default. Set `idle_timeout: 0` in the agent settings to disable this behavior.
 Individual Claude children on a busy transport are outside this policy.
 
 Registry updates require a supported uv install. Docker replacement needs a host
-companion and an allowed immutable image; editable Git updates remain manual.
+companion and an allowed immutable image. Stable 0.2.8 requires manual Git
+updates. P4.19 adds [local opt-in for a dedicated editable connector](setup/updates-out-of-box.md#editable-git-connector-p419-development-builds).
 Native chat import/shared Desktop attachment, VK and multi-user are not implemented.
 OS actions/modules and schedules remain deferred. Hermes cold resume has limits.
 

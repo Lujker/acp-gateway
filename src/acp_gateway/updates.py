@@ -36,6 +36,15 @@ def installation_report(*, role):
     )
 
 
+def editable_connector(report):
+    """Existing wire shape. An opted-in checkout advertises can_update separately."""
+    return (
+        report.platform in {"linux", "win32"}
+        and report.manager == "unmanaged"
+        and report.source == "editable"
+    )
+
+
 def artifact_availability(report, version, *, image_lookup=None, package_lookup=None):
     """A release announcement alone does not imply this backend has an artifact."""
     if not version or report is None:
@@ -52,7 +61,7 @@ def artifact_availability(report, version, *, image_lookup=None, package_lookup=
         report.manager == "uv"
         and report.source == "registry"
         and report.platform in {"linux", "win32"}
-    ):
+    ) or (editable_connector(report) and report.can_update):
         return (
             (version, "published")
             if (package_lookup or published_uv_version)(version)
@@ -179,8 +188,8 @@ class UpdateInventory:
     async def available_version(self, report):
         if not self.latest or report is None:
             return None, "unchecked"
-        key = (report.manager, report.source, report.platform, self.latest)
         async with self._check_lock:
+            key = (report.manager, report.source, report.platform, report.can_update, self.latest)
             if key not in self._artifacts:
                 try:
                     self._artifacts[key] = await asyncio.to_thread(

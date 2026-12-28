@@ -34,7 +34,18 @@ class RecoveryUnknown(ValueError):
     """Admission or recovery did not acknowledge completion; never replay."""
 
 
+def git_scope(checkout, config, env_file):
+    paths = [os.path.normcase(str(Path(p).resolve())) for p in (checkout, config, env_file)]
+    return hashlib.sha256(json.dumps(paths).encode("utf-8")).hexdigest()
+
+
 def valid_intent(policy, row):
+    binding = row.get("binding", "")
+    if policy.get("backend") == "git":
+        if not isinstance(binding, str) or not binding.startswith("git:" + policy["scope"] + ":"):
+            return False
+    elif isinstance(binding, str) and binding.startswith("git:"):
+        return False
     return bool(
         isinstance(row.get("id"), str)
         and OPERATION.fullmatch(row["id"])
@@ -74,7 +85,7 @@ def load_policy(path):
     if (
         type(policy.get("version")) is not int
         or policy.get("version") != 1
-        or policy.get("backend") not in {"uv", "docker"}
+        or policy.get("backend") not in {"uv", "docker", "git"}
         or policy.get("role") not in {"dispatcher", "connector"}
         or not isinstance(policy.get("target"), str)
         or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", policy.get("target", ""))
@@ -89,11 +100,18 @@ def load_policy(path):
         required.append("image_env")
     if policy["backend"] == "docker" and policy.get("auto_refresh"):
         required.append("refresh_tool")
-    required += (
-        ["entry", "result_dir"]
-        if policy["backend"] == "uv"
-        else ["docker", "project_dir", "override_file", "database", "work_dir", "container_spool"]
-    )
+    required += {
+        "uv": ["entry", "result_dir"],
+        "git": ["entry", "python", "git", "uv", "checkout"],
+        "docker": [
+            "docker",
+            "project_dir",
+            "override_file",
+            "database",
+            "work_dir",
+            "container_spool",
+        ],
+    }[policy["backend"]]
     if any(
         not isinstance(policy.get(key), str) or not Path(policy[key]).is_absolute()
         for key in required
@@ -121,6 +139,21 @@ def load_policy(path):
             raise ValueError("Updater override must be separate from base compose files")
     elif sys.platform not in {"linux", "win32"}:
         raise ValueError("Native updater currently supports Linux and Windows")
+    if policy["backend"] == "git":
+        root = Path(policy["checkout"])
+        win = sys.platform == "win32"
+        commands = root / ".venv" / ("Scripts" if win else "bin")
+        if (
+            policy["role"] != "connector"
+            or not isinstance(policy.get("origin"), str)
+            or root.resolve() != root
+            or (root / ".venv").resolve() != root / ".venv"
+            or Path(policy["entry"]) != commands / ("acpgw.exe" if win else "acpgw")
+            or Path(policy["python"]) != commands / ("python.exe" if win else "python")
+        ):
+            raise ValueError("Invalid editable connector policy")
+        policy["scope"] = git_scope(root, policy["config"], policy["env_file"])
+        policy["policy_file"] = str(path.absolute())
     if sys.platform == "win32":
         ensure_private_directory(Path(policy["spool_dir"]))
     return policy
@@ -157,7 +190,7 @@ def compose(policy):
 def cli(policy, *arguments, capture=False):
     prefix = (
         [policy["entry"]]
-        if policy["backend"] == "uv"
+        if policy["backend"] in {"uv", "git"}
         else [*compose(policy), "exec", "-T", "--interactive=false", policy["service"], "acpgw"]
     )
     return invoke(
@@ -409,6 +442,30 @@ def docker_update(policy, row):
                 raise RecoveryUnknown("Reservation release unacknowledged") from exc
 
 
+def git_update(policy, row):
+    # The helper reads the private policy and the already-claimed intent again.
+    # No path, branch or shell argument is taken from the remote request.
+    if load_policy(policy["policy_file"]) != policy:
+        return "failed", "stale"
+    result = subprocess.run(  # noqa: S603 — pinned interpreter and local arguments only
+        [policy["python"], "-I", "-m", "acp_gateway.git_update", policy["policy_file"], row["id"]],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=900,
+        check=False,
+    )
+    if result.returncode == 10:
+        return "failed", "version_not_allowed"
+    if result.returncode == 11:
+        return "failed", "stale"
+    if result.returncode == 12:
+        return "failed", "expired"
+    if result.returncode == 0 and version_info(policy).get("version") == row["version"]:
+        return "succeeded", ""
+    return "unknown", "unknown"
+
+
 def execute(policy, row):
     if not valid_intent(policy, row):
         return "failed", "conflict"
@@ -431,15 +488,24 @@ def execute(policy, row):
         "registry",
     ):
         return "failed", "unsupported"
-    if policy["backend"] == "uv" and policy["role"] == "connector":
+    if policy["backend"] == "git" and (info.get("manager"), info.get("source")) != (
+        "unmanaged",
+        "editable",
+    ):
+        return "failed", "unsupported"
+    if policy["backend"] in {"uv", "git"} and policy["role"] == "connector":
         reason = connector_preflight(policy)
         if reason:
             return "failed", reason
     try:
+        if policy["backend"] == "git":
+            return git_update(policy, row)
         return uv_update(policy, row) if policy["backend"] == "uv" else docker_update(policy, row)
     except (subprocess.TimeoutExpired, RecoveryUnknown):
         return "unknown", "unknown"
     except (OSError, ValueError, sqlite3.Error):
+        if policy["backend"] == "git":
+            return "unknown", "unknown"
         if policy["backend"] == "uv":
             result = result_for(policy, row)
             if result:
@@ -458,6 +524,7 @@ def heartbeat(policy, stopped, instance):
                     "target": policy["target"],
                     "backend": policy["backend"],
                     "versions": list(policy.get("images", {})),
+                    **({"scope": policy["scope"]} if policy["backend"] == "git" else {}),
                     "delivery": policy.get("delivery", "local"),
                     "published": time.time(),
                     "instance": instance,
@@ -488,10 +555,15 @@ def run(policy, *, policy_path=None):
             "registry",
         ):
             raise ValueError("Updater requires a registry uv installation")
+        if policy["backend"] == "git" and (info.get("manager"), info.get("source")) != (
+            "unmanaged",
+            "editable",
+        ):
+            raise ValueError("Git updater requires an editable connector installation")
         journal = Journal(root / "operations.db")
         # A claimed operation is never dispatched again after companion restart.
         for row in journal.unfinished():
-            if valid_intent(policy, row) and row["status"] == "running":
+            if row["status"] == "running" and OPERATION.fullmatch(row["id"]):
                 journal.transition(row["id"], ("running",), "unknown", "unknown")
         stopped = threading.Event()
         instance = uuid4().hex
@@ -518,6 +590,9 @@ def run(policy, *, policy_path=None):
                     if signalled[0]:
                         break
                     if not valid_intent(policy, row):
+                        if row["status"] == "unknown":
+                            # A new local policy cannot decide the previous worker's outcome.
+                            continue
                         journal.conn.execute(
                             "UPDATE operations SET status='failed',reason='conflict' WHERE id=?",
                             (row["id"],),
@@ -559,7 +634,7 @@ def refresh_after_update(policy, row, policy_path):
     if not valid_intent(policy, row):
         raise ValueError("Invalid runtime refresh operation")
     arguments = ["updater", "--policy", str(policy_path), "stage-runtime"]
-    if policy["backend"] == "uv":
+    if policy["backend"] in {"uv", "git"}:
         cli(policy, *arguments)
     else:
         invoke(

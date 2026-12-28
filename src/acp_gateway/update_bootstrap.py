@@ -72,6 +72,14 @@ def ensure_updates(config, *, role, target=None, timeout=5):
     if role not in {"dispatcher", "connector"}:
         raise ValueError("Updater role must be dispatcher or connector")
     info = installation_info()
+    if role == "connector" and (info["manager"], info["source"]) == ("unmanaged", "editable"):
+        from acp_gateway.update_service import LocalUpdates
+
+        if target and LocalUpdates(config, role=role, target=target).available("git"):
+            return BootstrapResult(True, "ready")
+        return BootstrapResult(
+            False, "Editable connector requires explicit updater --init --git-checkout"
+        )
     if sys.platform not in {"linux", "win32"} or (info["manager"], info["source"]) != (
         "uv",
         "registry",

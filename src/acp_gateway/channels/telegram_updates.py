@@ -5,7 +5,7 @@
 import asyncio
 
 from acp_gateway.core import GatewayError
-from acp_gateway.updates import RELEASE_ERRORS
+from acp_gateway.updates import RELEASE_ERRORS, editable_connector
 
 
 class Updates:
@@ -92,10 +92,17 @@ class Updates:
                 }.get(target["state"], "версия временно недоступна; обновите список")
                 lines += ["", f"{label}: {state}"]
                 continue
+            manager = "Git" if editable_connector(report) else report.manager
             lines += [
                 "",
-                f"{label}: {report.installed_version} ({report.manager}, {report.platform})",
+                f"{label}: {report.installed_version} ({manager}, {report.platform})",
             ]
+            if editable_connector(report):
+                lines.append(
+                    "Fast-forward до тега версии. Сначала сохраните локальные правки в Git."
+                    if report.can_update
+                    else "Разрешите эту копию на ПК через updater --init --git-checkout."
+                )
             if not report.can_update:
                 lines += ["Updater недоступен; подробности — в диагностике компьютера."]
             if target["newer_stable"]:

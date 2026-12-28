@@ -145,6 +145,12 @@ class ComputerDiagnostics:
             updater = "ready"
         elif not self.config.settings.updates.enabled:
             updater = "disabled"
+        elif (
+            report.manager == "unmanaged"
+            and report.source == "editable"
+            and report.platform in {"win32", "linux"}
+        ):
+            updater = self.updates.readiness("git")
         elif report.platform not in {"linux", "win32"} or not (
             report.manager == "docker" or (report.manager == "uv" and report.source == "registry")
         ):

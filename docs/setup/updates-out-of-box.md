@@ -33,9 +33,57 @@ function. uv availability additionally checks release-specific PyPI metadata
 and Python 3.12 compatibility) before service replacement. Release metadata is
 bounded to 256 KiB and 100 file entries. A PyPI version without a corresponding supported Docker artifact is not
 offered as an available Docker update. A registry/network error is not evidence
-that an update exists or succeeded. Unsupported source/Git/file/binary installs
-must use their original package manager; macOS and Windows dispatcher services are
-not silently treated as supported.
+that an update exists or succeeded. Source, file and binary installs normally use
+their original package manager. Managed Windows dispatchers and macOS remain
+unsupported.
+
+### Editable Git connector (P4.19 development builds)
+
+Stable 0.2.8 cannot bootstrap this path. Install a build containing the Git
+updater locally first. This is an optional way to maintain **one dedicated
+connector checkout** on Windows or Linux. A developer checkout stays manual
+unless its owner creates and enables a policy on that PC.
+
+Use a normal clone of `Lujker/acp-gateway` with a clean `main` tracking
+`origin/main`, an editable installation in its own `.venv`, and the matching
+managed connector service. Use the official GitHub HTTPS or SSH origin, without
+embedded credentials. Git must work non-interactively. Install uv and make sure
+its cache contains the build backend. Keep the private policy, spool, config
+and data outside the repository. No other session should edit the checkout
+during updates.
+
+Run the following from the selected checkout with its virtual environment
+active. Replace the three paths with your own absolute paths. On Windows,
+`scripts/run-source.ps1` can be used in place of `acpgw`.
+
+```sh
+acpgw --config /private/config.yaml --env-file /private/gateway.env updater --policy /private/git-updater/updater.json --init --role connector --git-checkout .
+acpgw updater --policy /private/git-updater/updater.json install
+acpgw updater --policy /private/git-updater/updater.json enable
+acpgw updater --policy /private/git-updater/updater.json diagnose
+```
+
+Open `/updates_check` in the owner's private Telegram chat. Select the PC and
+confirm the exact version. The dispatcher checks the stable package. The PC
+fetches the corresponding release tag, verifies project and version, and
+requires a fast-forward from the current commit. It refuses local edits,
+divergence, a new origin, conflicting ignored files and incompatible
+dependency changes before stopping the service. Update dependencies manually
+when required.
+
+The connector must be idle. After reserving it and verifying the stop, the
+helper rechecks the checkout and runs `git pull --ff-only` against the pinned
+local commit, even if a newer commit is now on the remote branch. It refreshes
+only the editable package metadata with uv offline, restores the prior service
+flags and checks health. A failure after the pull can leave the new commit on
+disk. There is no automatic hard reset or automatic retry.
+
+For an uncertain result, inspect `/update_status ID`, the local `diagnose`
+output, `git status`, `git log -1`, `acpgw version --json` and the connector
+service. Verify the actual state before [local resolution](remote-updates.md).
+To withdraw permission, wait for any active operation to finish and run
+`acpgw updater --policy /private/git-updater/updater.json disable`.
+Normal connector startup never creates or re-enables Git policies.
 
 ### Explicit opt-out
 

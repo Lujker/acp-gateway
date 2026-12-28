@@ -1,4 +1,4 @@
-"""Stdlib coordinator outside uv's replaced environment; Linux/systemd only."""
+"""Service coordinator for owned Linux units and Windows connector tasks."""
 
 import contextlib
 import json
@@ -168,10 +168,29 @@ def execute(plan):
             json.dumps(plan["windows_script"]),
         ]
     service = json.loads(invoke(arguments, capture=True, timeout=30))
+    return run_service_update(plan, service)
+
+
+def _linux_package(plan, service):
+    invoke(
+        [
+            plan["entry"],
+            "--config",
+            service["config"],
+            "--env-file",
+            service["env_file"],
+            *plan["arguments"],
+        ],
+        pass_fds=(plan["coordinator_fd"],),
+    )
+
+
+def run_service_update(plan, service, *, replace=None):
+    """The local replacement runs only after reservation and a verified stop."""
     if plan.get("restart_uncertain") and service["role"] != "connector":
         raise ValueError("--restart-uncertain is only for connector updates")
     if service.get("backend") == "windows":
-        return execute_windows(plan, service)
+        return execute_windows(plan, service, replace=replace)
     record(plan, "running", "reserve")
     touched = False
     reserved = False
@@ -196,17 +215,10 @@ def execute(plan):
         check_definition(service)
         record(plan, "running", "update")
         plan["_package_status"] = "running"
-        invoke(
-            [
-                plan["entry"],
-                "--config",
-                service["config"],
-                "--env-file",
-                service["env_file"],
-                *plan["arguments"],
-            ],
-            pass_fds=(plan["coordinator_fd"],),
-        )
+        if replace is None:
+            _linux_package(plan, service)
+        else:
+            replace()
         plan["_package_status"] = "succeeded"
     except (OSError, ValueError, subprocess.SubprocessError):
         remember_failure(plan)
@@ -307,7 +319,29 @@ def restore_windows(plan, service):
         windows_request(plan, service, "maintenance-flags", enabled=service["enabled"])
 
 
-def execute_windows(plan, service):
+def _windows_package(plan, service):
+    handoff = str(Path(plan["reservation"]).parent / "package-handoff.json")
+    invoke(
+        [
+            plan["entry"],
+            "--config",
+            service["config"],
+            "--env-file",
+            service["env_file"],
+            *plan["arguments"],
+            "--handoff-file",
+            handoff,
+        ]
+    )
+    details = json.loads(Path(handoff).read_text(encoding="utf-8"))
+    if set(details) != {"python", "worker", "manifest"} or any(
+        not isinstance(value, str) or not Path(value).is_absolute() for value in details.values()
+    ):
+        raise ValueError("Invalid package helper handoff")
+    invoke([details["python"], details["worker"], details["manifest"]])
+
+
+def execute_windows(plan, service, *, replace=None):
     record(plan, "running", "reserve")
     touched = reserved = False
     try:
@@ -325,26 +359,10 @@ def execute_windows(plan, service):
             raise ValueError("Task did not stop; update refused")
         record(plan, "running", "update")
         plan["_package_status"] = "running"
-        handoff = str(Path(plan["reservation"]).parent / "package-handoff.json")
-        invoke(
-            [
-                plan["entry"],
-                "--config",
-                service["config"],
-                "--env-file",
-                service["env_file"],
-                *plan["arguments"],
-                "--handoff-file",
-                handoff,
-            ]
-        )
-        details = json.loads(Path(handoff).read_text(encoding="utf-8"))
-        if set(details) != {"python", "worker", "manifest"} or any(
-            not isinstance(value, str) or not Path(value).is_absolute()
-            for value in details.values()
-        ):
-            raise ValueError("Invalid package helper handoff")
-        invoke([details["python"], details["worker"], details["manifest"]])
+        if replace is None:
+            _windows_package(plan, service)
+        else:
+            replace()
         plan["_package_status"] = "succeeded"
     except (OSError, ValueError, subprocess.SubprocessError):
         remember_failure(plan)

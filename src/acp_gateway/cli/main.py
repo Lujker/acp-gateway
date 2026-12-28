@@ -150,7 +150,12 @@ def _build_parser() -> argparse.ArgumentParser:
     updater = commands.add_parser("updater", help="run an independent, locally configured updater")
     updater.add_argument("--policy", type=Path, required=True)
     updater.add_argument(
-        "--init", action="store_true", help="write a uv companion policy without starting it"
+        "--init", action="store_true", help="write a local companion policy without starting it"
+    )
+    updater.add_argument(
+        "--git-checkout",
+        type=Path,
+        help="with --init, opt in this exact editable connector checkout (main, official origin)",
     )
     updater.add_argument("--role", choices=("dispatcher", "connector"), default="connector")
     updater.add_argument(
@@ -505,10 +510,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError("Recovery options require updater resolve")
             if any((args.version, args.image)) and args.updater_action != "allow-image":
                 raise ValueError("Image options require updater allow-image")
+            if args.git_checkout is not None and not args.init:
+                raise ValueError("--git-checkout requires updater --init")
             if args.init:
                 if args.updater_action != "run":
                     raise ValueError("--init cannot be combined with an updater service action")
-                return init_policy(args.policy, args.config, args.env_file, role=args.role)
+                return init_policy(
+                    args.policy,
+                    args.config,
+                    args.env_file,
+                    role=args.role,
+                    git_checkout=args.git_checkout,
+                )
             if args.updater_action == "stage-runtime":
                 # Called by the independent worker itself: no config, services or
                 # package installation may be touched on this path.

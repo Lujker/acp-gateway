@@ -233,3 +233,34 @@ async def test_confirmed_update_buttons_are_private_and_admit_once(telegram, tmp
     finally:
         journal.close()
         spool.close()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_git_inventory_explains_local_opt_in_and_release_tag(telegram, enabled):
+    _, channel, session, server = telegram
+
+    async def remote(target):
+        return InstallationReport(
+            installed_version="0.2.8",
+            manager="unmanaged",
+            source="editable",
+            platform="win32",
+            can_update=enabled,
+        )
+
+    channel.update_inventory = UpdateInventory(
+        dispatcher=SimpleNamespace(
+            status=lambda: [{"computer_id": "home", "connected": True}],
+            update_info=remote,
+        ),
+        local_report=report,
+        release_lookup=lambda: Version("0.2.9"),
+        package_lookup=lambda version: True,
+        image_lookup=lambda version: None,
+    )
+    await feed(channel, 1, "/updates_check")
+    text = session.sent[-1].text
+    assert "ПК home: 0.2.8 (Git, win32)" in text
+    assert ("fast-forward до тега версии" in text.casefold()) == enabled
+    assert ("--git-checkout" in text) != enabled
+    assert not server.log

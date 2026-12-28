@@ -62,19 +62,10 @@ def copy_runtime(directory):
         target.chmod(0o600)
 
 
-def init_policy(policy, config, env_file, *, role):
+def _uv_policy():
     from acp_gateway import paths
-    from acp_gateway.config import load_config
-    from acp_gateway.connectors.launch import ConnectorLaunch
-    from acp_gateway.installation import _uv, installation_info, lease_path
+    from acp_gateway.installation import _uv, lease_path
 
-    cfg = load_config(config, env_file)
-    info = installation_info()
-    if (info["manager"], info["source"]) != ("uv", "registry"):
-        raise ValueError("Native updater policy requires a registry uv installation")
-    if cfg.config_path is None or cfg.env_file is None:
-        raise ValueError("Updater requires persistent config and env files")
-    target = ConnectorLaunch.from_saved(cfg).computer_id if role == "connector" else "dispatcher"
     result = subprocess.run(  # noqa: S603 — resolved uv executable, fixed arguments
         [_uv(), "tool", "dir", "--bin"],
         capture_output=True,
@@ -83,19 +74,45 @@ def init_policy(policy, config, env_file, *, role):
         check=True,
     )
     entry = Path(result.stdout.strip()) / ("acpgw.exe" if sys.platform == "win32" else "acpgw")
+    return {
+        "backend": "uv",
+        "entry": str(entry.absolute()),
+        "result_dir": str(paths.data_dir() / "updates" / lease_path().stem),
+    }
+
+
+def init_policy(policy, config, env_file, *, role, git_checkout=None):
+    from acp_gateway.config import load_config
+    from acp_gateway.connectors.launch import ConnectorLaunch
+    from acp_gateway.installation import installation_info
+
+    cfg = load_config(config, env_file)
+    info = installation_info()
+    kind = info["manager"], info["source"]
+    if git_checkout is not None:
+        from acp_gateway.git_update import policy_fields
+
+        if role != "connector" or kind != ("unmanaged", "editable"):
+            raise ValueError("Git updates require an editable connector checkout")
+        backend = policy_fields(git_checkout)
+    elif kind == ("uv", "registry"):
+        backend = _uv_policy()
+    else:
+        raise ValueError("Native updater policy requires a registry uv installation")
+    if cfg.config_path is None or cfg.env_file is None:
+        raise ValueError("Updater requires persistent config and env files")
+    target = ConnectorLaunch.from_saved(cfg).computer_id if role == "connector" else "dispatcher"
     value = {
         "version": 1,
-        "backend": "uv",
+        **backend,
         "auto_refresh": True,
         "role": role,
         "target": target,
         "spool_dir": str(
             cfg.settings.updates.spool_dir or cfg.settings.resolved_data_dir() / "update-spool"
         ),
-        "entry": str(entry.absolute()),
         "config": str(cfg.config_path.absolute()),
         "env_file": str(cfg.env_file.absolute()),
-        "result_dir": str(paths.data_dir() / "updates" / lease_path().stem),
     }
     policy = policy.expanduser().absolute()
     if sys.platform == "win32":

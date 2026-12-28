@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 from test_saved_connector_launch import saved as saved
@@ -29,7 +30,8 @@ def provision(saved, tmp_path, monkeypatch):
     monkeypatch.setattr(installation, "_uv", lambda: "/fake/uv")
     monkeypatch.setattr(installation, "lease_path", lambda: tmp_path / "installation.lock")
     monkeypatch.setattr(installation.paths, "data_dir", lambda: tmp_path / "platform-data")
-    monkeypatch.setattr(update_runner.subprocess, "run", run)
+    # Keep Windows ACL and discovery subprocesses real. Only mock the uv lookup.
+    monkeypatch.setattr(update_runner, "subprocess", SimpleNamespace(run=run))
     return config, env, calls
 
 

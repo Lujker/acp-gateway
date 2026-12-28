@@ -174,3 +174,27 @@ def test_failed_stop_resumes_original_instance_without_duplicate_start(cycle):
         worker.execute_windows(plan, service)
     assert "resume" in calls and "start" not in calls and "queue-package" not in calls
     assert current["instance"] == "old"
+
+
+@pytest.mark.parametrize("fail_during", ["", "prepare", "disable", "replace"])
+def test_editable_connector_uses_same_owned_task_and_idle_fence(cycle, fail_during):
+    plan, service, current, calls, fail = cycle
+    service["backend"] = "windows"
+    if fail_during:
+        fail.add(fail_during)
+
+    def replace():
+        assert current["state"] == 1 and not current["enabled"]
+        calls.append("pull")
+        if "replace" in fail:
+            raise ValueError("update refused")
+
+    if fail_during:
+        with pytest.raises(ValueError):
+            worker.run_service_update(plan, service, replace=replace)
+    else:
+        worker.run_service_update(plan, service, replace=replace)
+    assert current["enabled"] and current["state"] == 4
+    assert ("pull" in calls) == (fail_during in {"", "replace"})
+    assert "queue-package" not in calls
+    assert "finish-package" not in calls
