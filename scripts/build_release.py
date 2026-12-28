@@ -69,6 +69,22 @@ def _source_tree(git, parent, commit, *, dirty):
     return source
 
 
+def export_command(uv: str, destination: Path) -> list[str]:
+    """Use one frozen runtime dependency set for the bundle and native installation tests."""
+    return [
+        uv,
+        "export",
+        "--frozen",
+        "--no-header",
+        "--no-dev",
+        "--no-emit-project",
+        "--format",
+        "requirements-txt",
+        "--output-file",
+        str(destination),
+    ]
+
+
 def _pin_source_links(source: Path, root: Path, commit: str) -> None:
     """Keep bundled pages local. Link repository-only references to this exact revision."""
     members = {p.relative_to(root).as_posix() for p in root.rglob("*")}
@@ -128,18 +144,7 @@ def build(destination: Path, image: str, *, include_image=False, allow_dirty=Fal
             [uv, "build", "--out-dir", str(root)], cwd=source, check=True
         )
         subprocess.run(  # noqa: S603
-            [
-                uv,
-                "export",
-                "--frozen",
-                "--no-header",
-                "--no-dev",
-                "--no-emit-project",
-                "--format",
-                "requirements-txt",
-                "--output-file",
-                str(root / "requirements.lock.txt"),
-            ],
+            export_command(uv, root / "requirements.lock.txt"),
             cwd=source,
             check=True,
             stdout=subprocess.DEVNULL,

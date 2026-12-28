@@ -18,6 +18,8 @@ from pathlib import Path
 
 import yaml
 
+from build_release import export_command
+
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -131,7 +133,27 @@ def smoke(wheel: Path, binary: Path | None = None):
             shutil.copy(REPO / "scripts/install_release.sh", installer / "install.sh")
             install_command = ["sh", str(installer / "install.sh"), "--config-dir", str(config_dir)]
 
-        run([uv, "tool", "install", "--python", "3.12", str(wheel.resolve())])
+        # Exercise the same lock as the shipped installer. Otherwise the new
+        # environment can resolve newer dependencies and compile them again
+        # on platforms without a matching upstream wheel.
+        constraints = installer / "requirements.lock.txt"
+        run(export_command(uv, constraints), cwd=REPO)
+        run(
+            [
+                uv,
+                "tool",
+                "install",
+                "--python",
+                "3.12",
+                "--constraints",
+                constraints.resolve().as_uri(),
+                str(wheel.resolve()),
+            ]
+        )
+
+        def update(package: Path, *, ok=True):
+            command("update", "--from", str(package), "--constraints", str(constraints), ok=ok)
+
         if os.name == "nt":
             run(
                 [
@@ -190,7 +212,7 @@ def smoke(wheel: Path, binary: Path | None = None):
 
         child = start()
         try:
-            command("update", "--from", str(wheel.resolve()), ok=False)
+            update(wheel.resolve(), ok=False)
             command("uninstall", ok=False)
             run(install_command, ok=False)
         finally:
@@ -206,7 +228,7 @@ def smoke(wheel: Path, binary: Path | None = None):
         version = set_fixture_version(project, "0.1.0+native")
         run([uv, "build", "--wheel", "--out-dir", str(root / "next")], cwd=fixture)
         candidate = next((root / "next").glob("*.whl"))
-        command("update", "--from", str(candidate))
+        update(candidate)
         require(
             json.loads(command("version", "--json"))["version"] == "0.1.0+native",
             "native acceptance check failed",
@@ -223,7 +245,7 @@ def smoke(wheel: Path, binary: Path | None = None):
         )
         (migrations / f"{next_version:04d}_broken.sql").write_text("INVALID SQL;", encoding="utf-8")
         run([uv, "build", "--wheel", "--out-dir", str(root / "broken")], cwd=fixture)
-        command("update", "--from", str(next((root / "broken").glob("*.whl"))), ok=False)
+        update(next((root / "broken").glob("*.whl")), ok=False)
         require(
             json.loads(command("version", "--json"))["version"] == "0.1.0+native",
             "native acceptance check failed",
