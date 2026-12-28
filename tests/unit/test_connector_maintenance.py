@@ -19,7 +19,7 @@ from acp_gateway.connectors.maintenance import (
     read_status,
     watch,
 )
-from fakes.maintenance import post_when_published
+from fakes.maintenance import post_when_published, published_status
 
 
 @pytest.fixture(autouse=True)
@@ -134,6 +134,33 @@ async def test_publication_wait_never_resubmits_a_written_request(tmp_path, outc
     assert calls == [("POST", "/maintenance/retire")]
 
 
+@pytest.mark.parametrize(
+    ("platform", "failures", "attempts"), [("win32", 1, 2), ("win32", 4, 4), ("linux", 1, 1)]
+)
+async def test_publication_read_only_tolerates_brief_windows_replace_lock(
+    monkeypatch, platform, failures, attempts
+):
+    from fakes import maintenance as support
+
+    count = 0
+
+    def snapshot():
+        nonlocal count
+        count += 1
+        if count <= failures:
+            raise PermissionError("locked")
+        return b"actual bytes"
+
+    monkeypatch.setattr(support, "sys", SimpleNamespace(platform=platform))
+    path = SimpleNamespace(read_bytes=snapshot)
+    if failures >= attempts:
+        with pytest.raises(PermissionError, match="locked"):
+            await published_status(path)
+    else:
+        assert await published_status(path) == b"actual bytes"
+    assert count == attempts
+
+
 @pytest.fixture
 def controller():
     return ConnectorMaintenance([SimpleNamespace(alias="hermes", backend="hermes")], {})
@@ -162,7 +189,7 @@ async def test_live_local_ipc_reserves_and_resumes_without_owner_api(tmp_path, c
                     await asyncio.sleep(0.01)
             prepared = await post_when_published(client, "/maintenance/prepare")
             assert prepared.status_code == 200
-            published = json.loads((tmp_path / STATUS).read_bytes())["published"]
+            published = json.loads(await published_status(tmp_path / STATUS))["published"]
             assert 0 <= time.time() - published < 5
             print(f"maintenance status age={time.time() - published:.3f}s")
             token = prepared.json()["token"]
@@ -178,7 +205,7 @@ async def test_live_local_ipc_reserves_and_resumes_without_owner_api(tmp_path, c
             )
             assert resumed.status_code == 200
             assert not controller.status()["reserved"]
-            assert token not in (tmp_path / STATUS).read_text()
+            assert token.encode() not in await published_status(tmp_path / STATUS)
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -305,7 +332,7 @@ async def test_uncertain_restart_ack_crosses_live_ipc_and_still_reserves_atomica
                 client, "/maintenance/prepare", json={"restart_uncertain": True}
             )
             assert prepared.status_code == 200
-            published = json.loads((tmp_path / STATUS).read_bytes())["published"]
+            published = json.loads(await published_status(tmp_path / STATUS))["published"]
             assert 0 <= time.time() - published < 5
             print(f"maintenance status age={time.time() - published:.3f}s")
             assert controller.status()["reserved"] and counts["uncertain_sessions"] == 1
@@ -376,7 +403,7 @@ async def test_activity_write_failure_is_logged_and_watcher_recovers(
             assert checks >= 2
             assert response.status_code == 200
             assert response.json()["token"] == controller.token
-            published = json.loads((tmp_path / STATUS).read_bytes())["published"]
+            published = json.loads(await published_status(tmp_path / STATUS))["published"]
             assert 0 <= time.time() - published < 5
             print(f"maintenance status age={time.time() - published:.3f}s")
         finally:
@@ -418,8 +445,8 @@ async def test_activity_reverifies_acl_periodically_not_on_every_write(
                     await asyncio.sleep(0.01)
                 # A failed ACL check is retried instead of ending the watcher.
                 assert checked == [100.0, 100.0]
-                first = json.loads((tmp_path / STATUS).read_bytes())["published"]
-                while json.loads((tmp_path / STATUS).read_bytes())["published"] == first:
+                first = json.loads(await published_status(tmp_path / STATUS))["published"]
+                while json.loads(await published_status(tmp_path / STATUS))["published"] == first:
                     await asyncio.sleep(0.01)
                 assert checked == [100.0, 100.0]
                 clock.value += maintenance.ACL_RECHECK_SECONDS
@@ -458,12 +485,14 @@ async def test_slow_periodic_acl_check_does_not_interrupt_fresh_status(
                     await asyncio.sleep(0.01)
             clock.value += maintenance.ACL_RECHECK_SECONDS / 2
             assert await asyncio.to_thread(entered.wait, 1)
-            first = json.loads((tmp_path / STATUS).read_bytes())["published"]
+            first = json.loads(await published_status(tmp_path / STATUS))["published"]
             async with asyncio.timeout(1):
                 for _ in range(2):
-                    while json.loads((tmp_path / STATUS).read_bytes())["published"] == first:
+                    while (
+                        json.loads(await published_status(tmp_path / STATUS))["published"] == first
+                    ):
                         await asyncio.sleep(0.01)
-                    first = json.loads((tmp_path / STATUS).read_bytes())["published"]
+                    first = json.loads(await published_status(tmp_path / STATUS))["published"]
             assert read_status(tmp_path)["state"] == "running"
             assert not task.done()
         finally:

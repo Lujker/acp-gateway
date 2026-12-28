@@ -13,6 +13,7 @@ from test_connector_maintenance import controller as controller
 from acp_gateway.cli.connector_maintenance import LocalClient
 from acp_gateway.connectors import maintenance
 from acp_gateway.connectors.lifecycle import control_record
+from fakes.maintenance import published_status
 
 
 @pytest.mark.parametrize("restart_uncertain", [False, True])
@@ -74,7 +75,9 @@ async def test_response_publication_failure_retries_ack_without_reapplying(
             assert attempts == 2
             assert controller.status()["reserved"]
             assert counts["uncertain_sessions"] == int(restart_uncertain)
-            assert controller.token not in (tmp_path / maintenance.STATUS).read_text()
+            assert controller.token.encode() not in await published_status(
+                tmp_path / maintenance.STATUS
+            )
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)

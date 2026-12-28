@@ -1,6 +1,7 @@
 """Test-only synchronization with the real connector maintenance watcher."""
 
 import asyncio
+import sys
 
 import pytest
 
@@ -23,3 +24,15 @@ async def post_when_published(client, path, **kwargs):
         assert (request.read_bytes() if request.exists() else None) == previous
         await asyncio.sleep(0.01)
     pytest.fail("No fresh activity available for maintenance preflight")
+
+
+async def published_status(path):
+    """Read the real file without racing Windows' brief replace lock."""
+    for _ in range(3):
+        try:
+            return path.read_bytes()
+        except PermissionError:
+            if sys.platform != "win32":
+                raise
+            await asyncio.sleep(0.01)
+    return path.read_bytes()  # A persistent denial is a test failure.
