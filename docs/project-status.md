@@ -26,6 +26,15 @@ The [work log](plans/p4.19-progress.ru.md) records the fixes from independent
 review and the local test results. Live testing on the owner's dispatcher
 and connected computers is still pending.
 
+### Personal client preview
+
+A separate `feature/client-hub` branch adds a [terminal inbox](setup/client-hub.md),
+a [versioned local reader API](client-v1.openapi.json) and optional dispatcher
+and computer names. It keeps the owner API on loopback. A domain identifies the
+connector listener, and configured computer names resolve to existing IDs.
+The development branch builds on the 0.3.0 candidate, with no additional schema
+migration. The public website and stable installation examples still target 0.2.8.
+
 ## Versions and deployment
 
 | Component | State and evidence |

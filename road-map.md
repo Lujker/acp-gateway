@@ -875,6 +875,11 @@ per-user/device auth, scopes/revoke, async jobs/runs, idempotency и scoped even
 **Репозиторий:** acp-gateway.
 [API и mobile proposal](docs/items/client-api-and-mobile.ru.md).
 
+Локальный этап для одного владельца согласован 2026-12-28. В ветке
+`feature/client-hub` доступны [центр задач и доменные адреса](docs/setup/client-hub.ru.md),
+[читательский API v1](docs/client-v1.openapi.json) и отзыв временных сеансов.
+Публичный доступ и P4.10 остаются отдельными этапами.
+
 ### P4.13. Адаптеры Codex, Claude Code и других harness
 
 **Статус:** PARTIAL — managed Codex/Claude и P4.13.1 выпущены; их остаточная

@@ -1,0 +1,61 @@
+"""The local API handoff and both quick starts are executable offline."""
+
+import json
+import re
+import shlex
+import socket
+from pathlib import Path
+
+import pytest
+import yaml
+
+import client_schema
+from acp_gateway.cli.addresses import address_plan
+from acp_gateway.cli.main import _build_parser
+from acp_gateway.config import Settings
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_exported_openapi_matches_the_local_read_only_contract(monkeypatch):
+    def no_connection(*args, **kwargs):
+        pytest.fail("the schema must be available offline")
+
+    monkeypatch.setattr(socket, "create_connection", no_connection)
+    spec = client_schema.contract()
+    assert spec == json.loads(client_schema.SCHEMA.read_text(encoding="utf-8"))
+    assert set(spec["paths"]) == {
+        "/api/v1/" + route
+        for route in ("me", "nodes", "events", "tasks", "tasks/{job_id}", "tasks/{job_id}/result")
+    }
+    assert set(spec["components"]["securitySchemes"]) == {"DeviceBearer"}
+    assert "token" not in spec["components"]["schemas"]["DeviceInfo"]["properties"]
+    assert spec["paths"]["/api/v1/events"]["get"]["responses"]["200"]["content"].get(
+        "text/event-stream"
+    )
+
+
+@pytest.mark.parametrize("filename", ["client-hub.md", "client-hub.ru.md"])
+def test_quick_starts_use_valid_flags_addresses_and_relative_links(filename):
+    path = ROOT / "docs" / "setup" / filename
+    guide = path.read_text(encoding="utf-8")
+    (example,) = re.findall(r"\x60{3}yaml\n(.*?)\x60{3}", guide, re.S)
+    plan = address_plan(Settings.model_validate(yaml.safe_load(example)))
+    assert plan["public_url"] == "wss://gateway.example.org/acpgw/connect"
+    assert plan["public_url"] in guide and plan["pairing_url"] in guide
+    assert plan["listen"] == "ws://127.0.0.1:8766/acpgw/connect"
+    assert plan["aliases"] == {"desk.example.org": "home", "lab.example.org": "work"}
+    parser = _build_parser()
+    commands = set()
+    for block in re.findall(r"\x60{3}console\n(.*?)\x60{3}", guide, re.S):
+        for command in block.splitlines():
+            assert command.startswith("acpgw ")
+            commands.add(parser.parse_args(shlex.split(command)[1:]).command)
+    assert commands >= {"devices", "inbox", "addresses", "config", "sessions"}
+    for href in re.findall(r"\]\(([^)]+)\)", guide):
+        file, _, anchor = href.partition("#")
+        target = path.parent / file if file else path
+        assert target.is_file(), href
+        if anchor:
+            headings = re.findall(r"^#+ (.+)$", target.read_text(encoding="utf-8"), re.M)
+            assert anchor in ["-".join(title.lower().split()) for title in headings]

@@ -84,6 +84,14 @@ Open a new terminal and verify the installation with `acpgw version --json`.
 [All commands in 0.2.8](https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram.md) ·
 [Recovery guide](docs/setup/telegram-recovery.md)
 
+## Development preview
+
+The [personal task inbox](docs/setup/client-hub.md) in `feature/client-hub`
+brings CLI, Telegram and MCP history into one terminal view. Filter for failed
+delivery or pending human decisions and open a saved answer by ID. The preview
+also includes [OpenAPI for local readers](docs/client-v1.openapi.json) and
+domain names for the dispatcher and enrolled computers.
+
 ## Versions and support
 
 [Stable 0.2.8](docs/releases/0.2.8.md) improves recovery after a short

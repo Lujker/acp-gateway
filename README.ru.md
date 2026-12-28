@@ -88,6 +88,14 @@ uv tool update-shell
 [Все команды версии 0.2.8](https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram.md) ·
 [Восстановление ответов](docs/setup/telegram-recovery.md)
 
+## В разработке
+
+[Единый центр задач](docs/setup/client-hub.ru.md) в ветке `feature/client-hub`
+объединяет историю CLI, Telegram и MCP. В терминале можно найти задачи,
+ожидающие решения, проверить доставку и открыть сохранённый ответ. Там же
+доступны [OpenAPI для локальных клиентов](docs/client-v1.openapi.json)
+и доменные имена для диспетчера и привязанных компьютеров.
+
 ## Версии и поддержка
 
 [Стабильная версия 0.2.8](docs/releases/0.2.8.md) улучшает восстановление
