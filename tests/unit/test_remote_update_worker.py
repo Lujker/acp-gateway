@@ -12,6 +12,7 @@ import pytest
 
 from acp_gateway import remote_update_worker as worker
 from acp_gateway.update_journal import Journal
+from fake_update_engine import FakeUpdateEngine
 
 
 @pytest.fixture
@@ -224,17 +225,12 @@ def docker(native, tmp_path):
 def test_docker_update_preserves_volumes_and_rolls_back_database_on_health_failure(
     docker, row, monkeypatch, healthy
 ):
-    commands, starts = [], []
-
-    def invoke(command, **kwargs):
-        commands.append(command)
-        if "ps" in command:
-            return "b" * 64
-        if "inspect" in command and "--format" in command:
-            return "sha256:" + "c" * 64
-        return ""
+    engine = FakeUpdateEngine(docker)
+    commands, starts = engine.commands, []
+    original_start = worker.docker_start
 
     def start(policy):
+        original_start(policy)
         starts.append(json.loads(Path(policy["override_file"]).read_text()))
         if len(starts) == 1:
             with sqlite3.connect(policy["database"]) as conn:
@@ -245,7 +241,7 @@ def test_docker_update_preserves_volumes_and_rolls_back_database_on_health_failu
         if version == "0.3.0" and not healthy:
             raise ValueError("unhealthy")
 
-    monkeypatch.setattr(worker, "invoke", invoke)
+    monkeypatch.setattr(worker, "invoke", engine)
     monkeypatch.setattr(worker, "docker_start", start)
     monkeypatch.setattr(worker, "docker_health", health)
     result = worker.docker_update(docker, row)
@@ -263,14 +259,7 @@ def test_docker_update_preserves_volumes_and_rolls_back_database_on_health_failu
 
 
 def test_docker_timeout_does_not_launch_competing_rollback(docker, row, monkeypatch):
-    def invoke(command, **kwargs):
-        if "ps" in command:
-            return "b" * 64
-        if "--format" in command:
-            return "sha256:" + "c" * 64
-        return ""
-
-    monkeypatch.setattr(worker, "invoke", invoke)
+    monkeypatch.setattr(worker, "invoke", FakeUpdateEngine(docker))
     monkeypatch.setattr(
         worker,
         "docker_start",
@@ -353,19 +342,10 @@ def test_mailbox_identity_is_validated_before_host_paths_or_commands(
 def test_official_delivery_pulls_only_pinned_published_image(docker, row, monkeypatch):
     docker.update(images={}, delivery="official")
     image = "ghcr.io/lujker/acp-gateway@sha256:" + "a" * 64
-    commands = []
+    engine = FakeUpdateEngine(docker)
+    commands = engine.commands
     monkeypatch.setattr(worker, "official_image", lambda version: image, raising=False)
-
-    def invoke(command, **kwargs):
-        commands.append(command)
-        if "ps" in command:
-            return "b" * 64
-        if "--format" in command:
-            return "sha256:" + "c" * 64
-        return ""
-
-    monkeypatch.setattr(worker, "invoke", invoke)
-    monkeypatch.setattr(worker, "docker_start", lambda policy: None)
+    monkeypatch.setattr(worker, "invoke", engine)
     monkeypatch.setattr(worker, "docker_health", lambda policy, version: None)
     assert worker.docker_update(docker, row) == ("succeeded", "")
     assert commands[0] == [docker["docker"], "image", "pull", image]
@@ -559,21 +539,18 @@ def test_staged_helper_publication_and_swap_share_a_private_lease(tmp_path, acti
 
 @pytest.mark.parametrize("stage", ["inspect", "backup", "swapped"])
 def test_docker_rechecks_deadline_and_identity_before_replacement(docker, row, monkeypatch, stage):
-    calls = []
+    engine = FakeUpdateEngine(docker)
+    calls = engine.commands
 
     def invoke(command, **kwargs):
-        calls.append(command)
-        if "ps" in command:
-            if stage == "swapped" and sum("ps" in c for c in calls) > 1:
-                return "d" * 64
-            return "b" * 64
-        if "--format" in command:
-            if stage == "inspect":
-                row["expires"] = 0
-            return "sha256:" + "c" * 64
-        if "prepare" in command and stage == "backup":
+        response = engine(command, **kwargs)
+        if stage == "swapped" and "ps" in command and sum("ps" in c for c in calls) > 1:
+            return "d" * 64
+        if (stage == "inspect" and "{{.Image}}" in command) or (
+            stage == "backup" and "prepare" in command
+        ):
             row["expires"] = 0
-        return ""
+        return response
 
     monkeypatch.setattr(worker, "invoke", invoke)
     result = worker.docker_update(docker, row)
@@ -583,7 +560,20 @@ def test_docker_rechecks_deadline_and_identity_before_replacement(docker, row, m
     assert any("resume" in cmd for cmd in calls) == (stage != "inspect")
 
 
-@pytest.mark.parametrize("bad", ["wrong_db", "wrong_source", "readonly", "extra", "live", "valid"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "wrong_db",
+        "wrong_source",
+        "readonly",
+        "extra",
+        "live",
+        "command",
+        "entrypoint",
+        "wrong_pin",
+        "valid",
+    ],
+)
 def test_standard_host_checks_compose_and_running_mounts_before_stop(
     docker, row, monkeypatch, tmp_path, bad
 ):
@@ -619,19 +609,21 @@ def test_standard_host_checks_compose_and_running_mounts_before_stop(
     if bad == "live":
         live[0]["Source"] = str(tmp_path / "other")
 
-    commands = []
+    engine = FakeUpdateEngine(docker)
+    commands = engine.commands
 
     def invoke(command, **kwargs):
-        commands.append(command)
+        response = engine(command, **kwargs)
         if "config" in command:
-            return json.dumps({"services": {"gateway": {"volumes": volumes}}})
-        if "ps" in command:
-            return "b" * 64
+            service = {"volumes": volumes, "image": docker["images"]["0.3.0"]}
+            if bad in {"entrypoint", "command"}:
+                service[bad] = ["example"]
+            if bad == "wrong_pin":
+                service["image"] = "another-image:tag"
+            return json.dumps({"services": {"gateway": service}})
         if "{{json .Mounts}}" in command:
             return json.dumps(live)
-        if "--format" in command:
-            return "sha256:" + "a" * 64
-        return ""
+        return response
 
     monkeypatch.setattr(worker, "invoke", invoke)
     monkeypatch.setattr(worker, "docker_health", lambda *a: None)
@@ -640,5 +632,195 @@ def test_standard_host_checks_compose_and_running_mounts_before_stop(
         assert any("up" in c for c in commands)
     else:
         assert worker.docker_update(docker, row) == ("failed", "stale")
-        assert not any("prepare" in c or "stop" in c or "up" in c for c in commands)
+        assert not any("stop" in c or "up" in c for c in commands)
+        assert any("prepare" in c for c in commands) == (bad == "wrong_pin")
+        assert not engine.reserved
         assert not Path(docker["override_file"]).exists()
+
+
+@pytest.mark.parametrize("failure", ["duplicate", "second_file"])
+def test_failed_image_settings_never_stop_the_original_gateway(
+    docker, row, monkeypatch, tmp_path, failure
+):
+    env = tmp_path / ".env"
+    docker["image_env"] = str(env)
+    original = b"ACPGW_UID=1000\nACPGW_IMAGE=original\n"
+    if failure == "duplicate":
+        original += b"ACPGW_IMAGE=also-original\n"
+    env.write_bytes(original)
+    override = Path(docker["override_file"])
+    override.write_bytes(b'{"services":{}}\n')
+    commands = []
+
+    def invoke(cmd, **kwargs):
+        commands.append(cmd)
+        if "ps" in cmd:
+            return "b" * 64
+        if "{{.Image}}" in cmd:
+            return "sha256:" + "c" * 64
+        if "image" in cmd and "{{.Id}}" in cmd:
+            return "sha256:" + "a" * 64
+        if "image" in cmd and "--format" in cmd:
+            return "1"
+        if "inspect" in cmd:
+            return "old-start true"
+        if "status" in cmd:
+            return '{"reserved":true}'
+        return ""
+
+    monkeypatch.setattr(worker, "invoke", invoke)
+    real_replace = Path.replace
+
+    def replace(src, dest):
+        if dest == override and failure == "second_file":
+            raise OSError("second pin cannot be written")
+        return real_replace(src, dest)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    assert worker.docker_update(docker, row) == ("failed", "failed")
+    assert not any("stop" in cmd or "up" in cmd for cmd in commands)
+    assert any("resume" in cmd for cmd in commands)
+    assert env.read_bytes() == original and override.read_bytes() == b'{"services":{}}\n'
+    assert not (Path(docker["spool_dir"]) / "docker-startup.hold").exists()
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        "restarted",
+        "unsupported",
+        "missing_proof",
+        "lost_hold",
+        "cleanup",
+        "late_error",
+        "busy_database",
+        "wrong_image",
+        "restarted_during_check",
+        "restarted_after_release",
+    ],
+)
+def test_docker_can_only_restore_an_exclusively_held_candidate(docker, row, monkeypatch, event):
+    """No agent, Docker or server process. The candidate writes to a real database."""
+    commands = []
+    hold = Path(docker["spool_dir"]) / "docker-startup.hold"
+    old, new = "b" * 64, "d" * 64
+    process = old
+    stopped = set()
+    reserved = False
+
+    def invoke(cmd, **kwargs):
+        nonlocal process, reserved
+        commands.append(cmd)
+        if "ps" in cmd:
+            return process if process not in stopped else ""
+        if "image" in cmd and "{{.Id}}" in cmd:
+            return "sha256:" + "a" * 64
+        if "image" in cmd and "--format" in cmd:
+            return "0" if event == "unsupported" else "1"
+        if "{{.Image}}" in cmd:
+            return "sha256:" + ("a" if process == new and event != "wrong_image" else "c") * 64
+        if "inspect" in cmd:
+            changed = (reserved and event == "restarted") or (
+                process == new
+                and (
+                    (event == "restarted_during_check" and checked)
+                    or (event == "restarted_after_release" and not hold.exists())
+                )
+            )
+            stamp = "changed" if changed else cmd[-1][:3]
+            return stamp + (" false" if cmd[-1] in stopped else " true")
+        if "prepare" in cmd:
+            reserved = True
+        if "stop" in cmd:
+            stopped.add(cmd[-1])
+        if "up" in cmd:
+            process = new
+            with closing(sqlite3.connect(docker["database"])) as conn, conn:
+                conn.execute("UPDATE evidence SET value='new-data'")
+        if "maintenance" in cmd and "status" in cmd:
+            held = process == new and hold.exists()
+            if held and event == "missing_proof":
+                return '{"reserved":false}'
+            if held and event == "lost_hold":
+                hold.unlink()
+            return json.dumps(
+                {"reserved": process == old or held, "docker_hold": row["id"] if held else None}
+            )
+        return ""
+
+    checked = False
+
+    def health(policy, version):
+        nonlocal checked
+        checked = True
+        if event in {"missing_proof", "lost_hold", "busy_database"} or (
+            event == "late_error" and not hold.exists()
+        ):
+            raise ValueError("unhealthy")
+
+    original = Path.unlink
+
+    def fail_cleanup(path, *args, **kwargs):
+        if event == "cleanup" and path.name == "reservation-" + row["id"] + ".json":
+            raise OSError("old reservation cleanup failed")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", fail_cleanup)
+    monkeypatch.setattr(worker, "docker_health", health)
+    monkeypatch.setattr(worker, "invoke", invoke)
+    real_lease = worker.lease
+
+    def lease(*args, **kwargs):
+        if event == "busy_database" and process == new:
+            raise ValueError("database still owned")
+        return real_lease(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "lease", lease)
+    result = worker.docker_update(docker, row)
+    if event in {"restarted", "unsupported"}:
+        assert result[0] == "failed" and not stopped and process == old
+        return
+    if event == "cleanup":
+        assert result == ("succeeded", "")
+    else:
+        assert result == ("unknown", "unknown")
+    assert sum("up" in cmd for cmd in commands) == 1
+    assert (new in stopped) == (event == "busy_database")
+    with closing(sqlite3.connect(docker["database"])) as conn:
+        assert conn.execute("SELECT value FROM evidence").fetchone() == ("new-data",)
+
+
+@pytest.mark.parametrize("event", ["copy", "expiry", "foreign_owner"])
+def test_failed_snapshot_preserves_data_and_only_restarts_the_same_original_if_safe(
+    docker, row, monkeypatch, event
+):
+    engine = FakeUpdateEngine(docker)
+    monkeypatch.setattr(worker, "invoke", engine)
+    monkeypatch.setattr(worker, "docker_health", lambda p, v: None)
+    pins = Path(docker["override_file"])
+    pins.write_bytes(b'{"services":{}}\n')
+
+    def snapshot(*a):
+        assert engine.original in engine.stopped
+        if event == "expiry":
+            row["expires"] = 0
+            return
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(worker, "_copy_database", snapshot)
+    if event == "foreign_owner":
+        with worker.lease(Path(docker["database"]).parent / "daemon.lock", exclusive=True):
+            assert worker.docker_update(docker, row) == ("unknown", "unknown")
+        assert not any("start" in c for c in engine.commands)
+        assert engine.hold.exists()
+    else:
+        assert worker.docker_update(docker, row) == (
+            "failed",
+            "expired" if event == "expiry" else "failed",
+        )
+        assert sum("start" in c for c in engine.commands) == 1
+        assert pins.read_bytes() == b'{"services":{}}\n'
+        assert not engine.hold.exists()
+    assert not any("up" in c for c in engine.commands)
+    with closing(sqlite3.connect(docker["database"])) as conn:
+        assert conn.execute("SELECT value FROM evidence").fetchone() == ("before",)

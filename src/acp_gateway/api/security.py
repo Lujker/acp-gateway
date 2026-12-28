@@ -14,16 +14,26 @@ def body_limit(max_prompt_length: int) -> int:
 
 
 class OwnerAccess:
-    def __init__(self, app, *, token: str, max_body_bytes: int, mcp_app=None) -> None:
+    def __init__(
+        self, app, *, token: str, max_body_bytes: int, mcp_app=None, startup_hold=None
+    ) -> None:
         self.app = app
         self._token = f"Bearer {token}".encode()
         self._limit = max_body_bytes
         self._mcp_app = mcp_app
+        self._startup_hold = startup_hold
 
     async def __call__(self, scope, receive, send) -> None:
+        pending = self._startup_hold is not None and not self._startup_hold.ready
+        if pending and scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
         if self._mcp_app is not None and (
             scope.get("path") == "/mcp" or scope.get("path", "").startswith("/mcp/")
         ):
+            if pending and scope["type"] == "http":
+                await self._reject(scope, receive, send, 503, "gateway awaiting activation")
+                return
             await self._mcp_app(scope, receive, send)
             return
         if scope["type"] == "websocket":
@@ -52,6 +62,13 @@ class OwnerAccess:
             return
         if not secrets.compare_digest(headers.get(b"authorization", b""), self._token):
             await self._reject(scope, receive, send, 401, "invalid bearer token")
+            return
+        if pending and (
+            self._startup_hold.failed
+            or scope["method"] != "GET"
+            or scope["path"] not in {"/health", "/maintenance"}
+        ):
+            await self._reject(scope, receive, send, 503, "gateway awaiting activation")
             return
         body = bytearray()
         while True:

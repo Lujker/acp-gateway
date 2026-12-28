@@ -147,12 +147,42 @@ the selected updater. The second refers to the gateway. A running gateway can
 continue to serve requests while its updater is offline. On earlier builds,
 check the role, target, backend and publication time in `worker` directly.
 
-For the standard host setup the worker checks the effective Compose model and
-the running container's mounts before reserving maintenance. It expects exactly
-the selected writable state and read-only configuration binds, with an optional
-temporary filesystem at `/tmp`. A changed container ID or expired request after
-the SQLite snapshot cancels replacement. A timeout during replacement leaves the
-result unknown. Inspect the host before taking recovery action.
+### How a Docker replacement starts
+
+This describes the P4.19.5 source build. Use a matching host helper and a
+target image with the label `io.acp-gateway.startup-hold=1`. The worker refuses
+an older target without this capability before stopping the gateway.
+
+1. The host checks the effective Compose model and the live container. The
+   standard layout requires the writable state and read-only configuration
+   binds, permits a temporary filesystem at `/tmp` and uses the image's own
+   command and entry point. The worker reserves an idle dispatcher, pins the
+   image and verifies the effective configuration again. A failure to write
+   either pin restores the previous settings and releases the reservation.
+2. The worker records a private `state/update-spool/docker-startup.hold`,
+   checks the running container ID and start time, and stops only that
+   container. After confirming the stop and acquiring the database's daemon
+   lock, it copies and checks SQLite. If the copy fails while the original
+   is still selected and stopped, the worker can restart that same container.
+3. The replacement can open the database and answer authenticated health and
+   maintenance checks while held. Telegram, connector ingress, MCP and task
+   admission stay closed. The host verifies the new container, image ID,
+   version, operation ID and startup hold before releasing it. Success requires
+   a further check with admission open.
+4. Only a confirmed, still-held replacement can be stopped for automatic
+   database rollback. The worker takes the lock again before restoring.
+   Once admission may have opened, it never rolls back the database. A
+   timeout or uncertain identity leaves an unknown result for local review.
+
+`startup_hold: true` in host diagnostics means the marker is present.
+`health: checking` means the gateway responds with admission closed. Neither
+is a successful update. If the worker was interrupted, first establish that
+no updater or Compose operation is still running. Check the selected image,
+container start time, operation and private backup. Keep the marker in place
+until you have decided which version can safely take traffic. Removing it
+can immediately start the channels. Never restore an old snapshot if the new
+container could have accepted work. Local resolution requires the expected
+version, a successful health check, no marker and open admission.
 
 ### Artifact delivery
 

@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import time
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from uuid import uuid4
 
@@ -289,21 +289,64 @@ def connector_preflight(policy):
         return "activity_unknown"
 
 
+def _pin_bytes(path):
+    if path.is_symlink() or not path.is_absolute():
+        raise ValueError("Invalid Compose image settings path")
+    if not path.exists():
+        return None
+    if not path.is_file() or path.stat().st_size > 65536:
+        raise ValueError("Invalid Compose image settings file")
+    return path.read_bytes()
+
+
+def _write_pin(path, data):
+    if data is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        except BaseException:
+            stream.close()
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        temporary.chmod(0o600)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _restore_pins(originals):
+    try:
+        for path, data in reversed(list(originals.items())):
+            _write_pin(path, data)
+    except OSError as exc:
+        raise RecoveryUnknown("Inspect the original Compose image settings") from exc
+
+
 def image_override(policy, image):
+    """Validate both destinations before writing. Retain the old bytes for recovery."""
     if not isinstance(image, str) or not IMAGE.fullmatch(image):
         raise ValueError("Image pin must be immutable")
-    env = policy.get("image_env")
-    if env is not None:
-        env = Path(env)
-        if (
-            env.is_symlink()
-            or not env.is_absolute()
-            or (env.exists() and env.stat().st_size > 65536)
-        ):
-            raise ValueError("Invalid Compose image environment file")
-        contents = env.read_bytes() if env.exists() else b""
+    override = Path(policy["override_file"])
+    replacements, originals = {}, {}
+    if policy.get("image_env") is not None:
+        env = Path(policy["image_env"])
+        if env == override:
+            raise ValueError("Compose settings require separate files")
+        originals[env] = _pin_bytes(env)
+        contents = originals[env] or b""
         lines = contents.splitlines(keepends=True)
-        selected = [index for index, line in enumerate(lines) if line.startswith(b"ACPGW_IMAGE=")]
+        selected = [
+            i
+            for i, line in enumerate(lines)
+            if re.match(rb"^\s*(?:export\s+)?ACPGW_IMAGE\s*=", line)
+        ]
         if len(selected) > 1:
             raise ValueError("Ambiguous Compose image environment variable")
         pin = b"ACPGW_IMAGE=" + image.encode("ascii") + b"\n"
@@ -313,28 +356,20 @@ def image_override(policy, image):
             if contents and not contents.endswith(b"\n"):
                 lines.append(b"\n")
             lines.append(pin)
-        with tempfile.NamedTemporaryFile(dir=env.parent, delete=False) as stream:
-            temporary_env = Path(stream.name)
-            stream.write(b"".join(lines))
-        try:
-            temporary_env.chmod(0o600)
-            temporary_env.replace(env)
-        finally:
-            temporary_env.unlink(missing_ok=True)
-    path = Path(policy["override_file"])
-    if path.is_symlink():
-        raise ValueError("Updater override must not be a symlink")
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w", dir=path.parent, delete=False, encoding="utf-8"
-    ) as f:
-        temporary = Path(f.name)
-        json.dump({"services": {policy["service"]: {"image": image}}}, f)
+        replacements[env] = b"".join(lines)
+    originals[override] = _pin_bytes(override)
+    replacements[override] = json.dumps(
+        {"services": {policy["service"]: {"image": image}}}
+    ).encode()
+    written = {}
     try:
-        temporary.chmod(0o600)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+        for path, data in replacements.items():
+            _write_pin(path, data)
+            written[path] = originals[path]
+    except (OSError, ValueError):
+        _restore_pins(written)
+        raise
+    return originals
 
 
 def docker_start(policy):
@@ -362,7 +397,7 @@ def docker_health(policy, version):
     cli(policy, "status", capture=True)
 
 
-def _standard_mounts(policy, container):
+def _standard_mounts(policy, container, *, image=None):
     """Match the selected Compose layout and live bind mounts before reserving."""
     if not policy.get("auto_refresh") or policy.get("delivery") != "official":
         # Explicit legacy policies can have a separately reviewed volume layout.
@@ -409,8 +444,12 @@ def _standard_mounts(policy, container):
         model = json.loads(
             invoke([*compose(policy), "config", "--format", "json"], capture=True, timeout=30)
         )
-        volumes = model["services"][policy["service"]]["volumes"]
-        if not matches(volumes, live=False):
+        service = model["services"][policy["service"]]
+        if any(service.get(key) is not None for key in ("entrypoint", "command")):
+            return False
+        if image is not None and service.get("image") != image:
+            return False
+        if not matches(service["volumes"], live=False):
             return False
         mounts = json.loads(
             invoke(
@@ -448,6 +487,167 @@ def _copy_database(source, destination):
             raise ValueError("Update database integrity check failed")
 
 
+def _started(policy, container, *, running=True):
+    """The same container ID can name a different process after a restart."""
+    if not re.fullmatch(r"[a-f0-9]{12,64}", container):
+        raise ValueError("Invalid container identity")
+    state = invoke(
+        [
+            policy["docker"],
+            "inspect",
+            "--format",
+            "{{.State.StartedAt}} {{.State.Running}}",
+            container,
+        ],
+        capture=True,
+        timeout=30,
+    ).split()
+    if len(state) != 2 or state[1] != ("true" if running else "false"):
+        raise ValueError("Unexpected container state")
+    return state[0]
+
+
+def _require_running(policy, container, started):
+    if _container(policy) != container or _started(policy, container) != started:
+        raise RecoveryUnknown("Container identity changed")
+
+
+def _stop_selected(policy, container, started):
+    _require_running(policy, container, started)
+    invoke([policy["docker"], "stop", "--time", "30", container], timeout=60)
+    if _started(policy, container, running=False) != started or _container(policy):
+        raise RecoveryUnknown("Container changed during stop")
+
+
+def _activity(policy):
+    state = json.loads(cli(policy, "maintenance", "status", capture=True))
+    if not isinstance(state, dict) or type(state.get("reserved")) is not bool:
+        raise ValueError("Invalid Docker activity status")
+    return state
+
+
+def _check_hold(hold, operation):
+    if (
+        hold.is_symlink()
+        or hold.stat().st_size != 32
+        or hold.read_text(encoding="ascii") != operation
+    ):
+        raise RecoveryUnknown("Docker startup hold is unavailable")
+
+
+def _release_hold(hold, operation):
+    _check_hold(hold, operation)
+    hold.unlink()
+
+
+def _resume_original(policy, reservation):
+    try:
+        cli(policy, "maintenance", "resume", "--reservation-file", reservation)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise RecoveryUnknown("Reservation release unacknowledged") from exc
+
+
+def _wait_active(policy, version):
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        try:
+            state = _activity(policy)
+        except subprocess.TimeoutExpired:
+            raise
+        except (ValueError, OSError):
+            state = None
+        if state is not None and not state["reserved"]:
+            docker_health(policy, version)
+            return
+        time.sleep(0.5)
+    raise RecoveryUnknown("The selected dispatcher did not confirm readiness")
+
+
+def _replace_container(policy, row, container, started, old_image, target_id, hold, backup, pins):
+    """After stop, any inconclusive outcome is unknown. A timeout never competes with Compose."""
+    operation = row["id"]
+    database = Path(policy["database"])
+    lock = database.parent / "daemon.lock"
+    _stop_selected(policy, container, started)
+    # A busy lease means another dispatcher owns the database. Leave the
+    # marker and any recovery files in place instead of racing that process.
+    with lease(lock, exclusive=True):
+        _check_hold(hold, operation)
+        try:
+            _copy_database(database, backup)
+            snapshot_ok = True
+        except (OSError, ValueError, sqlite3.Error):
+            snapshot_ok = False
+        expired = row["expires"] <= time.time()
+        if not snapshot_ok or expired:
+            # Nothing was migrated. Only the exact original can be restarted.
+            if _container(policy) or _started(policy, container, running=False) != started:
+                raise RecoveryUnknown("The stopped dispatcher changed during backup")
+            _restore_pins(pins)
+            _release_hold(hold, operation)
+    if not snapshot_ok or expired:
+        invoke([policy["docker"], "start", container], timeout=60)
+        _wait_active(policy, row["current_version"])
+        if _container(policy) != container:
+            raise RecoveryUnknown("Unexpected dispatcher after backup failure")
+        return "failed", "expired" if expired else "failed"
+
+    try:
+        docker_start(policy)
+        healthy = True
+    except subprocess.TimeoutExpired:
+        raise
+    except (OSError, ValueError):
+        healthy = False
+
+    candidate = _container(policy)
+    if candidate == container:
+        raise RecoveryUnknown("No distinct replacement container")
+    candidate_started = _started(policy, candidate)
+    if _running_image(policy, candidate) != target_id:
+        raise RecoveryUnknown("Replacement image differs from the verified target")
+    if healthy:
+        try:
+            docker_health(policy, row["version"])
+        except subprocess.TimeoutExpired:
+            raise
+        except (OSError, ValueError):
+            healthy = False
+    current = _activity(policy)
+    if not current["reserved"] or current.get("docker_hold") != operation:
+        raise RecoveryUnknown("Replacement admission hold not confirmed")
+    _check_hold(hold, operation)
+    _require_running(policy, candidate, candidate_started)
+
+    if not healthy:
+        # Only an authenticated, still-held replacement can be rolled back.
+        _stop_selected(policy, candidate, candidate_started)
+        with lease(lock, exclusive=True):
+            _check_hold(hold, operation)
+            _copy_database(backup, database)
+        image_override(policy, old_image)
+        _release_hold(hold, operation)
+        docker_start(policy)
+        if _running_image(policy, _container(policy)) != old_image:
+            raise RecoveryUnknown("Unexpected image after rollback")
+        _wait_active(policy, row["current_version"])
+        return "failed", "rolled_back"
+
+    # Point of no return. Work may be admitted as soon as the hold disappears.
+    _release_hold(hold, operation)
+    _wait_active(policy, row["version"])
+    _require_running(policy, candidate, candidate_started)
+    return "succeeded", ""
+
+
+def _running_image(policy, container):
+    if not re.fullmatch(r"[a-f0-9]{12,64}", container):
+        raise ValueError("Invalid container identity")
+    return invoke(
+        [policy["docker"], "inspect", "--format", "{{.Image}}", container], capture=True, timeout=30
+    ).strip()
+
+
 def docker_update(policy, row):
     if not valid_intent(policy, row):
         return "failed", "conflict"
@@ -460,69 +660,97 @@ def docker_update(policy, row):
         return "failed", "version_not_allowed"
     if row["expires"] <= time.time():
         return "failed", "expired"
-    invoke([policy["docker"], "image", "inspect", image], timeout=30)
-    # Pin the old image ID before replacing any container or definition.
+    label = invoke(
+        [
+            policy["docker"],
+            "image",
+            "inspect",
+            "--format",
+            '{{index .Config.Labels "io.acp-gateway.startup-hold"}}',
+            image,
+        ],
+        capture=True,
+        timeout=30,
+    ).strip()
+    if label != "1":
+        return "failed", "unsupported"
     container = _container(policy)
     if not re.fullmatch(r"[a-f0-9]{12,64}", container):
         return "failed", "stale"
-    old_image = invoke(
-        [policy["docker"], "inspect", "--format", "{{.Image}}", container], capture=True, timeout=30
+    started = _started(policy, container)
+    old_image = _running_image(policy, container)
+    target_id = invoke(
+        [policy["docker"], "image", "inspect", "--format", "{{.Id}}", image],
+        capture=True,
+        timeout=30,
     ).strip()
-    if not IMAGE.fullmatch(old_image) or not _standard_mounts(policy, container):
+    if not all(
+        re.fullmatch(r"sha256:[a-f0-9]{64}", v) for v in (old_image, target_id)
+    ) or not _standard_mounts(policy, container):
         return "failed", "stale"
     if row["expires"] <= time.time():
         return "failed", "expired"
+    root = Path(policy["spool_dir"])
+    hold = root / "docker-startup.hold"
+    if hold.exists() or hold.is_symlink():
+        return "unknown", "unknown"
     reservation_name = "reservation-" + row["id"] + ".json"
     reservation = policy["container_spool"].rstrip("/") + "/" + reservation_name
     try:
         cli(policy, "maintenance", "prepare", "--reservation-file", reservation)
     except (OSError, ValueError, subprocess.SubprocessError):
         try:
-            activity = json.loads(cli(policy, "maintenance", "status", capture=True))
-            if isinstance(activity, dict) and activity.get("reserved") is False:
+            if not _activity(policy)["reserved"]:
                 return "failed", "busy"
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
         return "unknown", "unknown"
     backup = Path(policy["work_dir"]) / (row["id"] + ".db")
-    changed = False
     try:
-        backup.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if backup.parent.is_symlink() or Path(policy["database"]).is_symlink():
-            raise ValueError("Refusing symlinked update storage")
-        backup.touch(mode=0o600, exist_ok=False)
-        _copy_database(Path(policy["database"]), backup)
-        if _container(policy) != container:
-            return "failed", "stale"
-        if row["expires"] <= time.time():
-            return "failed", "expired"
-        changed = True
-        image_override(policy, image)
-        docker_start(policy)
-        docker_health(policy, row["version"])
-        (Path(policy["spool_dir"]) / reservation_name).unlink(missing_ok=True)
-        return "succeeded", ""
-    except subprocess.TimeoutExpired:
+        with ExitStack() as cleanup:
+            cleanup.callback(_resume_original, policy, reservation)
+            if row["expires"] <= time.time():
+                return "failed", "expired"
+            if _container(policy) != container or _started(policy, container) != started:
+                return "failed", "stale"
+            backup.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if backup.parent.is_symlink() or Path(policy["database"]).is_symlink():
+                raise ValueError("Refusing symlinked update storage")
+            backup.touch(mode=0o600, exist_ok=False)
+            cleanup.callback(backup.unlink, missing_ok=True)
+            pins = image_override(policy, image)
+            cleanup.callback(_restore_pins, pins)
+            if not _standard_mounts(policy, container, image=image):
+                return "failed", "stale"
+            with os.fdopen(
+                os.open(hold, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
+            ) as stream:
+                cleanup.callback(hold.unlink, missing_ok=True)
+                stream.write(row["id"].encode("ascii"))
+                stream.flush()
+                os.fsync(stream.fileno())
+            if not _activity(policy)["reserved"]:
+                raise RecoveryUnknown("Reservation no longer held")
+            _require_running(policy, container, started)
+            if row["expires"] <= time.time():
+                return "failed", "expired"
+            cleanup.pop_all()
+    except RecoveryUnknown:
         return "unknown", "unknown"
-    except (OSError, ValueError, sqlite3.Error):
-        if not changed:
-            raise
-        try:
-            invoke([*compose(policy), "stop", policy["service"]], timeout=60)
-            _copy_database(backup, Path(policy["database"]))
-            image_override(policy, old_image)
-            docker_start(policy)
-            docker_health(policy, row["current_version"])
-            (Path(policy["spool_dir"]) / reservation_name).unlink(missing_ok=True)
-            return "failed", "rolled_back"
-        except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
-            return "unknown", "unknown"
-    finally:
-        if not changed:
-            try:
-                cli(policy, "maintenance", "resume", "--reservation-file", reservation)
-            except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                raise RecoveryUnknown("Reservation release unacknowledged") from exc
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
+        return "failed", "failed"
+
+    try:
+        result = _replace_container(
+            policy, row, container, started, old_image, target_id, hold, backup, pins
+        )
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError):
+        return "unknown", "unknown"
+    try:
+        (root / reservation_name).unlink(missing_ok=True)
+    except OSError:
+        print("Old reservation cleanup failed. Inspect the updater mailbox.", file=sys.stderr)
+    return result
 
 
 def git_update(policy, row):

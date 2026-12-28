@@ -17,6 +17,7 @@ from acp_gateway.channels.mcp import McpChannel
 from acp_gateway.config import AppConfig
 from acp_gateway.connectors.control import ControlDispatcher
 from acp_gateway.core import GatewayCore
+from acp_gateway.docker_startup import startup_hold
 from acp_gateway.log import configure_logging, get_logger
 from acp_gateway.storage import Store
 
@@ -72,6 +73,7 @@ def configured_app(config: AppConfig):
     store = None
     update_journal = None
     try:
+        hold = startup_hold(config)
         store = Store.open_in(data_dir)
         from acp_gateway.pairing import PairingService
 
@@ -193,7 +195,9 @@ def configured_app(config: AppConfig):
             except Exception:
                 get_logger(__name__).exception("updater provisioning failed")
 
-        app = create_app(core, cli, token, mcp=mcp, ingress=ingress, startup=startup_updates)
+        app = create_app(
+            core, cli, token, mcp=mcp, ingress=ingress, startup=startup_updates, startup_hold=hold
+        )
         app.state.dispatcher = dispatcher
         yield app
     finally:

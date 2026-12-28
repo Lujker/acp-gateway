@@ -31,6 +31,18 @@ def health(policy):
         cli(policy, "status", capture=True)
 
 
+def _startup_hold(policy):
+    hold = Path(policy["spool_dir"]) / "docker-startup.hold"
+    return hold.exists() or hold.is_symlink()
+
+
+def _admitting(policy):
+    if _startup_hold(policy):
+        return False
+    state = json.loads(cli(policy, "maintenance", "status", capture=True))
+    return isinstance(state, dict) and state.get("reserved") is False
+
+
 def diagnose(path):
     policy = load_policy(path)
     result = {"role": policy["role"], "target": policy["target"], "backend": policy["backend"]}
@@ -50,10 +62,13 @@ def diagnose(path):
     try:
         result["installation"] = version_info(policy)
         health(policy)
-        result["health"] = "healthy"
+        result["health"] = (
+            "checking" if policy["backend"] == "docker" and not _admitting(policy) else "healthy"
+        )
     except (OSError, ValueError, subprocess.SubprocessError):
         result["health"] = "unavailable"
     if policy["backend"] == "docker":
+        result["startup_hold"] = _startup_hold(policy)
         result["allowed_versions"] = list(policy["images"])
         result["recovery_directory"] = policy["work_dir"]
         result["image_override"] = policy["override_file"]
@@ -84,6 +99,10 @@ def resolve(path, key, outcome, note, *, acknowledge_idle=False):
             observed = row["version"] if outcome == "succeeded" else row["current_version"]
             if policy["backend"] == "docker":
                 docker_health(policy, observed)
+                if not _admitting(policy):
+                    raise ValueError(
+                        "Dispatcher admission remains closed, inspect the startup hold"
+                    )
             else:
                 if version_info(policy).get("version") != observed:
                     raise ValueError("Observed version does not match the selected resolution")

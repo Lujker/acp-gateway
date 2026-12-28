@@ -287,3 +287,125 @@ async def test_job_history_is_cli_thread_scoped_and_bounded(api):
     assert (await client.get("/jobs", params={"limit": 51})).status_code == 422
     assert (await client.get("/jobs", params={"active": True})).json()["jobs"] == []
     assert (await client.get("/jobs", headers={"Authorization": "Bearer wrong"})).status_code == 401
+
+
+async def test_replacement_serves_only_authenticated_checks_until_host_activation(
+    tmp_path, monkeypatch
+):
+    import asyncio
+
+    from acp_gateway import update_bootstrap
+
+    cfg = config(tmp_path, {"ACPGW_API_TOKEN": OWNER, "ACPGW_MCP_TOKEN": "another-secret"})
+    hold = tmp_path / "update-spool" / "docker-startup.hold"
+    hold.parent.mkdir(mode=0o700)
+    hold.write_text("a" * 32)
+    hold.chmod(0o600)
+    monkeypatch.setattr("acp_gateway.updates.in_container", lambda: True)
+    monkeypatch.setattr(
+        update_bootstrap,
+        "ensure_updates",
+        lambda *a, **kw: update_bootstrap.BootstrapResult(True, "ready"),
+    )
+    started = []
+    with configured_app(cfg) as app:
+        core = app.state.core
+        actual_start = core.start
+
+        async def start():
+            started.append(1)
+            await actual_start()
+
+        monkeypatch.setattr(core, "start", start)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app),
+                base_url="http://127.0.0.1",
+                headers={"Authorization": f"Bearer {OWNER}"},
+            ) as client,
+        ):
+            assert not started
+            assert (
+                await client.get("/health", headers={"Authorization": "wrong"})
+            ).status_code == 401
+            assert (await client.get("/health")).status_code == 200
+            state = (await client.get("/maintenance")).json()
+            assert state["reserved"] and state["docker_hold"] == "a" * 32
+            assert (
+                await client.post("/maintenance/resume", json={"force": True})
+            ).status_code == 503
+            assert (await client.get("/jobs")).status_code == 503
+            assert (await client.post("/mcp")).status_code == 503
+            assert not started
+            hold.unlink()
+            async with asyncio.timeout(3):
+                while (await client.get("/maintenance")).json()["reserved"]:
+                    await asyncio.sleep(0.03)
+            assert started == [1]
+            assert (await client.get("/jobs")).status_code == 200
+
+
+def test_docker_startup_refuses_invalid_handoff_before_migration(tmp_path, monkeypatch):
+    cfg = config(tmp_path, {"ACPGW_API_TOKEN": OWNER})
+    hold = tmp_path / "update-spool" / "docker-startup.hold"
+    hold.parent.mkdir(mode=0o700)
+    hold.write_text("wrong")
+    monkeypatch.setattr("acp_gateway.updates.in_container", lambda: True)
+    with pytest.raises(ValueError, match="startup hold"), configured_app(cfg):
+        pytest.fail("invalid update hold must fail closed")
+    assert not (tmp_path / "gateway.db").exists()
+
+
+@pytest.mark.parametrize("event", ["stop", "changed", "activation_failed"])
+async def test_replacement_never_auto_opens_on_an_interrupted_activation(
+    tmp_path, monkeypatch, event
+):
+    import asyncio
+
+    cfg = config(tmp_path, {"ACPGW_API_TOKEN": OWNER})
+    hold = tmp_path / "update-spool" / "docker-startup.hold"
+    hold.parent.mkdir(mode=0o700)
+    hold.write_text("a" * 32)
+    hold.chmod(0o600)
+    monkeypatch.setattr("acp_gateway.updates.in_container", lambda: True)
+    events = []
+    with configured_app(cfg) as app:
+        core = app.state.core
+        original_close = core.close
+
+        async def close():
+            events.append("close")
+            await original_close()
+
+        async def start():
+            events.append("start")
+            raise ValueError("local activation unavailable")
+
+        monkeypatch.setattr(core, "start", start)
+        monkeypatch.setattr(core, "close", close)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app),
+                base_url="http://127.0.0.1",
+                headers={"Authorization": f"Bearer {OWNER}"},
+            ) as client,
+        ):
+            if event == "activation_failed":
+                hold.unlink()
+            if event == "changed":
+                hold.write_text("b" * 32)
+            if event != "stop":
+                async with asyncio.timeout(3):
+                    while (await client.get("/health")).status_code != 503:
+                        await asyncio.sleep(0.03)
+            assert (await client.get("/jobs")).status_code == 503
+            socket_responses = []
+
+            async def send(message):
+                socket_responses.append(message)
+
+            await app({"type": "websocket", "path": "/mcp"}, None, send)
+            assert socket_responses == [{"type": "websocket.close", "code": 1008}]
+    assert events == (["start", "close"] if event == "activation_failed" else ["close"])

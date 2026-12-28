@@ -8,6 +8,7 @@ COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
 FROM python:3.12-slim-bookworm AS runtime
+LABEL io.acp-gateway.startup-hold="1"
 RUN groupadd --gid 10001 acpgw && useradd --uid 10001 --gid acpgw --create-home acpgw \
     && mkdir /data /config && chown acpgw:acpgw /data /config
 COPY --from=build /app/.venv /app/.venv

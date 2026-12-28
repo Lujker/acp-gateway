@@ -318,3 +318,41 @@ def test_allow_image_pins_local_artifact_and_refuses_retarget(policy, monkeypatc
     with pytest.raises(ValueError, match="different image"):
         recovery.allow_image(path, "0.3.0", "sha256:" + "c" * 64)
     assert path.read_bytes() == old
+
+
+@pytest.mark.parametrize("state", ["held", "activating", "ready"])
+def test_docker_readiness_requires_released_admission_before_resolution(
+    policy, monkeypatch, capsys, state
+):
+    path, value = policy
+    value.update(backend="docker", images={}, work_dir="recovery", override_file="override")
+    monkeypatch.setattr(recovery, "load_policy", lambda p: value)
+    journal, row = unknown(value)
+    try:
+        if state == "held":
+            (Path(value["spool_dir"]) / "docker-startup.hold").write_text(row["id"])
+
+        def cli(p, *args, **kw):
+            if args == ("maintenance", "status"):
+                return json.dumps({"reserved": state != "ready"})
+            return "{}"
+
+        monkeypatch.setattr(recovery, "cli", cli)
+        monkeypatch.setattr(recovery, "version_info", lambda p: {"version": "0.3.0"})
+        monkeypatch.setattr(recovery, "docker_health", lambda *a: None)
+        assert recovery.diagnose(path) == 0
+        data = json.loads(capsys.readouterr().out)
+        assert data["startup_hold"] == (state == "held")
+        assert data["health"] == ("healthy" if state == "ready" else "checking")
+
+        def resolve():
+            return recovery.resolve(path, row["id"], "succeeded", "verified", acknowledge_idle=True)
+
+        if state == "ready":
+            assert resolve() == 0
+        else:
+            with pytest.raises(ValueError, match="admission"):
+                resolve()
+        assert journal.get(row["id"])["status"] == ("succeeded" if state == "ready" else "unknown")
+    finally:
+        journal.close()

@@ -320,18 +320,22 @@ async def test_docker_confirmation_reaches_host_and_reports_checked_outcome(
         "spool_dir": str(local.path.parent),
         "container_spool": "/data/update-spool",
     }
+    from fake_update_engine import FakeUpdateEngine
+
+    engine = FakeUpdateEngine(policy)
     starts, pulls = [], []
 
     def invoke(cmd, **kwargs):
         assert cmd[0] == "fake-engine"
+        response = engine(cmd, **kwargs)
+        if "maintenance" in cmd:
+            return response
         if "compose" in cmd:
             assert all(file in cmd for file in policy["compose_files"])
         if "pull" in cmd:
             pulls.append(cmd[-1])
-        elif "ps" in cmd:
-            return "b" * 64
         elif "{{.Image}}" in cmd:
-            return old_image
+            return response
         elif "{{json .Mounts}}" in cmd:
             return json.dumps(
                 [
@@ -344,6 +348,11 @@ async def test_docker_confirmation_reaches_host_and_reports_checked_outcome(
                 {
                     "services": {
                         "gateway": {
+                            "image": json.loads(override.read_text())["services"]["gateway"][
+                                "image"
+                            ]
+                            if override.exists()
+                            else old_image,
                             "volumes": [
                                 {"type": "bind", "source": str(state), "target": "/data"},
                                 {
@@ -352,7 +361,7 @@ async def test_docker_confirmation_reaches_host_and_reports_checked_outcome(
                                     "target": "/config",
                                     "read_only": True,
                                 },
-                            ]
+                            ],
                         }
                     }
                 }
@@ -369,7 +378,7 @@ async def test_docker_confirmation_reaches_host_and_reports_checked_outcome(
             raise ValueError("unhealthy")
         else:
             assert "down" not in cmd and "--remove-orphans" not in cmd
-        return ""
+        return response
 
     monkeypatch.setattr(worker, "invoke", invoke)
     monkeypatch.setattr(worker, "official_image", lambda version: image)

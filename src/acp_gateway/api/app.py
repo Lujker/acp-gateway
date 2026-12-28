@@ -69,6 +69,7 @@ def create_app(
     mcp=None,
     ingress=None,
     startup=None,
+    startup_hold=None,
 ) -> FastAPI:
     if not token.get_secret_value():
         raise ValueError("the owner API token is required")
@@ -95,7 +96,8 @@ def create_app(
                     await background
             await core.close()
 
-    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    lifecycle = startup_hold.lifespan(lifespan, core) if startup_hold else lifespan
+    app = FastAPI(lifespan=lifecycle, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.core = core
     app.state.cli = cli
     app.add_middleware(
@@ -103,6 +105,7 @@ def create_app(
         token=token.get_secret_value(),
         max_body_bytes=body_limit(core.policy.settings.max_prompt_length),
         mcp_app=mcp.app if mcp is not None else None,
+        startup_hold=startup_hold,
     )
 
     @app.exception_handler(AgentError)
@@ -165,9 +168,17 @@ def create_app(
             raise HTTPException(503, "computer ingress is disabled")
         return connector_diagnostics(core, dispatcher)
 
+    def activity():
+        result = core.maintenance_status()
+        if startup_hold and not startup_hold.ready:
+            result["reserved"] = True
+            if not startup_hold.released and not startup_hold.failed:
+                result["docker_hold"] = startup_hold.operation
+        return result
+
     @app.get("/maintenance")
     async def maintenance_status():
-        return core.maintenance_status()
+        return activity()
 
     @app.post("/maintenance/prepare")
     async def maintenance_prepare():
@@ -188,8 +199,11 @@ def create_app(
         dispatcher = getattr(app.state, "dispatcher", None)
         computers = dispatcher.status() if dispatcher is not None else []
         return {
-            "maintenance": core.maintenance_status(),
-            "gateway": {"version": __version__, "status": "running"},
+            "maintenance": activity(),
+            "gateway": {
+                "version": __version__,
+                "status": ("checking" if startup_hold and not startup_hold.ready else "running"),
+            },
             "database": {"schema_version": core.store.schema_version},
             "agents": [
                 {
