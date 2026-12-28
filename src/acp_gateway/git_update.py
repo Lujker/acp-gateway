@@ -5,11 +5,13 @@ version, never a Git ref, command, path or URL. All network Git work precedes
 maintenance. The final pull uses the already inspected local commit.
 """
 
+import contextlib
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import tomllib
@@ -237,6 +239,19 @@ def install_metadata(policy, *, preview=None):
         raise ValueError("Offline editable metadata refresh failed")
 
 
+def preview_release(policy, commit):
+    """Check the selected tag's actual packaging inputs before reserving a service."""
+    with tempfile.TemporaryDirectory(prefix="acpgw-editable-") as directory:
+        root = Path(directory)
+        archive, source = root / "release.tar", root / "source"
+        git(policy, "archive", "--format=tar", "--output", str(archive), commit, timeout=60)
+        with tarfile.open(archive, "r:") as tar:
+            if any(not (entry.isfile() or entry.isdir()) for entry in tar):
+                raise ValueError("Non-regular paths in Git release")
+            tar.extractall(source, filter="data")
+        install_metadata({**policy, "checkout": str(source)}, preview=root / "preview")
+
+
 def validate_selection(policy):
     check_installation(Path(policy["checkout"]))
     if Path(sys.executable) != Path(policy["python"]):
@@ -265,10 +280,8 @@ def apply(policy, row):
     validate_selection(policy)
     try:
         prepared = prepare_release(policy, row)
-        # Verify the build backend is available offline before stopping anything.
-        with tempfile.TemporaryDirectory(prefix="acpgw-editable-") as directory:
-            install_metadata(policy, preview=directory)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        preview_release(policy, prepared[1])
+    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError):
         return 10
 
     def replace():
@@ -310,13 +323,14 @@ def apply(policy, row):
         # A helper restart must never repeat an attempt, including a failed stop.
         if Path(plan["result"]).exists():
             return 1
-        service_update_worker.record(plan, "running", "inspect")
         try:
+            service_update_worker.record(plan, "running", "inspect")
             service_update_worker.run_service_update(plan, service, replace=replace)
-        except (OSError, ValueError, subprocess.SubprocessError):
-            service_update_worker.record(plan, "unknown", plan["_phase"], 1)
+            service_update_worker.record(plan, "succeeded", "complete", 0)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            with contextlib.suppress(OSError, ValueError):
+                service_update_worker.record(plan, "unknown", plan.get("_phase", "inspect"), 1)
             return 1
-        service_update_worker.record(plan, "succeeded", "complete", 0)
     return 0
 
 
@@ -334,7 +348,8 @@ def main(policy_file, key):
     try:
         return apply(policy, row)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError):
-        return 11
+        # Only explicit preflight returns can prove that no change occurred.
+        return 1
 
 
 if __name__ == "__main__":

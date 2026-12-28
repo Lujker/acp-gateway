@@ -523,3 +523,71 @@ def test_updater_diagnose_and_status_only_read_mailbox(operations, tmp_path, mon
     assert data["worker_ready"] is False and data["health"] == "healthy"
     assert updater_service.manage("status", policy_path) == 0
     assert service.local.path.stat().st_mtime_ns == timestamp
+
+
+@pytest.mark.parametrize(
+    ("active", "expected"), [(False, ("queued", "")), (True, ("failed", "busy"))]
+)
+async def test_connector_relay_reads_shell_journal_on_its_owner_thread(
+    operations, tmp_path, active, expected
+):
+    from acp_gateway.connectors.maintenance import ConnectorMaintenance, can_reserve
+    from acp_gateway.connectors.relay import RelayPeer
+    from acp_gateway.connectors.shell_service import LocalShell
+
+    _, spool, cfg = operations
+    maintenance = ConnectorMaintenance([], {})
+    shell = LocalShell(
+        tmp_path / "private" / "shell.db",
+        profiles=lambda: [],
+        authorize=lambda *a: False,
+        admission=maintenance.check_admission,
+    )
+    maintenance.services.append(shell)
+    updates = LocalUpdates(
+        cfg,
+        role="connector",
+        target="home",
+        idle_check=lambda: can_reserve(maintenance.status()),
+        activity_status=maintenance.status,
+    )
+    try:
+        if active:
+            shell.journal.reserve(
+                uuid4(),
+                actor="telegram:1",
+                alias="codex",
+                session_id="demo",
+                cwd=str(tmp_path),
+                command="unused",
+            )
+        spool.set_worker(
+            {"published": time.time(), "role": "connector", "target": "home", "backend": "uv"}
+        )
+        request = UpdateRequest(
+            epoch=uuid4(),
+            request=uuid4(),
+            operation=uuid4(),
+            action="execute",
+            actor="owner",
+            target_version="0.3.0",
+            current_version="0.2.0",
+            expires=time.time() + 180,
+        )
+        peer = RelayPeer(
+            None, request.epoch, [], update_handler=updates.request_async, runtime_diagnostics=True
+        )
+        sent = []
+
+        async def send(frame):
+            sent.append(frame.result)
+
+        peer.send = send
+        await peer._operate_update(request)
+        await peer._operate_update(
+            request.model_copy(update={"action": "status", "request": uuid4()})
+        )
+        assert [(result.status, result.reason) for result in sent] == [expected, expected]
+        assert len(spool.unfinished()) == int(not active)
+    finally:
+        await shell.close()

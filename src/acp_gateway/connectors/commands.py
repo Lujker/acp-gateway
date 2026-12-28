@@ -201,7 +201,7 @@ def run(config, args):
                     fingerprint=launch.tls_fingerprint,
                     local_factory=local_factory,
                     installation_report=updates.report,
-                    update_handler=updates.request,
+                    update_handler=updates.request_async,
                     profiles_handler=(
                         profiles.request if config.settings.connector.remote_profiles else None
                     ),

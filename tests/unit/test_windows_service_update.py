@@ -198,3 +198,20 @@ def test_editable_connector_uses_same_owned_task_and_idle_fence(cycle, fail_duri
     assert ("pull" in calls) == (fail_during in {"", "replace"})
     assert "queue-package" not in calls
     assert "finish-package" not in calls
+
+
+def test_windows_restores_flags_and_restarts_even_if_progress_cannot_be_saved(cycle, monkeypatch):
+    plan, service, current, calls, _ = cycle
+    service["backend"] = "windows"
+    original = worker.record
+
+    def fail_restore_record(plan, status, phase, *args, **kwargs):
+        if phase == "restore-services":
+            raise OSError("disk full")
+        return original(plan, status, phase, *args, **kwargs)
+
+    monkeypatch.setattr(worker, "record", fail_restore_record)
+    with pytest.raises(OSError):
+        worker.run_service_update(plan, service, replace=lambda: calls.append("pull"))
+    assert current["enabled"] and current["state"] == 4
+    assert calls.count("pull") == 1

@@ -93,7 +93,8 @@ def restore_state(plan, service):
             admission(plan, service, "resume")
     else:
         # The old process has exited; its process-local admission token is stale.
-        Path(plan["reservation"]).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            Path(plan["reservation"]).unlink(missing_ok=True)
     control(service, "enable" if service["enabled"] else "disable")
     if service["running"] and not active:
         control(service, "start")
@@ -185,6 +186,14 @@ def _linux_package(plan, service):
     )
 
 
+def _restore(plan, service, restore):
+    # A full disk or unavailable progress file must never strand a stopped service.
+    try:
+        record(plan, "running", "restore-services")
+    finally:
+        restore(plan, service)
+
+
 def run_service_update(plan, service, *, replace=None):
     """The local replacement runs only after reservation and a verified stop."""
     if plan.get("restart_uncertain") and service["role"] != "connector":
@@ -225,8 +234,7 @@ def run_service_update(plan, service, *, replace=None):
         raise
     finally:
         if touched:
-            record(plan, "running", "restore-services")
-            restore_state(plan, service)
+            _restore(plan, service, restore_state)
         elif reserved:
             admission(plan, service, "resume")
 
@@ -282,7 +290,8 @@ def restore_windows(plan, service):
         if Path(plan["reservation"]).exists():
             admission(plan, service, "resume")
     else:
-        Path(plan["reservation"]).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            Path(plan["reservation"]).unlink(missing_ok=True)
     if service["running"] and not active:
         try:
             windows_request(plan, service, "maintenance-flags", enabled=True)
@@ -369,8 +378,7 @@ def execute_windows(plan, service, *, replace=None):
         raise
     finally:
         if touched:
-            record(plan, "running", "restore-services")
-            restore_windows(plan, service)
+            _restore(plan, service, restore_windows)
         elif reserved:
             admission(plan, service, "resume")
 

@@ -370,7 +370,19 @@ def test_worker_uses_live_preflight_and_sends_only_local_policy_and_id(reason, m
         ]
 
 
-@pytest.mark.parametrize("mode", ["success", "busy", "build", "stop_failed", "install_failed"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "success",
+        "busy",
+        "build",
+        "stop_failed",
+        "install_failed",
+        "restore_log",
+        "final_log",
+        "preview_source",
+    ],
+)
 def test_controlled_service_cycle_never_replays_a_git_update(checkout, tmp_path, monkeypatch, mode):
     from contextlib import nullcontext
 
@@ -414,6 +426,14 @@ def test_controlled_service_cycle_never_replays_a_git_update(checkout, tmp_path,
 
     def metadata(policy, *, preview=None):
         calls.append("preview" if preview else "install")
+        if preview and mode == "preview_source":
+            candidate = Path(policy["checkout"])
+            assert (
+                candidate != target
+                and (candidate / "pyproject.toml").read_bytes()
+                == (source / "pyproject.toml").read_bytes()
+            )
+            assert state["ActiveState"] == "active"
         if (preview and mode == "build") or (not preview and mode == "install_failed"):
             raise ValueError("no metadata")
         if not preview:
@@ -437,6 +457,16 @@ def test_controlled_service_cycle_never_replays_a_git_update(checkout, tmp_path,
     monkeypatch.setattr(
         sw, "cli", lambda *a, **kw: json.dumps({"state": "running", "reserved": False})
     )
+    record = sw.record
+
+    def fail_record(plan, status, phase, *args, **kwargs):
+        if (mode == "restore_log" and phase == "restore-services") or (
+            mode == "final_log" and phase == "complete"
+        ):
+            raise OSError("disk full")
+        return record(plan, status, phase, *args, **kwargs)
+
+    monkeypatch.setattr(sw, "record", fail_record)
     result = gu.apply(policy, row)
     if mode == "build":
         assert result == 10 and calls == ["preview"]
@@ -445,7 +475,9 @@ def test_controlled_service_cycle_never_replays_a_git_update(checkout, tmp_path,
     elif mode == "stop_failed":
         assert result != 0 and "resume" in calls and "install" not in calls
     else:
-        assert (result == 0) == (mode == "success")
+        assert (result == 0) == (mode in {"success", "preview_source"})
+        if mode in {"restore_log", "final_log"}:
+            assert result == 1
         assert calls == ["preview", "prepare", "disable", "stop", "install", "enable", "start"]
         assert gu.apply(policy, row) != 0
         assert calls.count("install") == 1

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import json
 import sqlite3
 from collections import deque
@@ -1007,7 +1008,9 @@ class RelayPeer:
 
         result = UpdateOperation(operation=request.operation, status="failed", reason="unsupported")
         try:
-            if self.update_handler is not None:
+            if inspect.iscoroutinefunction(self.update_handler):
+                result = await self.update_handler(request)
+            elif self.update_handler is not None:
                 result = await asyncio.to_thread(self.update_handler, request)
             if not self.runtime_diagnostics and result.reason in {
                 "activity_unknown",

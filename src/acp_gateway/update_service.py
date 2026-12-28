@@ -132,6 +132,12 @@ class LocalUpdates:
             return UpdateOperation(operation=request.operation, status="failed", reason="conflict")
         return public_operation(row)
 
+    async def request_async(self, request):
+        # The gateway core and LocalShell own SQLite connections on this event loop.
+        # Only the independent mailbox and registry access belong on a worker thread.
+        activity = self.idle_reason() if request.action == "execute" else None
+        return await asyncio.to_thread(self.request, request, activity=activity)
+
     def request(self, request, *, activity=None):
         if request.action == "status":
             return self._existing(read_operation(self.path, request.operation), request)
@@ -280,10 +286,7 @@ class UpdateService:
     async def _dispatch(self, row, action):
         request = self._request(row, action)
         if row["role"] == "dispatcher":
-            # Read the gateway's thread-affine activity on its event loop.
-            # SQLite mailbox I/O and registry access must not pause that loop.
-            activity = self.local.idle_reason() if action == "execute" else None
-            return await asyncio.to_thread(self.local.request, request, activity=activity)
+            return await self.local.request_async(request)
         return await self.inventory.dispatcher.update_operation(
             row["target"], row["binding"], request
         )
