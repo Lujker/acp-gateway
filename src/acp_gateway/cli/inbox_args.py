@@ -30,6 +30,9 @@ def add_commands(commands):
     inbox.add_argument("--limit", type=int, help="page size (1-50)")
     inbox.add_argument("--nodes", action="store_true", help="list computers and online agents")
     inbox.add_argument("--lang", choices=("en", "ru"), help="language for human-readable output")
+    inbox.add_argument(
+        "--watch", action="store_true", help="follow first-page changes (JSON Lines with --json)"
+    )
     mode = inbox.add_mutually_exclusive_group()
     mode.add_argument("--json", action="store_true")
     mode.add_argument("-i", "--interactive", action="store_true", help="browse pages in a terminal")

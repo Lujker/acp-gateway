@@ -99,7 +99,7 @@ def _temporary_reader(owner, url, args):
         "permissions": (
             ["results"] if args.job_id or args.interactive else ["nodes"] if args.nodes else []
         ),
-        "ttl_minutes": 15 if args.interactive else 1,
+        "ttl_minutes": 15 if args.interactive or args.watch else 1,
     }
     issued = _call(owner, "POST", _SESSIONS, json=grant)
     try:
@@ -110,6 +110,8 @@ def _temporary_reader(owner, url, args):
 
 
 def _validate(args):
+    if args.watch and (args.interactive or args.nodes or args.job_id or args.before is not None):
+        raise ValueError("watch follows the first page of the task list only")
     if args.job_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", args.job_id):
         raise ValueError("invalid task ID")
     if (args.nodes or args.job_id) and (
@@ -130,6 +132,27 @@ def _result(client, job_id):
     return _call(client, "GET", f"{_ROUTES}/tasks/{job_id}/result")
 
 
+def _watch(client, options, view):
+    """SSE hints are invalidations, never commands, task data or destination URLs."""
+    previous = None
+    with client.stream("GET", _ROUTES + "/events", timeout=25) as response:
+        if not response.is_success:
+            raise RequestError(response.status_code)
+        if response.headers.get("content-type", "").split(";")[0] != "text/event-stream":
+            raise ValueError("expected a task event stream")
+        refresh = False
+        for line in response.iter_lines():
+            if line.startswith("event:"):
+                refresh = line[6:].strip() == "refresh"
+            elif not line and refresh:
+                refresh = False
+                page = _call(client, "GET", _ROUTES + "/tasks", params=options)
+                if page != previous:
+                    view.snapshot(page)
+                    previous = page
+    raise ValueError("task stream ended or session expired, reopen the inbox")
+
+
 def _inbox(client, args, view):
     if args.nodes:
         view.nodes(_call(client, "GET", _ROUTES + "/nodes"))
@@ -138,6 +161,8 @@ def _inbox(client, args, view):
         view.result(_result(client, args.job_id))
         return
     options = {k: getattr(args, k) for k in _FILTERS if getattr(args, k) is not None}
+    if args.watch:
+        return _watch(client, options, view)
     if not args.interactive:
         view.page(_call(client, "GET", _ROUTES + "/tasks", params=options))
         return

@@ -80,6 +80,7 @@ def test_changed_page_resets_cursor_and_denied_result_is_not_replayed(capsys, mo
 
     args = SimpleNamespace(
         nodes=False,
+        watch=False,
         delivery=None,
         attention=None,
         interactive=True,
@@ -97,3 +98,62 @@ def test_changed_page_resets_cursor_and_denied_result_is_not_replayed(capsys, mo
     assert "List changed" in output and "only read the list" in output
     assert len(requests) == 4 and all(r.method == "GET" for r in requests)
     assert requests[0].url == requests[2].url
+
+
+def test_watch_filters_and_emits_only_changed_pages_as_json_lines(capsys):
+    from acp_gateway.cli.inbox import _watch
+
+    page = {"tasks": [ROW], "next_before": None}
+    changed = {"tasks": [ROW | {"delivery": "delivered"}], "next_before": None}
+    pages = iter([page, page, changed])
+    traffic = []
+
+    def remote(req):
+        traffic.append(req.url.path)
+        assert req.method == "GET"
+        if req.url.path == "/api/v1/events":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream; charset=utf-8"},
+                content=b'event: refresh\ndata: {"reason":"snapshot"}\n\n: keepalive\n\n'
+                b'event: private\ndata: {"path":"/health"}\n\n'
+                b'event: refresh\ndata: {"reason":"changed"}\n\n'
+                b'event: refresh\ndata: {"reason":"changed"}\n\n',
+            )
+        assert req.url.params["channel"] == "telegram"
+        return httpx.Response(200, json=next(pages))
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(remote), base_url="http://127.0.0.1") as c,
+        pytest.raises(ValueError, match="stream ended"),
+    ):
+        _watch(c, {"channel": "telegram"}, InboxView("en", True))
+    assert [json.loads(row) for row in capsys.readouterr().out.splitlines()] == [page, changed]
+    assert traffic == ["/api/v1/events"] + ["/api/v1/tasks"] * 3
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_watch_exits_on_lost_grant_and_does_not_repeat_requests(status, capsys):
+    from acp_gateway.cli.inbox import _watch
+
+    calls = []
+
+    def remote(req):
+        calls.append(req.url.path)
+        return httpx.Response(status, content=b"private")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(remote), base_url="http://127.0.0.1") as c,
+        pytest.raises(RequestError) as err,
+    ):
+        _watch(c, {}, InboxView("en", False))
+    assert err.value.status == status
+    assert calls == ["/api/v1/events"]
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("args", [["--before", "job1"], ["--nodes"], ["-i"], ["job1"]])
+def test_watch_is_limited_to_the_first_page(args):
+    opts = _build_parser().parse_args(["inbox", "--watch", *args])
+    with pytest.raises(ValueError):
+        _validate(opts)

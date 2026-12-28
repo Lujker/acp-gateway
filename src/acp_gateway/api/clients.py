@@ -335,6 +335,7 @@ async def _events(bus, devices: ClientDevices, device: Device):
         return
     with bus.subscribe(relevant, maxsize=8) as stream:
         device.streams.add(stream)
+        next_hint = 0.0
         try:
             yield 'event: refresh\ndata: {"reason":"snapshot"}\n\n'
             while devices.live(device):
@@ -347,7 +348,18 @@ async def _events(bus, devices: ClientDevices, device: Device):
                     continue
                 if event is None or not devices.live(device):
                     return
+                # A burst of job/approval/delivery events needs just one new page.
+                # Preserve a trailing hint, wake immediately if access is withdrawn.
+                delay = min(next_hint, device.deadline) - devices.clock()
+                if delay > 0:
+                    try:
+                        await asyncio.wait_for(device.revoked.wait(), delay)
+                        return
+                    except TimeoutError:
+                        if not devices.live(device):
+                            return
                 stream.discard_pending()
+                next_hint = devices.clock() + 1
                 yield 'event: refresh\ndata: {"reason":"changed"}\n\n'
         finally:
             device.streams.discard(stream)

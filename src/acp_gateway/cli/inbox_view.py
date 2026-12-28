@@ -109,6 +109,15 @@ class InboxView:
     def _title(self, title):
         print_line(self._style(f"ACP  /  {title}"))
 
+    def snapshot(self, data):
+        if self.as_json:
+            print(json.dumps(redact_value(data), ensure_ascii=True), flush=True)
+            return
+        clock = datetime.now().astimezone().strftime("%H:%M:%S")
+        print_line("\n" + clock + self._t("   Ctrl+C to exit", "   Ctrl+C для выхода"))
+        self.page(data)
+        sys.stdout.flush()
+
     def page(self, data, *, number=None):
         if self._json(data):
             return

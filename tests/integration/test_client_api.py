@@ -457,3 +457,25 @@ async def test_attention_only_exposes_waiting_state_and_cannot_decide(api):
         await asyncio.wait_for(pending, 2)
     assert not (await client.get(route, headers=headers)).json()["tasks"]
     assert not app.state.cli.connected
+
+
+async def test_sse_coalesces_bursts_and_revocation_interrupts_the_delay(api):
+    from acp_gateway.api.clients import _events
+
+    client, app, core = api
+    device, _ = await grant(client)
+    devices = app.state.client_devices
+    (grant_state,) = devices.list_active()
+    events = _events(core.bus, devices, grant_state)
+    job = core.store.job("aaa")
+    assert "snapshot" in await anext(events)
+    core.bus.publish(JobFinished(job.conversation, job))
+    assert "changed" in await anext(events)
+    for _ in range(50):
+        core.bus.publish(JobFinished(job.conversation, job))
+    following = asyncio.create_task(anext(events, None))
+    await asyncio.sleep(0.03)
+    assert not following.done()
+    devices.revoke(device["id"])
+    assert await asyncio.wait_for(following, 0.5) is None
+    assert not grant_state.streams

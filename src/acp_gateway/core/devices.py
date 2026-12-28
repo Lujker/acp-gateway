@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 import secrets
@@ -34,6 +35,7 @@ class Device:
     digest: bytes = field(repr=False)
     limiter: WorkRateLimiter = field(default_factory=_budget, repr=False, compare=False)
     streams: set[Subscription] = field(default_factory=set, repr=False, compare=False)
+    revoked: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
 
     def describe(self) -> dict:
         return {
@@ -129,6 +131,7 @@ class ClientDevices:
         device = self._active.pop(device_id, None)
         if device is None:
             return False
+        device.revoked.set()
         for stream in tuple(device.streams):
             stream.close()
         device.streams.clear()
