@@ -67,6 +67,17 @@ def test_stable_installation_instructions_agree():
     assert (ROOT / f"docs/setup/update-{version}.ru.md").is_file()
 
 
+def test_published_site_and_localized_readmes_agree_with_package_metadata():
+    project = tomllib.loads(read("pyproject.toml"))["project"]
+    site = project["urls"]["Homepage"]
+    assert site == "https://lujker.github.io/acp-gateway/"
+    html = read("docs/index.html")
+    for language, filename in (("en", "README.md"), ("ru", "README.ru.md")):
+        assert f"({site}?lang={language})" in read(filename)
+    assert f'property="og:url" content="{site}"' in html
+    assert f'property="og:image" content="{site}preview.png"' in html
+
+
 def test_offline_page_routes_and_links():
     page = Page()
     html = read("docs/index.html")

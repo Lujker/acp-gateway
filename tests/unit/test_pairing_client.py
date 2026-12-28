@@ -9,6 +9,60 @@ from acp_gateway.pairing import PairingService
 from acp_gateway.storage.db import Store
 
 
+@pytest.mark.parametrize(
+    ("address", "routes"),
+    [
+        ("gw.example.net", ["wss://gw.example.net/connect"]),
+        (
+            "gw.example.net:8766",
+            [
+                "wss://gw.example.net:8766/connect",
+                "wss://gw.example.net:8766/acpgw/connect",
+                "wss://gw.example.net:8766/",
+            ],
+        ),
+        ("wss://gw.example.net/acpgw/connect", ["wss://gw.example.net/acpgw/connect"]),
+        ("wss://gw.example.net:8766/team/connect", ["wss://gw.example.net:8766/team/connect"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_domain_pairing_persists_the_selected_route_for_claim(tmp_path, address, routes):
+    client = PairingClient(tmp_path / "pc/pending.json")
+    seen = []
+
+    async def rpc(url, payload, *, allow_ws):
+        assert not allow_ws
+        seen.append((url, payload["action"]))
+        if len(seen) < len(routes):
+            raise LookupError("pairing endpoint not found")
+        if payload["action"] == "request":
+            return {"request_id": "sample"}
+        return {"status": "pending"}
+
+    client.rpc = rpc
+    await client.begin(address, "owner", "Office")
+    resumed = PairingClient(client.path)
+    resumed.rpc = rpc
+    assert await resumed.finish() == {"status": "pending"}
+    assert seen == [(url, "request") for url in routes] + [(routes[-1], "claim")]
+
+
+@pytest.mark.parametrize("failure", [OSError("unavailable"), ValueError("rejected")])
+@pytest.mark.asyncio
+async def test_domain_pairing_does_not_probe_other_paths_after_a_refusal(tmp_path, failure):
+    client = PairingClient(tmp_path / "pc/pending.json")
+    seen = []
+
+    async def rpc(url, payload, *, allow_ws):
+        seen.append(url)
+        raise failure
+
+    client.rpc = rpc
+    with pytest.raises(type(failure), match=str(failure)):
+        await client.begin("gw.example.net", "owner", "Office")
+    assert seen == ["wss://gw.example.net/connect"]
+
+
 @pytest.mark.asyncio
 async def test_client_saves_before_ack_and_recovers_lost_ack(tmp_path):
     from acp_gateway.connectors.pairing_client import PairingClient

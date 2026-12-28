@@ -1,21 +1,17 @@
-# Native Windows connector logon task (development)
+# Start the Windows connector at logon
 
-[Current 0.2.0rc1 self-install guide](self-install-0.2.0rc1.ru.md).
+[First installation in Russian](self-install-pypi.ru.md) · [Services](service.md) · [Editable Git checkout](windows-source.md)
 
-P4.8.4 includes a development Task Scheduler adapter behind `service --role connector`.
-The current 0.2.0rc1 installed-wheel profile passed 374 tests with 2 POSIX-only
-skips, including all 23 disposable Scheduler cases. Native source passed 287
-tests with 2 POSIX skips. The installed candidate also verified the existing
-Hermes 0.21.6 in observer mode. Earlier 221-test/13-Scheduler results are historical.
-Reboot/logon, physical sleep/wake/network changes and a full package update
-lifecycle remain open. This remains a development path.
-See the [Russian handoff](../items/windows-acceptance-handoff.ru.md) and
-[development journal](../../road-notes.md) for commands and evidence.
+Use `acpgw connect` to [pair this PC with the dispatcher](connector-pairing.md#connecting-by-domain-name).
+Choose the local agent profile, then enable automatic startup in setup or
+[install the logon task](#install-and-control) using the saved settings.
+Check `acpgw service --role connector status` on the PC and
+`acpgw computers status` on the dispatcher. A running task alone does
+not confirm the connection.
 
-Use a separate native Windows Python environment; `uv sync --frozen --group dev
---python 3.12 --managed-python` avoids accidentally reusing a Linux `.venv` when
-UV_PROJECT_ENVIRONMENT is set to an absolute Windows directory. The child Windows
-PowerShell process uses its own built-in modules to avoid inherited PS7 conflicts.
+This guide covers Task Scheduler and the `service --role connector` commands.
+Reboot, sleep and network transitions still need live verification on your
+hardware. See [native acceptance](#native-acceptance) for test scope.
 
 Run Gateway in native Windows, as the same user as the existing Hermes Desktop.
 An installation inside WSL manages WSL/systemd; it cannot install this native
@@ -23,11 +19,12 @@ task or attach to native Hermes through WSL loopback. See [Hermes attachment](he
 
 ## Prepare persistent files
 
-Use a native Windows Gateway Python/uv environment containing this change.
-Prepare a connector config with local agent profiles, an environment file
-(empty is valid when no local agent secrets are needed), and the computer key
-exported by the VPS. Persist all required credentials in the selected environment
-file; shell-only secrets are refused.
+Use a native Windows installation. The setup wizard saves the connection
+and credential after approval. Keep the same configuration, private
+environment file and Windows account when you install the task. For manual
+enrollment, use the computer key exported by the dispatcher. An empty
+environment file is valid for agents that need no secrets. Save required
+credentials in that file so the task has them at logon.
 
 The current interactive connector wizard defaults `data_dir` to `data/` and
 `logging.file` to `logs/connector.log` beside its absolute config path. After
@@ -206,11 +203,17 @@ restore, concurrent replacement, config mismatch and wizard rollback after a
 real task start. Four additional cases verify managed-update inspection and
 restoration flags for every enabled/running combination, including a disabled
 but running task. The consolidated runner requires all 23 to run successfully.
-All 23 cases ran in the current 0.2.0rc1 installed-wheel profile. The older
-221-test result is retained only as history in the handoff/journal.
+The historical 0.2.0rc1 installed-wheel run passed 374 tests with two
+POSIX-only skips, including all 23 disposable Scheduler cases. The native
+source run passed 287 with two POSIX-only skips. The installed build checked
+Hermes 0.21.6 in observer mode. See the [Russian handoff](../items/windows-acceptance-handoff.ru.md)
+and [development journal](../../road-notes.md).
 
-For the final preview, use one consolidated native Windows run from the current
-checkout with Windows uv installed:
+For development, use a separate Windows environment. Keep
+`UV_PROJECT_ENVIRONMENT` on a native Windows path when sharing sources
+with WSL. The example below is the historical acceptance command. It
+creates disposable scheduled tasks and accesses the local Hermes Desktop
+instance. Run it only on an authorized test machine with the matching files.
 
 ```powershell
 uv run --no-project --python 3.12 --managed-python python scripts/accept_windows_track.py --preview-dir dist/p48-0.2.0rc1

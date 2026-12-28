@@ -132,7 +132,7 @@ credential, custom data directory and log file.
 ```bash
 acpgw --config /absolute/path/computer.yaml --env-file /absolute/path/computer.env \
   service --role connector install \
-  --dispatcher-url ws://192.0.2.10:8766/connect \
+  --dispatcher-url wss://gw.example.net/acpgw/connect \
   --computer-id work-laptop --token-file /private/path/work-laptop.key
 acpgw service --role connector enable
 acpgw service --role connector status
@@ -159,9 +159,12 @@ Unexpected crashes restart automatically. SIGTERM closes active streams and
 exits successfully. Correct config or replace a revoked/rotated key, rerun
 install if launch arguments changed, then explicitly restart the connector.
 
-For the current test route, use plain WS by IP and port. A domain and nginx
-root/subpath are supported by `--dispatcher-url`; optional WSS also accepts
-`--tls-fingerprint`. See [connector configuration](../items/connector.md).
+For a remote dispatcher, use the [WSS address and connector path](connector-pairing.md#connecting-by-domain-name)
+that match your deployment. For ordinary pairing, use `acpgw connect` and
+let the service reuse its saved connection. The explicit credential-file
+example above is for an already enrolled computer. Plain WS exposes the
+contents of the connection. [Advanced configuration](../items/connector.md)
+also covers certificate pins.
 The same WSL keepalive task below supports either service role; enable the
 connector unit separately. Installing the unit does not install the task.
 

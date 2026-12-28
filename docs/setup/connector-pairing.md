@@ -65,6 +65,31 @@ The advanced credential-file option remains for explicit administration, not as 
 fallback when pairing is denied, expired or inaccessible. After the legacy boundary
 is activated, legacy credentials do not regain relay/update access through it.
 
+## Connecting by domain name
+
+The PC initiates the connection. In the **Server connection URL** field of
+`acpgw connect`, enter the dispatcher's address. Replace `gw.example.net`
+with the name on your certificate.
+
+| Deployment | Enter on each PC | Pairing route used by the wizard |
+| --- | --- | --- |
+| Standard WSS endpoint at `/connect` | `gw.example.net` | `/connect/pair` first |
+| [Docker behind a reverse proxy](vps-docker.ru.md) | `wss://gw.example.net/acpgw/connect` | `/acpgw/connect/pair` |
+| TLS listener on a custom port and path | `wss://gw.example.net:8766/team/connect` | `/team/connect/pair` |
+
+For an explicit `--dispatcher-url` use the full URL including `wss://` and
+the connector path. Enter the path **without** the final `/pair`.
+The PC needs to resolve the name and reach the selected port. Each PC can
+have its own display name and stable computer ID. Pairing needs no public
+DNS record or inbound port on the PC.
+
+On the dispatcher, keep `gateway.host` on loopback for the owner API and MCP.
+`connector.host` and `connector.port` select the local listener. A proxy
+must forward both WebSocket paths to that listener, preserving
+`connector.connect_path`. If the connection works but a new PC cannot pair,
+check the second route independently. A proxy that serves a website at
+`/connect` can interrupt discovery. Enter the full WSS URL in that case.
+
 ## Transport and endpoint discovery
 
 An address without a scheme means **WSS**, never automatic plaintext. WSS uses the

@@ -12,6 +12,7 @@ Historical documents are not current installation instructions.
 | --- | --- |
 | Install via uv/PyPI: Ubuntu dispatcher + Windows/Hermes | [Step-by-step guide (Russian)](setup/self-install-pypi.ru.md) |
 | Use the interactive setup sections | [Setup and CLI menu](setup/interactive.md) |
+| Connect a PC using a domain name | [Server address and pairing routes](setup/connector-pairing.md#connecting-by-domain-name), [по-русски](setup/self-install-pypi.ru.md#подключение-по-домену) |
 | Connect a Windows PC | [Windows connector](setup/windows-connector.md) |
 | Deploy a native VPS dispatcher with Hermes PCs | [Native deployment (Russian)](setup/vps-native-hermes.ru.md) |
 | Use Docker for a dispatcher and Linux/WSL connectors | [VPS runbook](setup/vps-acceptance.md), [Russian](setup/vps-acceptance.ru.md) |
