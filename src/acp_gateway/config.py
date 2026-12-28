@@ -609,7 +609,12 @@ class Settings(BaseSettings):
         sources: list[PydanticBaseSettingsSource] = [init_settings, env_settings]
         yaml_path = _yaml_path.get()
         if yaml_path is not None:
-            sources.append(YamlConfigSettingsSource(settings_cls, yaml_file=yaml_path))
+            # Match setup and the wizard even when Windows uses a legacy code page.
+            sources.append(
+                YamlConfigSettingsSource(
+                    settings_cls, yaml_file=yaml_path, yaml_file_encoding="utf-8"
+                )
+            )
         return tuple(sources)
 
     def agent(self, alias: str) -> AgentProfile:

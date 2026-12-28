@@ -1,4 +1,5 @@
 import textwrap
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -57,6 +58,33 @@ def test_loads_yaml_and_env_secrets(tmp_path):
     assert cfg.missing_agent_secrets() == []
     # Loading registers referenced secrets for log redaction.
     assert AGENT_SECRET not in redact_text(f"connecting with {AGENT_SECRET}")
+
+
+@pytest.mark.parametrize("legacy_encoding", ["cp1251", "cp1252"])
+def test_utf8_yaml_keeps_database_and_agent_paths_in_legacy_locales(
+    tmp_path, monkeypatch, legacy_encoding
+):
+    """The updater must back up the same directory the user wrote in config.yaml."""
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "data_dir: 'C:/Данные/Проекты'\n"
+        "agents:\n"
+        "  - alias: work\n"
+        "    url: ws://127.0.0.1:3284/acp\n"
+        "    default_cwd: 'C:/Каталог/Работа'\n",
+        encoding="utf-8",
+    )
+    original = Path.open
+
+    def legacy_open(path, mode="r", *args, **kwargs):
+        if path == config and "b" not in mode and not kwargs.get("encoding"):
+            kwargs["encoding"] = legacy_encoding
+        return original(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", legacy_open)
+    settings = load_config(config).settings
+    assert settings.resolved_data_dir() == Path("C:/Данные/Проекты")
+    assert settings.agent("work").default_cwd == "C:/Каталог/Работа"
 
 
 def test_environment_overrides_yaml_and_env_file(tmp_path, monkeypatch):
