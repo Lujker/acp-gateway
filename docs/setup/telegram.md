@@ -518,11 +518,14 @@ operations are retained. These limits are separate from job retention settings.
 Background status checks edit known cards; ambiguous sends do not create
 automatic replacements. Use `/shells` to explicitly recover a card.
 
-Linux execution is covered by local process and WebSocket tests. Native Windows
-PowerShell execution is implemented with a worker Job Object gate and verified
-cleanup; its native integration tests have not run in this Linux environment.
-The prepared WSL path has not been validated on Windows. Frozen binary and live
-Telegram acceptance remain pending.
+The shell is `sh` on Linux, Windows PowerShell for native Windows profiles,
+and Bash for WSL profiles launched by a Windows connector. The PowerShell
+worker joins a Job Object before accepting the command. Module loading
+progress is suppressed so that the card keeps actual errors readable.
+
+Local checks cover Windows, Windows to WSL, Linux and the
+[standalone workers](binary.md). They use fixed commands in temporary folders.
+End-to-end acceptance in a live Telegram chat remains open.
 
 ## Updates
 
