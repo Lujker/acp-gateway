@@ -1,6 +1,6 @@
 # ![ACP Gateway](docs/banner.svg)
 
-**English** · [Русский](README.ru.md) &nbsp; / &nbsp; [Quick start](#quick-start) · [Docs](docs/README.md) · [Releases](https://github.com/Lujker/acp-gateway/releases) · [Support](https://web.tribute.tg/d/WsB)
+**English** · [Русский](README.ru.md) &nbsp; / &nbsp; [Website](https://lujker.github.io/acp-gateway/?lang=en) · [Quick start](#quick-start) · [Docs](docs/README.md) · [Releases](https://github.com/Lujker/acp-gateway/releases) · [Support](https://web.tribute.tg/d/WsB)
 
 **Run tasks on your computers from Telegram.** Pick a PC and an agent, review
 permission requests on your phone and return to the saved answer later.
@@ -17,8 +17,10 @@ PC and ask **“Which test failed in the last build?”** If the agent asks to r
 the report, check the file path before allowing it. Lost the reply? Use
 `/jobs` to find its ID, then `/result JOB_ID` to read the saved answer.
 
-[**Offline demo**](docs/index.html) · Download the HTML file and open it in a browser. Try both approval choices in English or Russian. The example
-uses no bot, account, model or network requests.
+[**Try the interactive demo**](https://lujker.github.io/acp-gateway/?lang=en) · [Download for offline use](docs/index.html)
+
+Try both approval choices and recover a saved reply in English or Russian.
+The example runs in your browser without a bot, account or model call.
 
 ## How it works
 
