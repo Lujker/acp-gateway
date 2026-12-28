@@ -72,7 +72,10 @@ async def nodes(tmp_path, monkeypatch):
     config = AppConfig(
         Settings(
             data_dir=tmp_path / "vps",
-            connector={"enabled": True},
+            connector={
+                "enabled": True,
+                "aliases": {"desk.example.org": "home", "lab.example.org": "work"},
+            },
             agents=[
                 dict(
                     alias="goose",
@@ -400,12 +403,16 @@ async def test_telegram_selects_computers_and_decides_relay_approvals(nodes):
             ),
         )
 
+    await send(0, "/agent desk.example.org/goose")
+    assert channel._conversation(owner).agent == "home/goose"
     await send(1, "/agent")
     assert "work/goose" in session.sent[-1].text and "home/goose" in session.sent[-1].text
     for number, name, option, answer in ((2, "home", 0, "home"), (5, "work", 1, "DENIED")):
         # Each segment represents a user interaction, outside the command throttle window.
         channel._recent.clear()
-        await send(number, "/new " + name + "/goose")
+        ref = "lab.example.org" if name == "work" else name
+        await send(number, "/new " + ref + "/goose")
+        assert channel._conversation(owner).agent == name + "/goose"
         await send(number + 1, "run exactly: echo " + name + " .")
         await eventually(lambda: bool(channel._buttons))
         message = next(
@@ -431,3 +438,22 @@ async def test_telegram_selects_computers_and_decides_relay_approvals(nodes):
         )
         await eventually(lambda: not channel._buttons)
     assert len(nodes.mocks["home"].sessions) == len(nodes.mocks["work"].sessions) == 1
+
+
+async def test_dispatcher_resolves_only_mapped_domains_before_session_ownership(nodes):
+    reply = await message(nodes, "Desk.Example.org", "say pong")
+    assert reply["answer"] == "pong"
+    sessions = []
+    for agent in ("home/goose", "desk.example.org/goose"):
+        response = await nodes.api.get("/sessions", params={"agent": agent, "thread": "same"})
+        assert response.status_code == 200
+        sessions.append(response.json())
+    assert sessions[0] == sessions[1]
+    sid = sessions[0]["active_session_id"]
+    assert sid and nodes.core.store.session(sid).conversation.agent == "home/goose"
+    denied = await nodes.api.post(
+        f"/sessions/{sid}/activate", json={"agent": "lab.example.org/goose", "thread": "same"}
+    )
+    assert denied.status_code == 404
+    unknown = await nodes.api.get("/sessions", params={"agent": "missing.example.org/goose"})
+    assert unknown.status_code == 404

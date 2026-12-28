@@ -421,3 +421,37 @@ def test_setup_updater_status_routes_to_selected_config_and_policy(tmp_path):
             "status",
         ]
     ]
+
+
+def test_addresses_section_preserves_keys_roles_and_listener(tmp_path):
+    cfg = base(tmp_path)
+    before = cfg.settings.connector
+    keys = dotenv_values(tmp_path / ".env")
+    public = "Public WSS URL or domain (- clears)"
+    names = "Computer names (desk.example.org=home, laptop.example.org=work, - clears)"
+    edits = {public: "gw.example.org", names: "Desk.example.org=home,dev.example.org=work"}
+    prompts = Sections(["addresses", "exit"], **edits)
+    assert setup_menu(tmp_path, prompts=prompts) == 0
+    saved = load_config(tmp_path / "config.yaml", tmp_path / ".env")
+    assert saved.settings.gateway == cfg.settings.gateway
+    assert saved.settings.connector.public_url == "wss://gw.example.org" + before.connect_path
+    assert saved.settings.connector.aliases == {
+        "desk.example.org": "home",
+        "dev.example.org": "work",
+    }
+    assert saved.settings.connector.host == before.host
+    assert dotenv_values(tmp_path / ".env") == keys
+    raw = (tmp_path / "config.yaml").read_bytes()
+    cancelled = Answers(**{public: "-", names: "-", "Save these settings?": False})
+    assert wizard(tmp_path, section="addresses", prompts=cancelled) == 0
+    assert (tmp_path / "config.yaml").read_bytes() == raw
+    clear = save_answers(**{public: "-", names: "-"})
+    assert wizard(tmp_path, section="addresses", prompts=clear) == 0
+    assert load_config(tmp_path / "config.yaml", tmp_path / ".env").settings.connector == before
+    assert parse((tmp_path / STATE).read_bytes())["role"] == "server"
+
+
+def test_connector_cannot_reconfigure_dispatcher_names(tmp_path):
+    base(tmp_path, role="connector")
+    with pytest.raises(ValueError, match="server"):
+        wizard(tmp_path, section="addresses", prompts=save_answers())

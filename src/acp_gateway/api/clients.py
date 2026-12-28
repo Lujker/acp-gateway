@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from acp_gateway.connectors.addresses import AGENT_REF, COMPUTER_REF
 from acp_gateway.core.bus import JobFinished, JobStarted
 from acp_gateway.core.devices import ClientDevices, Device
 from acp_gateway.core.errors import RateLimited
@@ -21,10 +22,10 @@ from acp_gateway.storage import JobStatus
 
 Source = Literal["cli", "telegram", "mcp"]
 Permission = Literal["results", "nodes"]
-Computer = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
+Computer = Annotated[str, Field(max_length=253, pattern=rf"^{COMPUTER_REF}$")]
 _IDENTIFIER = r"^[A-Za-z0-9_-]{1,64}$"
 JobId = Annotated[str, Path(pattern=_IDENTIFIER)]
-Agent = Annotated[str, Field(pattern=r"^(?:[a-z][a-z0-9_-]{0,63}/)?[a-z][a-z0-9_]{0,31}$")]
+Agent = Annotated[str, Field(max_length=286, pattern=rf"^{AGENT_REF}$")]
 
 
 class GrantRequest(BaseModel):
@@ -109,6 +110,7 @@ class Node(BaseModel):
     name: str
     status: Literal["online", "offline", "disabled"]
     agents: list[str]
+    aliases: list[str]
 
 
 class Nodes(BaseModel):
@@ -136,7 +138,13 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
 
     @owner_app.post("/client-sessions", status_code=201, response_model=IssuedDevice)
     async def issue(body: GrantRequest):
-        device, token = devices.issue(**body.model_dump())
+        grant = body.model_dump()
+        if body.computer is not None:
+            try:
+                grant["computer"] = core.addresses.computer(body.computer)
+            except ValueError:
+                raise HTTPException(422, "unknown computer name") from None
+        device, token = devices.issue(**grant)
         return {"device": device.describe(), "token": token}
 
     @owner_app.get("/client-sessions", response_model=Devices)
@@ -185,8 +193,19 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
     @router.get("/tasks", response_model=Tasks)
     async def tasks(request: Request, filters: Annotated[TaskFilter, Query()]):
         """Newest first. Refresh the first page when a cursor is no longer visible."""
+        # A miss and a name outside the grant must be indistinguishable.
+        criteria = filters.model_dump()
         try:
-            return feed.page(request.state.device.scope, **filters.model_dump())
+            if filters.agent is not None:
+                criteria["agent"] = core.addresses.agent(filters.agent)
+            if filters.computer is not None:
+                criteria["computer"] = core.addresses.computer(filters.computer)
+        except ValueError:
+            if filters.before is not None:
+                raise HTTPException(404, "invalid cursor, refresh the task list") from None
+            return {"tasks": [], "next_before": None}
+        try:
+            return feed.page(request.state.device.scope, **criteria)
         except LookupError:
             raise HTTPException(404, "invalid cursor, refresh the task list") from None
 
@@ -217,7 +236,9 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
         rows = dispatcher.status() if dispatcher is not None else []
         return {
             "nodes": [
-                _node(row) for row in rows if device.scope.computer in {None, row["computer_id"]}
+                _node(row, core.addresses)
+                for row in rows
+                if device.scope.computer in {None, row["computer_id"]}
             ]
         }
 
@@ -267,7 +288,7 @@ def _require(device: Device, permission: Permission):
         raise HTTPException(403, "device permission required")
 
 
-def _node(row):
+def _node(row, addresses):
     enabled = row["enabled"]
     online = enabled and row["connected"]
     return {
@@ -275,6 +296,7 @@ def _node(row):
         "name": redact_text(row["display_name"] or row["computer_id"]),
         "status": ("disabled" if not enabled else "online" if online else "offline"),
         "agents": row["advertised_agents"] if online else [],
+        "aliases": addresses.names(row["computer_id"]),
     }
 
 

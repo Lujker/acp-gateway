@@ -1155,7 +1155,7 @@ class TelegramChannel(
             await self._panel(chat, body, rows + self._back_rows())
             return
         if command == "/agent" and argument:
-            self._set_route(chat, argument)
+            self._set_route(chat, self.core.resolve_agent(argument))
         if command == "/agent":
             if argument:
                 await self._panel(
@@ -1211,7 +1211,7 @@ class TelegramChannel(
                 await self._panel(chat, "Ожидающих подтверждений нет.", self._back_rows())
             return
         conv = (
-            Conversation(self.name, str(chat), argument)
+            Conversation(self.name, str(chat), self.core.resolve_agent(argument))
             if command == "/new" and argument
             else self._conversation(chat)
         )

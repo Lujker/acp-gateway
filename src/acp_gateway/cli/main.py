@@ -41,6 +41,10 @@ def _build_parser() -> argparse.ArgumentParser:
         title="commands", dest="command", metavar="COMMAND", required=True
     )
 
+    addresses = commands.add_parser(
+        "addresses", help="show the configured WSS and computer names offline"
+    )
+    addresses.add_argument("--json", action="store_true")
     version = commands.add_parser("version", help="show version and installation manager")
     version.add_argument("--json", action="store_true")
     update = commands.add_parser("update", help="check releases or update a stopped uv tool")
@@ -284,7 +288,7 @@ def _build_parser() -> argparse.ArgumentParser:
             )
         if action == "install":
             sub.add_argument(
-                "--dispatcher-url", help="connector dispatcher ws[s]://host[:port][/path]"
+                "--dispatcher-url", help="dispatcher domain or ws[s]://host[:port][/path]"
             )
             sub.add_argument("--computer-id", help="connector computer identity")
             sub.add_argument("--token-file", type=Path, help="private connector enrollment file")
@@ -302,7 +306,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "connector", help="outgoing WS/WSS computer connection and local ACP relay"
     )
     connector.add_argument("--control-id", help=argparse.SUPPRESS)
-    connector.add_argument("--dispatcher-url", required=True, help="ws[s]://host[:port][/path]")
+    connector.add_argument(
+        "--dispatcher-url", required=True, help="domain or ws[s]://host[:port][/path]"
+    )
     connector.add_argument("--computer-id", required=True)
     connector.add_argument(
         "--token-file", type=Path, required=True, help="private enrollment credential"
@@ -435,6 +441,10 @@ def _cmd_config_check(cfg: AppConfig) -> int:
         print_line(f"  {name}: {'set' if name in cfg.secrets else 'missing'}")
 
     print_line(f"agents:      {len(s.agents)} configured")
+    if s.connector.public_url or s.connector.aliases:
+        from acp_gateway.cli.addresses import show_addresses
+
+        show_addresses(s)
     if s.connector.enabled:
         print_line("remote agents: discovered from enrolled connectors; acpgw computers status")
     for agent in s.agents:
@@ -762,6 +772,10 @@ def _run_configured(args) -> int:
     if args.command == "config" and args.config_command == "check":
         return _cmd_config_check(cfg)
     try:
+        if args.command == "addresses":
+            from acp_gateway.cli.addresses import show_addresses
+
+            return show_addresses(cfg.settings, as_json=args.json)
         if args.command in {"inbox", "devices"}:
             from acp_gateway.cli.inbox import run
 

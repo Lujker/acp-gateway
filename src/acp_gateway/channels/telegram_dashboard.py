@@ -298,7 +298,11 @@ class Dashboard:
         if parts and parts[0] == "id":
             if len(parts) != 2:
                 raise GatewayError("Используйте /computers [PAGE | COMPUTER_ID].")
-            computer = next((c for c in computers if c["computer_id"] == parts[1]), None)
+            try:
+                target = self.core.addresses.computer(parts[1]) if "." in parts[1] else parts[1]
+            except ValueError:
+                raise GatewayError("Компьютер не найден. Обновите список.") from None
+            computer = next((c for c in computers if c["computer_id"] == target), None)
             if computer is None:
                 raise GatewayError("Компьютер не найден. Обновите список.")
             cid = computer["computer_id"]
@@ -309,6 +313,9 @@ class Dashboard:
                 f"Подключение: {stamp(computer.get('connected_at'))}",
                 f"Отключение: {stamp(computer.get('disconnected_at'))}",
             ]
+            names = self.core.addresses.names(cid)
+            if names:
+                lines.append("Имена: " + label(", ".join(names), 180))
             rows = []
             for route in snapshot["routes"]:
                 if route["computer_id"] != cid:

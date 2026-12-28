@@ -443,3 +443,25 @@ async def test_busy_runtime_pages_keep_the_whole_dialogue_list_in_one_edited_car
         assert not server.log
     finally:
         del core.agents["work/code"]
+
+
+async def test_named_computer_card_uses_the_canonical_id_and_no_agent_rpc(telegram):
+    from acp_gateway.connectors.addresses import AddressBook
+
+    _, channel, session, server = telegram
+    channel.core.addresses = AddressBook({"pc.example.org": "work"})
+    channel.connector_dispatcher = SimpleNamespace(
+        status=lambda: [
+            {
+                "computer_id": "work",
+                "display_name": "Work",
+                "enabled": True,
+                "connected": False,
+                "advertised_agents": [],
+            }
+        ]
+    )
+    await feed(channel, 1, "/computers id PC.example.org")
+    card = session.sent[-1]
+    assert "ID: work" in card.text and "pc.example.org" in card.text
+    assert not server.log

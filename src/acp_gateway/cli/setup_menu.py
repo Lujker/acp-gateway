@@ -69,6 +69,7 @@ def setup_menu(
                 (
                     "base",
                     "gateway",
+                    "addresses",
                     "telegram",
                     "computers",
                     "service",

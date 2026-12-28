@@ -28,7 +28,9 @@ async def api(tmp_path):
     store = Store.open(":memory:")
     pairing = PairingService(store, boundary=tmp_path / "pairing-boundary.json")
     pairing.bootstrap([7, 9])
-    core = GatewayCore(store, {})
+    core = GatewayCore(
+        store, {}, computer_aliases={"desk.example.org": "home", "lab.example.org": "work"}
+    )
     cli = CliChannel()
     core.add_channel(cli)
     app = create_app(core, cli, SecretStr(ADMIN), pairing=pairing, allowed_telegram=(7, 8))
@@ -391,3 +393,21 @@ async def test_device_token_never_navigates_out_of_client_surface(api):
         response = await client.get(url, headers=headers)
         assert response.status_code in {401, 404}
         assert "location" not in response.headers
+
+
+async def test_named_grant_is_canonical_and_filters_never_widen_or_disclose_mappings(api):
+    client, _, _ = api
+    device, headers = await grant(client, computer="Desk.Example.Org", permissions=["nodes"])
+    assert device["computer"] == "home"
+    nodes = (await client.get(ROOT + "/nodes", headers=headers)).json()["nodes"]
+    assert len(nodes) == 1 and nodes[0]["aliases"] == ["desk.example.org"]
+    for filters in ({"agent": "DESK.example.ORG/codex"}, {"computer": "desk.example.org"}):
+        visible = await client.get(ROOT + "/tasks", headers=headers, params=filters)
+        assert [row["agent"] for row in visible.json()["tasks"]] == ["home/codex"]
+    for name in ("lab.example.org", "missing.example.org"):
+        hidden = await client.get(ROOT + "/tasks", headers=headers, params={"computer": name})
+        assert hidden.status_code == 200 and hidden.json() == {"tasks": [], "next_before": None}
+    invalid = await client.post(
+        "/client-sessions", json={"name": "local", "computer": "bad.example.org"}
+    )
+    assert invalid.status_code == 422 and "bad.example.org" not in invalid.text

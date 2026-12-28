@@ -12,7 +12,7 @@ def add_commands(commands):
     inbox.add_argument("job_id", nargs="?", help="read a saved turn by ID")
     inbox.add_argument("--device-file", type=Path, help="use only this delegated credential")
     inbox.add_argument("--channel", choices=CHANNELS)
-    inbox.add_argument("--computer", help="filter by computer ID")
+    inbox.add_argument("--computer", help="filter by computer ID or configured domain")
     inbox.add_argument("--agent", help="filter by agent address")
     inbox.add_argument(
         "--status", choices=("running", "completed", "failed", "cancelled", "interrupted")
@@ -34,7 +34,7 @@ def add_commands(commands):
     )
     issue.add_argument("--ttl-minutes", type=int, default=15, help="1-60, default 15")
     issue.add_argument("--channel", choices=CHANNELS, action="append", help="repeat, default cli")
-    issue.add_argument("--computer", help="restrict access to one computer")
+    issue.add_argument("--computer", help="restrict access to a computer ID or domain")
     issue.add_argument("--results", action="store_true", help="allow reading prompts and answers")
     issue.add_argument("--nodes", action="store_true", help="allow reading computer inventory")
     issue.add_argument("--json", action="store_true")

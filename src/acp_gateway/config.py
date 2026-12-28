@@ -81,14 +81,26 @@ class ConnectorSettings(_Section):
     host: str = "127.0.0.1"
     port: int = Field(default=8766, ge=1, le=65535)
     connect_path: str = "/connect"
+    public_url: str | None = None
+    aliases: dict[str, str] = Field(default_factory=dict)
     tls_cert: Path | None = None
     tls_key: Path | None = None
 
+    @field_validator("aliases")
+    @classmethod
+    def _aliases(cls, value):
+        from acp_gateway.connectors.addresses import normalize_aliases
+
+        return normalize_aliases(value)
+
     @model_validator(mode="after")
     def _listener(self):
+        from acp_gateway.connectors.addresses import public_endpoint
         from acp_gateway.connectors.control import validate_connect_path
 
         validate_connect_path(self.connect_path)
+        if self.public_url is not None:
+            self.public_url = public_endpoint(self.public_url, self.connect_path)
         if bool(self.tls_cert) != bool(self.tls_key):
             raise ValueError("provide both connector.tls_cert and connector.tls_key")
         return self

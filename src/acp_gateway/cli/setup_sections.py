@@ -3,6 +3,7 @@
 SECTIONS = (
     "base",
     "gateway",
+    "addresses",
     "agents",
     "connection",
     "telegram",

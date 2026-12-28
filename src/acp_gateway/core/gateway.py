@@ -38,6 +38,7 @@ from acp_gateway.agents.model_control import identifier
 from acp_gateway.agents.observations import NATIVE_KINDS
 from acp_gateway.channels.base import Channel
 from acp_gateway.config import PolicySettings, RateLimitSettings, RetentionSettings
+from acp_gateway.connectors.addresses import AddressBook
 from acp_gateway.core.approvals import Approval, ApprovalManager
 from acp_gateway.core.bus import EventBus, JobFinished, JobProgress, JobStarted, SessionCreated
 from acp_gateway.core.errors import (
@@ -121,6 +122,7 @@ class GatewayCore:
         agents: Mapping[str, AgentClient],
         *,
         bus: EventBus | None = None,
+        computer_aliases: Mapping[str, str] | None = None,
         job_retention: timedelta | None = None,
         retention: RetentionSettings | None = None,
         rate_limits: RateLimitSettings | None = None,
@@ -129,6 +131,7 @@ class GatewayCore:
     ) -> None:
         self.store = store
         self.bus = bus or EventBus()
+        self.addresses = AddressBook(computer_aliases)
         self._agents = dict(agents)
         self.work_rate_limiter = WorkRateLimiter(rate_limits)
         self._retention = retention or RetentionSettings()
@@ -186,6 +189,13 @@ class GatewayCore:
                 if callback is not None:
                     callback(alias)
         await asyncio.gather(*(client.close() for client in clients))
+
+    def resolve_agent(self, value: str) -> str:
+        """Normalize a user-facing address before storing a conversation or selection."""
+        try:
+            return self.addresses.agent(value)
+        except ValueError:
+            raise UnknownAgent("unknown agent or computer name") from None
 
     def agent(self, alias: str) -> AgentClient:
         try:

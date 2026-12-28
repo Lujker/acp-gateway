@@ -111,6 +111,7 @@ def configured_app(config: AppConfig):
             store,
             agents,
             policy=config.settings.policy,
+            computer_aliases=config.settings.connector.aliases,
             retention=config.settings.retention,
             rate_limits=config.settings.rate_limits,
         )

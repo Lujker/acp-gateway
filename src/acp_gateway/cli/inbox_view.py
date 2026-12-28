@@ -183,6 +183,8 @@ class InboxView:
             print_line(
                 f"{self._status(node['status'], 11)}  {_safe(node['id'])}  {_safe(node['name'])}"
             )
+            if node.get("aliases"):
+                print_line("    " + _safe(", ".join(node["aliases"])))
             if node["agents"]:
                 print_line("    " + _safe(", ".join(node["agents"])))
 

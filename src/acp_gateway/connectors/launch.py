@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
+from acp_gateway.connectors.addresses import client_endpoint
 from acp_gateway.connectors.control import normalize_pin, validate_url
 from acp_gateway.connectors.policy import LocalAgentPolicy
 from acp_gateway.connectors.protocol import AgentManifest, Hello
@@ -61,14 +62,15 @@ class ConnectorLaunch:
     def from_args(cls, args, config):
         if not args.dispatcher_url or not args.computer_id or args.token_file is None:
             raise ValueError("connector requires --dispatcher-url, --computer-id and --token-file")
-        parts = validate_url(args.dispatcher_url)
+        url = client_endpoint(args.dispatcher_url)
+        parts = validate_url(url)
         fingerprint = args.tls_fingerprint
         if fingerprint is not None:
             if parts.scheme != "wss":
                 raise ValueError("a TLS fingerprint requires a wss:// dispatcher URL")
             fingerprint = normalize_pin(fingerprint)
         # Preserve the leaf path so read_credential can reject symlinks with O_NOFOLLOW.
-        launch = cls(args.dispatcher_url, args.computer_id, args.token_file.absolute(), fingerprint)
+        launch = cls(url, args.computer_id, args.token_file.absolute(), fingerprint)
         launch.hello(config)
         local_policies(config)
         return launch

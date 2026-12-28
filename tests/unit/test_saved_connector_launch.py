@@ -173,3 +173,13 @@ def test_missing_saved_env_fails_instead_of_loading_unrelated_defaults(saved, mo
     (config.parent / STATE).write_text(json.dumps(state))
     monkeypatch.setattr("acp_gateway.service.install", lambda *a, **kw: pytest.fail("wrong env"))
     assert main(["--config", str(config), "service", "--role", "connector", "install"]) == 2
+
+
+def test_saved_bare_dispatcher_domain_keeps_the_stable_enrollment(saved):
+    config, state = saved
+    state["connection"]["dispatcher_url"] = "gw.example.org:8443"
+    (config.parent / STATE).write_text(json.dumps(state), encoding="utf-8")
+    launch = ConnectorLaunch.from_saved(load_config(config))
+    assert launch.dispatcher_url == "wss://gw.example.org:8443/connect"
+    assert launch.computer_id == "home"
+    assert launch.tls_fingerprint == ":".join(["AB"] * 32)

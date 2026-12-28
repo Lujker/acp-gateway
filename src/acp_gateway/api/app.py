@@ -155,6 +155,7 @@ def create_app(
             if len(core.agents) != 1:
                 raise HTTPException(400, "select an agent with --agent or the agent field")
             agent = next(iter(core.agents))
+        agent = core.resolve_agent(agent)
         core.agent(agent)
         try:
             return Conversation("cli", thread, agent)
@@ -229,6 +230,7 @@ def create_app(
         }
 
     async def agent_health(alias: str, check: bool = False):
+        alias = core.resolve_agent(alias)
         client = core.agent(alias)
         error = None
         if check:

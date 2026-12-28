@@ -747,12 +747,14 @@ def _connection(prompts, state, *, pairing_path=None):
 
 def _legacy_connection(prompts, state):
     old = state.get("connection", {})
-    print("Dispatcher URL example: ws://YOUR_SERVER_IP:18766/acpgw/connect.")
+    from acp_gateway.connectors.addresses import client_endpoint
+
+    print("Dispatcher URL example: wss://gateway.example.org/acpgw/connect.")
     print("Use the enrolled computer ID and its privately copied key file.")
     url = prompts.ask(
         "Server connection URL",
         old.get("dispatcher_url", ""),
-        _url,
+        client_endpoint,
     )
     if urlsplit(url).scheme == "ws":
         print(
@@ -1190,6 +1192,12 @@ def wizard(
         if section in {"all", "base"}
         else saved_role
     )
+    if section == "addresses":
+        if saved_role != "server":
+            raise ValueError("Dispatcher addresses belong on a server")
+        from acp_gateway.cli.addresses import edit_addresses
+
+        edit_addresses(prompts, raw.setdefault("connector", {}))
     if section == "connection":
         if saved_role == "server":
             raise ValueError(
@@ -1394,6 +1402,10 @@ def wizard(
     print("Autostart: " + (service_role if start_service else "not requested"))
     if active_roles:
         print("Running services will be stopped: " + ", ".join(active_roles))
+    if section == "addresses":
+        from acp_gateway.cli.addresses import show_addresses
+
+        show_addresses(settings)
     if launch:
         print(f"Server: {launch.dispatcher_url}; computer: {launch.computer_id}")
     if len(files) > 3:

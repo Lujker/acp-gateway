@@ -2,12 +2,12 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from acp_gateway.connectors.addresses import AGENT_REF
+
 
 class ConversationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    agent: str | None = Field(
-        default=None, pattern=r"^(?:[a-z][a-z0-9_-]{0,63}/)?[a-z][a-z0-9_]{0,31}$"
-    )
+    agent: str | None = Field(default=None, max_length=286, pattern=rf"^{AGENT_REF}$")
     thread: str = Field(default="default", min_length=1, max_length=256)
 
 
