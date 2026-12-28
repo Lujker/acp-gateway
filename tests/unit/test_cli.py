@@ -51,6 +51,36 @@ def test_help_is_readable_in_a_redirected_windows_terminal():
     assert "acpgw connect" in help_text and "acpgw doctor" in help_text
 
 
+@pytest.mark.parametrize("encoding", ["cp1252", "cp1251", "utf-8"])
+def test_redirected_setup_and_check_support_non_native_paths(tmp_path, encoding):
+    config_dir = tmp_path / "Данные 日本"
+    env = {**os.environ, "PYTHONIOENCODING": encoding}
+    for cmd in (
+        ["setup", "--non-interactive", "--config-dir", str(config_dir)],
+        [
+            "--config",
+            str(config_dir / "config.yaml"),
+            "--env-file",
+            str(config_dir / ".env"),
+            "config",
+            "check",
+        ],
+    ):
+        result = subprocess.run(
+            [sys.executable, "-m", "acp_gateway", *cmd],
+            env=env,
+            capture_output=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, result.stderr
+        text = result.stdout.decode(encoding)
+        assert str(config_dir).encode(encoding, errors="backslashreplace").decode(encoding) in text
+        for line in (config_dir / ".env").read_text(encoding="utf-8").splitlines():
+            if line.startswith("ACPGW_"):
+                assert line.split("=", 1)[1] not in text
+    assert text.rstrip().endswith("ok")
+
+
 def test_nested_help_has_no_unencodable_characters_or_hidden_worker_commands():
     from acp_gateway.cli.main import _build_parser
 

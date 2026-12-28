@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from acp_gateway import __version__
+from acp_gateway.cli.console import print_line
 from acp_gateway.cli.setup_sections import SECTIONS as SETUP_SECTIONS
 
 if TYPE_CHECKING:
@@ -423,16 +424,16 @@ def _managed_environment(settings):
 
 def _cmd_config_check(cfg: AppConfig) -> int:
     s = cfg.settings
-    print(f"config file: {cfg.config_path or '(none, defaults)'}")
-    print(f"env file:    {cfg.env_file or '(none)'}")
-    print(f"data dir:    {s.resolved_data_dir()}")
-    print(f"gateway:     http://{s.gateway.host}:{s.gateway.port}")
+    print_line(f"config file: {cfg.config_path or '(none, defaults)'}")
+    print_line(f"env file:    {cfg.env_file or '(none)'}")
+    print_line(f"data dir:    {s.resolved_data_dir()}")
+    print_line(f"gateway:     http://{s.gateway.host}:{s.gateway.port}")
     for name in (s.gateway.api_token_env, s.gateway.mcp_token_env):
-        print(f"  {name}: {'set' if name in cfg.secrets else 'missing'}")
+        print_line(f"  {name}: {'set' if name in cfg.secrets else 'missing'}")
 
-    print(f"agents:      {len(s.agents)} configured")
+    print_line(f"agents:      {len(s.agents)} configured")
     if s.connector.enabled:
-        print("remote agents: discovered from enrolled connectors; acpgw computers status")
+        print_line("remote agents: discovered from enrolled connectors; acpgw computers status")
     for agent in s.agents:
         if agent.tls_fingerprint:
             tls = "pinned"
@@ -444,35 +445,37 @@ def _cmd_config_check(cfg: AppConfig) -> int:
         if agent.secret_env:
             state = "set" if agent.secret_env in cfg.secrets else "missing"
             secret = f"{agent.secret_env} ({state})"
-        print(f"  - {agent.address} [{agent.kind}/{agent.backend}] {agent.display_name}")
+        print_line(f"  - {agent.address} [{agent.kind}/{agent.backend}] {agent.display_name}")
         if agent.backend == "connector":
-            print(f"    route: {agent.address} (computer credentials remain on the computer)")
+            print_line(f"    route: {agent.address} (computer credentials remain on the computer)")
         elif agent.backend == "hermes":
-            print(f"    attach: local Hermes/{agent.hermes.profile}; dedicated conversations")
+            print_line(f"    attach: local Hermes/{agent.hermes.profile}; dedicated conversations")
         elif agent.backend == "claude_code":
             permissions = "auto" if agent.claude_code.mode == "work" else "manual"
-            print(
+            print_line(
                 f"    managed: local Claude Code; profile: {agent.claude_code.mode}; "
                 f"native {permissions} permissions, not an OS sandbox; "
                 "persisted dedicated sessions, scoped resume/cancel; acpgw agents configure"
             )
         elif agent.backend == "codex":
-            print(
+            print_line(
                 f"    managed: local Codex; profile: {agent.codex.mode}; "
                 f"sandbox: {agent.codex.sandbox}; "
                 "persisted dedicated sessions, scoped resume/cancel; acpgw agents configure"
             )
         else:
-            print(f"    url: {agent.url}  tls: {tls}")
+            print_line(f"    url: {agent.url}  tls: {tls}")
         if agent.backend in {"codex", "claude_code"}:
             wsl = getattr(getattr(agent, agent.backend), "wsl", None)
             if wsl is not None:
-                print(f"    environment: WSL {wsl.distribution}/{wsl.user}; Linux cwd below")
+                print_line(f"    environment: WSL {wsl.distribution}/{wsl.user}; Linux cwd below")
             else:
-                print("    environment: native")
-        print(f"    secret: {secret}  cwd: {agent.default_cwd}")
+                print_line("    environment: native")
+        print_line(f"    secret: {secret}  cwd: {agent.default_cwd}")
         if agent.backend == "remote":
-            print(f"    endpoint: {agent.acp_endpoint}  session mode: {agent.session_mode or '-'}")
+            print_line(
+                f"    endpoint: {agent.acp_endpoint}  session mode: {agent.session_mode or '-'}"
+            )
 
     missing = cfg.missing_agent_secrets()
     if missing:
@@ -491,9 +494,9 @@ def _print_error(exc: Exception) -> None:
 def _cmd_paths() -> int:
     from acp_gateway import paths
 
-    print(f"config: {paths.config_dir()}")
-    print(f"data:   {paths.data_dir()}")
-    print(f"logs:   {paths.log_dir()}")
+    print_line(f"config: {paths.config_dir()}")
+    print_line(f"data:   {paths.data_dir()}")
+    print_line(f"logs:   {paths.log_dir()}")
     return 0
 
 

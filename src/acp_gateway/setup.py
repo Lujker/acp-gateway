@@ -5,6 +5,7 @@ import secrets
 from pathlib import Path
 
 from acp_gateway import paths
+from acp_gateway.cli.console import print_line
 
 CONFIG = """# ACP Gateway: add your ACP agent profiles here before sending prompts.
 # See https://github.com/Lujker/acp-gateway/blob/main/docs/setup/work-goose.md
@@ -59,11 +60,11 @@ def setup(directory: Path | None = None) -> int:
         "TELEGRAM_BOT_TOKEN=\n",
     )
     for path, created in ((config, created_config), (env, created_env)):
-        print(f"{'Created' if created else 'Kept existing'}: {path}")
-    print("Add an agent profile to config.yaml and its secret to .env.")
-    print(f'Check: acpgw --config "{config}" --env-file "{env}" config check')
-    print(f'Run: acpgw --config "{config}" --env-file "{env}" serve')
-    print(f'Autostart: acpgw --config "{config}" --env-file "{env}" service install')
+        print_line(f"{'Created' if created else 'Kept existing'}: {path}")
+    print_line("Add an agent profile to config.yaml and its secret to .env.")
+    print_line(f'Check: acpgw --config "{config}" --env-file "{env}" config check')
+    print_line(f'Run: acpgw --config "{config}" --env-file "{env}" serve')
+    print_line(f'Autostart: acpgw --config "{config}" --env-file "{env}" service install')
     if directory != paths.config_dir().absolute():
-        print("Use --config and --env-file for this custom directory in subsequent commands.")
+        print_line("Use --config and --env-file for this custom directory in subsequent commands.")
     return 0

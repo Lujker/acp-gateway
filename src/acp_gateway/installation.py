@@ -582,6 +582,7 @@ def maintenance(args) -> int:
         command = []
     elif args.source or args.version:
         target = args.source
+        local_wheel = False
         if args.version:
             target = f"{PACKAGE}=={Version(args.version)}"
         else:
@@ -593,6 +594,7 @@ def maintenance(args) -> int:
                 ("https://", "file://", "git+https://", "git+ssh://", "git+file://")
             ):
                 raise ValueError("source must be a wheel path/HTTPS URL or an explicit Git URL")
+            local_wheel = target.startswith("file://") and target.lower().endswith(".whl")
             if target != PACKAGE:
                 target = f"{PACKAGE} @ {target}"
         command = [
@@ -603,9 +605,11 @@ def maintenance(args) -> int:
             "--python",
             "3.12",
             target,
-            "--refresh-package",
-            PACKAGE,
         ]
+        # uv 0.13 rejects --refresh-package with UV_OFFLINE. Keep the
+        # caller's network policy and use the explicitly selected local file.
+        if not (local_wheel and os.environ.get("UV_OFFLINE", "").lower() in {"1", "true"}):
+            command += ["--refresh-package", PACKAGE]
     else:
         if info["source"] != "registry":
             raise ValueError("file/Git/editable installations require update --from SOURCE")

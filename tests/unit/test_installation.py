@@ -260,6 +260,36 @@ def test_update_passes_the_complete_lock_path_to_uv(uv_tool, monkeypatch):
     assert argv[argv.index("--constraints") + 1] == lock.resolve().as_uri()
 
 
+@pytest.mark.parametrize(
+    ("offline", "source", "refresh"),
+    [
+        ("1", "path", False),
+        ("true", "uri", False),
+        ("0", "path", True),
+        (None, "path", True),
+        ("1", "https", True),
+    ],
+)
+def test_offline_local_wheel_avoids_refresh_conflict(
+    uv_tool, monkeypatch, offline, source, refresh
+):
+    if offline is None:
+        monkeypatch.delenv("UV_OFFLINE", raising=False)
+    else:
+        monkeypatch.setenv("UV_OFFLINE", offline)
+    wheel = uv_tool / "acp_gateway-0.3.0-py3-none-any.whl"
+    wheel.touch()
+    uri = wheel.resolve().as_uri()
+    if source == "https":
+        uri = "https://example.com/" + wheel.name
+    calls = []
+    monkeypatch.setattr(installation, "_handoff", lambda args, argv, fd: calls.append(argv))
+    assert main(["update", "--from", str(wheel) if source == "path" else uri]) == 0
+    [argv] = calls
+    assert "--force" in argv and f"acp-gateway @ {uri}" in argv
+    assert ("--refresh-package" in argv) == refresh
+
+
 def test_uv_tool_directory_uses_utf8_with_a_legacy_console(monkeypatch, tmp_path):
     import subprocess
 
