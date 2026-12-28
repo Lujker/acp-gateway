@@ -19,6 +19,7 @@ from acp_gateway.connectors.maintenance import (
     read_status,
     watch,
 )
+from fakes.maintenance import post_when_published
 
 
 @pytest.fixture(autouse=True)
@@ -106,22 +107,31 @@ def _local_ipc_acl(tmp_path, monkeypatch, request):
     yield seam
 
 
-async def _post_when_published(client, path, **kwargs):
-    """Retry only a preflight refusal with proof the request was never submitted."""
-    request = client.directory / REQUEST
-    previous = request.read_bytes() if request.exists() else None
-    for _ in range(10):
-        response = await asyncio.to_thread(client.request, "POST", path, **kwargs)
-        if response.status_code != 409 or response.json() != {
-            "detail": "Live connector activity is unavailable"
-        }:
-            # Even an expected refusal must have reached the watcher.
-            assert request.read_bytes() != previous
-            return response
-        # A concurrent STATUS replacement can fail the reader's inode check.
-        assert (request.read_bytes() if request.exists() else None) == previous
-        await asyncio.sleep(0.01)
-    pytest.fail("No fresh activity available for maintenance preflight")
+@pytest.mark.parametrize("outcome", ["lost_reply", "refused", "already_written"])
+async def test_publication_wait_never_resubmits_a_written_request(tmp_path, outcome):
+    calls = []
+
+    def sent(method, path, **kwargs):
+        calls.append((method, path))
+        (tmp_path / REQUEST).write_bytes(b"written")
+        if outcome == "lost_reply":
+            raise ValueError("timed out; inspect status")
+        detail = (
+            "Live connector activity is unavailable" if outcome == "already_written" else "refused"
+        )
+        return LocalClient.response(409, {"detail": detail})
+
+    client = SimpleNamespace(directory=tmp_path, request=sent)
+    if outcome == "refused":
+        response = await post_when_published(client, "/maintenance/retire")
+        assert response.status_code == 409 and response.json() == {"detail": "refused"}
+    elif outcome == "lost_reply":
+        with pytest.raises(ValueError, match="inspect status"):
+            await post_when_published(client, "/maintenance/retire")
+    else:
+        with pytest.raises(AssertionError):
+            await post_when_published(client, "/maintenance/retire")
+    assert calls == [("POST", "/maintenance/retire")]
 
 
 @pytest.fixture
@@ -150,7 +160,7 @@ async def test_live_local_ipc_reserves_and_resumes_without_owner_api(tmp_path, c
             async with asyncio.timeout(10):
                 while not (tmp_path / STATUS).exists():
                     await asyncio.sleep(0.01)
-            prepared = await _post_when_published(client, "/maintenance/prepare")
+            prepared = await post_when_published(client, "/maintenance/prepare")
             assert prepared.status_code == 200
             published = json.loads((tmp_path / STATUS).read_bytes())["published"]
             assert 0 <= time.time() - published < 5
@@ -159,11 +169,11 @@ async def test_live_local_ipc_reserves_and_resumes_without_owner_api(tmp_path, c
             assert controller.status()["reserved"]
             with pytest.raises(Exception, match="reserved"):
                 controller.check_admission()
-            wrong = await _post_when_published(
+            wrong = await post_when_published(
                 client, "/maintenance/resume", json={"token": "0" * 32}
             )
             assert wrong.status_code == 409
-            resumed = await _post_when_published(
+            resumed = await post_when_published(
                 client, "/maintenance/resume", json={"token": token}
             )
             assert resumed.status_code == 200
@@ -289,9 +299,9 @@ async def test_uncertain_restart_ack_crosses_live_ipc_and_still_reserves_atomica
             async with asyncio.timeout(5):
                 while not (tmp_path / STATUS).exists():
                     await asyncio.sleep(0.01)
-            denied = await _post_when_published(client, "/maintenance/prepare")
+            denied = await post_when_published(client, "/maintenance/prepare")
             assert denied.status_code == 409
-            prepared = await _post_when_published(
+            prepared = await post_when_published(
                 client, "/maintenance/prepare", json={"restart_uncertain": True}
             )
             assert prepared.status_code == 200
@@ -362,7 +372,7 @@ async def test_activity_write_failure_is_logged_and_watcher_recovers(
 
             monkeypatch.setattr(connector_maintenance, "read_status", read_during_replace)
             client = LocalClient(tmp_path, timeout=5)
-            response = await _post_when_published(client, "/maintenance/prepare")
+            response = await post_when_published(client, "/maintenance/prepare")
             assert checks >= 2
             assert response.status_code == 200
             assert response.json()["token"] == controller.token

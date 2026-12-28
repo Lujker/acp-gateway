@@ -24,6 +24,7 @@ from acp_gateway.core import GatewayCore
 from acp_gateway.core.errors import GatewayError, MaintenanceBlocked, UnknownSession
 from acp_gateway.storage import Conversation, Store
 from fakes.fake_hermes import FakeHermes
+from fakes.maintenance import post_when_published
 
 
 @pytest.fixture
@@ -1052,7 +1053,7 @@ async def test_retirement_refuses_unresolved_model_activity(model_core):
     assert manager.sessions()
 
 
-async def test_private_session_ipc_journal_and_retirement(model_core, tmp_path):
+async def test_private_session_ipc_journal_and_retirement(model_core, tmp_path, monkeypatch):
     from filelock import FileLock
 
     from acp_gateway.cli.connector_maintenance import LocalClient
@@ -1068,6 +1069,14 @@ async def test_private_session_ipc_journal_and_retirement(model_core, tmp_path):
     controller = ConnectorMaintenance(
         [type("Profile", (), {"backend": "hermes", "alias": "hermes"})()], {"hermes": manager}
     )
+    applied = []
+    control = controller.session_control
+
+    def track(operation, *args):
+        applied.append(operation)
+        return control(operation, *args)
+
+    monkeypatch.setattr(controller, "session_control", track)
     with FileLock(directory / "connector.lock"), control_record(directory) as instance:
         task = asyncio.create_task(watch(directory, instance, controller, interval=0.01))
         ipc = LocalClient(directory, timeout=15)
@@ -1075,23 +1084,38 @@ async def test_private_session_ipc_journal_and_retirement(model_core, tmp_path):
             async with asyncio.timeout(5):
                 while not (directory / STATUS).exists():
                     await asyncio.sleep(0.01)
-            response = await asyncio.to_thread(
-                ipc.request,
-                "POST",
+            response = await post_when_published(
+                ipc,
                 "/maintenance/journal",
                 json={"agent": "hermes", "handle": record.acp_session_id},
             )
             assert response.status_code == 200
             assert len(response.json()["events"]) == 128
             await client.close()
-            response = await asyncio.to_thread(
-                ipc.request,
-                "POST",
+            # The journal request is still on disk if the next STATUS read
+            # lands on an atomic replacement. No retirement was submitted yet.
+            from acp_gateway.cli import connector_maintenance
+
+            read_status = connector_maintenance.read_status
+            checks = 0
+
+            def concurrent_publication(directory):
+                nonlocal checks
+                checks += 1
+                if checks == 1:
+                    return {"state": "unknown", "idle_observed": False}
+                return read_status(directory)
+
+            monkeypatch.setattr(connector_maintenance, "read_status", concurrent_publication)
+            response = await post_when_published(
+                ipc,
                 "/maintenance/retire",
                 json={"agent": "hermes", "handle": record.acp_session_id},
             )
             assert response.status_code == 200
             assert not response.json()["upstream_deleted"]
+            assert checks >= 2
+            assert applied == ["journal", "retire"]
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
