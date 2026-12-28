@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -51,8 +53,17 @@ async def test_client_saves_before_ack_and_recovers_lost_ack(tmp_path):
     assert result["computer_id"] == store.computers.list()[0]["computer_id"]
     assert len(store.computers.list()) == 1
     assert result["tls_fingerprint"] is None
-    assert (client.path.stat().st_mode & 0o077) == 0
     store.close()
+    files = [client.path, Path(result["token_file"])]
+    assert all(path.is_file() for path in files)
+    if os.name == "nt":
+        from acp_gateway.windows_acl import check_private_paths
+
+        check_private_paths(files, directories=[client.path.parent], purpose="Pairing recovery")
+    else:
+        for path in files:
+            assert path.stat().st_uid == os.getuid()
+            assert path.stat().st_mode & 0o077 == 0
 
 
 @pytest.mark.asyncio
