@@ -6,8 +6,11 @@ Release snapshot: **2026-10-27**. Stable was **0.2.8**, published to GitHub, PyP
 
 ## Development snapshot · 2026-12-28
 
-The changes in `feature/p419-product` are available for review. They have not
-been deployed or included in a release.
+The [project website](https://lujker.github.io/acp-gateway/) and both READMEs
+are live. The latest published version is **0.2.8**. Branch
+`release/p419-030` combines the P4.19 work with those guides and prepares
+[0.3.0](releases/0.3.0.md) for review. Its first database open upgrades the
+schema. [Plan the backup and rollback](setup/update-0.3.0.ru.md) first.
 
 - [Telegram guide in Russian](setup/telegram-operations.ru.md) covers the new
   help menu, process list, computer diagnostics and recovering saved results.

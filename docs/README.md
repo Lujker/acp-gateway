@@ -19,6 +19,7 @@ Historical documents are not current installation instructions.
 | Run the dispatcher in Docker behind the host's reverse proxy, or move a native dispatcher into Docker | [Docker dispatcher (Russian)](setup/vps-docker.ru.md) |
 | Configure autostart | [Services](setup/service.md) |
 | Upgrade dispatcher and connectors to 0.2.8 | [Upgrade instructions (Russian)](setup/update-0.2.8.ru.md) |
+| Preview 0.3.0 (unpublished) | [Changes](releases/0.3.0.md), [database backup and rollback (Russian)](setup/update-0.3.0.ru.md) |
 | Current release 0.2.8 | [Release notes](releases/0.2.8.md), [publication and deployment](releases/0.2.8-publication.md) |
 | Connector fixes in 0.2.6 | [Release notes](releases/0.2.6.md), [publication](releases/0.2.6-publication.md) |
 | Historical upgrade to 0.2.3 / 0.2.2 | [0.2.3](setup/update-0.2.3.ru.md), [0.2.2](setup/update-0.2.2.ru.md) |
