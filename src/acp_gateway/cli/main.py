@@ -4,18 +4,13 @@ from __future__ import annotations
 
 import argparse
 import os
-import sqlite3
-import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import httpx
-
-from acp_gateway import __version__, paths
+from acp_gateway import __version__
 from acp_gateway.cli.setup_sections import SECTIONS as SETUP_SECTIONS
-from acp_gateway.log import redact_text
 
 if TYPE_CHECKING:
     from acp_gateway.config import AppConfig
@@ -487,7 +482,15 @@ def _cmd_config_check(cfg: AppConfig) -> int:
     return 0
 
 
+def _print_error(exc: Exception) -> None:
+    from acp_gateway.log import redact_text
+
+    print(f"error: {redact_text(str(exc))}", file=sys.stderr)
+
+
 def _cmd_paths() -> int:
+    from acp_gateway import paths
+
     print(f"config: {paths.config_dir()}")
     print(f"data:   {paths.data_dir()}")
     print(f"logs:   {paths.log_dir()}")
@@ -510,7 +513,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not argv and sys.stdin.isatty() and sys.stdout.isatty():
         argv = ["menu"]
     args = _build_parser().parse_args(argv)
+    if args.command == "paths":
+        return _cmd_paths()
     if args.command == "updater":
+        import sqlite3
+        import subprocess
+
         from acp_gateway.update_runner import init_policy, start_updater
 
         try:
@@ -562,15 +570,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return manage(args.updater_action, args.policy)
             return start_updater(args.policy)
         except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
-            print(f"error: {redact_text(str(exc))}", file=sys.stderr)
+            _print_error(exc)
             return 1
     if args.command in {"version", "update", "uninstall"}:
+        # Metadata inspection is local, including when invoked by a health check.
+        errors: tuple[type[Exception], ...] = (OSError, ValueError)
+        if args.command != "version":
+            import httpx
+
+            errors += (httpx.HTTPError,)
         try:
             from acp_gateway.installation import maintenance
 
             return maintenance(args)
-        except (OSError, ValueError, httpx.HTTPError) as exc:
-            print(f"error: {redact_text(str(exc))}", file=sys.stderr)
+        except errors as exc:
+            _print_error(exc)
             return 1
     if args.command in {"serve", "connector", "dispatcher"} or (
         args.command == "agents" and args.agent_command == "serve"
@@ -581,12 +595,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             with runtime_lease():
                 return _run_configured(args)
         except (OSError, ValueError) as exc:
-            print(f"error: {redact_text(str(exc))}", file=sys.stderr)
+            _print_error(exc)
             return 78 if args.command == "connector" else 1
     return _run_configured(args)
 
 
 def _run_configured(args) -> int:
+    import httpx
     from pydantic import ValidationError
 
     from acp_gateway.config import load_config
@@ -610,13 +625,11 @@ def _run_configured(args) -> int:
         try:
             return run_bootstrap(args)
         except (OSError, ValueError, httpx.HTTPError) as exc:
-            print(f"error: {redact_text(str(exc))}", file=sys.stderr)
+            _print_error(exc)
             return 1
         except (KeyboardInterrupt, EOFError):
             return 130
 
-    if args.command == "paths":
-        return _cmd_paths()
     if (
         args.command in {"setup", "start", "menu", "connect"}
         or (args.command == "agents" and args.agent_command == "configure")
@@ -709,7 +722,7 @@ def _run_configured(args) -> int:
             options = {"force": True} if getattr(args, "force", False) else {}
             return control(args.service_command, role=args.role, **options)
         except (OSError, ValueError) as exc:
-            print(f"error: {redact_text(str(exc))}", file=sys.stderr)
+            _print_error(exc)
             return 1
         except (KeyboardInterrupt, EOFError):
             print("\nInteractive command cancelled.", file=sys.stderr)
@@ -735,7 +748,7 @@ def _run_configured(args) -> int:
         print(f"error: invalid configuration\n{exc}", file=sys.stderr)
         return 2
     except (OSError, ValueError) as exc:
-        print(f"error: {redact_text(str(exc))}", file=sys.stderr)
+        _print_error(exc)
         return 1
 
     if args.command == "config" and args.config_command == "check":
@@ -808,7 +821,7 @@ def _run_configured(args) -> int:
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError, EOFError) as exc:
-        print(f"error: {redact_text(str(exc))}", file=sys.stderr)
+        _print_error(exc)
         return 78 if args.command == "connector" else 1
     except httpx.HTTPError:
         print("error: the gateway API is unavailable; start acpgw serve", file=sys.stderr)

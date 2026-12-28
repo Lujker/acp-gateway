@@ -131,3 +131,47 @@ def test_cli_ignores_untrusted_cwd_files_and_keeps_installed_defaults(tmp_path, 
     output = capsys.readouterr().out
     assert "9300" in output and "0 configured" in output
     assert "work [goose/remote]" not in output and SECRET not in output
+
+
+def test_quick_commands_do_not_import_network_or_configuration(tmp_path):
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                """
+                import sys
+                from acp_gateway.cli.main import main
+                for argv in (["--help"], ["--version"], ["paths"], ["version", "--json"]):
+                    try:
+                        assert main(argv) == 0
+                    except SystemExit as exc:
+                        assert exc.code == 0
+                    heavy = {"httpx", "structlog", "pydantic", "acp_gateway.config", "aiogram"}
+                    loaded = heavy.intersection(sys.modules)
+                    assert not loaded, (argv, sorted(loaded))
+                """
+            ),
+        ],
+        env={**os.environ, "PATH": str(tmp_path), "PYTHONUTF8": "1"},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_update_still_redacts_transport_errors_before_config_load(monkeypatch, capsys):
+    import httpx
+
+    from acp_gateway import installation
+
+    def fail(_args):
+        raise httpx.RequestError(f"request failed: token={SECRET}")
+
+    monkeypatch.setattr(installation, "maintenance", fail)
+    assert main(["update", "--check"]) == 1
+    error = capsys.readouterr().err
+    assert "request failed" in error
+    assert SECRET not in error

@@ -19,7 +19,6 @@ from contextlib import contextmanager
 from importlib.metadata import distribution
 from pathlib import Path
 
-import httpx
 from packaging.version import InvalidVersion, Version
 
 from acp_gateway import __version__, paths
@@ -440,6 +439,8 @@ def _handoff_service_update(args, descriptor):
 
 
 def latest_stable_release() -> Version | None:
+    import httpx
+
     with httpx.Client(timeout=10, follow_redirects=False) as client:
         response = client.get(f"https://pypi.org/pypi/{PACKAGE}/json")
     if response.status_code == 404:
