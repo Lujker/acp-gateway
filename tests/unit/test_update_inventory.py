@@ -192,3 +192,55 @@ async def test_package_lookup_network_failure_is_not_an_available_update():
     assert target["artifact_state"] == "unavailable"
     assert target["available_version"] is None
     assert "private diagnostic" not in str(target)
+
+
+async def test_failed_release_refresh_discards_old_version_and_checks_artifact_again():
+    outcomes = iter([Version("0.3.0"), None, Version("0.3.0")])
+    packages = []
+
+    def release():
+        if version := next(outcomes):
+            return version
+        raise OSError("offline")
+
+    service = UpdateInventory(
+        local_report=report,
+        release_lookup=release,
+        package_lookup=lambda version: packages.append(version) or True,
+    )
+    await service.check_release()
+    assert (await service.targets())["targets"][0]["newer_stable"]
+    service.checked -= 61
+    with pytest.raises(OSError):
+        await service.check_release()
+    assert service.latest is None
+    assert (await service.available_version(report())) == (None, "unchecked")
+    assert not (await service.targets())["targets"][0]["newer_stable"]
+    assert packages == ["0.3.0"]
+    await service.check_release()
+    assert (await service.targets())["targets"][0]["newer_stable"]
+    assert packages == ["0.3.0", "0.3.0"]
+
+
+async def test_inventory_cannot_mix_artifacts_if_version_changes_during_a_lookup(monkeypatch):
+    async def remote(target):
+        return report()
+
+    service = UpdateInventory(
+        dispatcher=SimpleNamespace(
+            status=lambda: [{"computer_id": "home", "connected": True}], update_info=remote
+        ),
+        local_report=report,
+    )
+    service.latest = "0.3.0"
+
+    async def changed(_):
+        previous = service.latest
+        service.latest = "0.4.0"
+        return previous, "published"
+
+    monkeypatch.setattr(service, "available_version", changed)
+    result = await service.targets()
+    assert not result["targets"][0]["newer_stable"]
+    assert result["targets"][0]["available_version"] is None
+    assert result["targets"][0]["artifact_state"] == "unchecked"

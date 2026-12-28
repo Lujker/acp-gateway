@@ -4,8 +4,81 @@
 
 import asyncio
 
+from acp_gateway.channels.telegram_pages import panel_part, panel_window
 from acp_gateway.core import GatewayError
 from acp_gateway.updates import RELEASE_ERRORS, editable_connector
+
+_RESULT_ICONS = {
+    "awaiting_confirmation": "🕓",
+    "dispatching": "⏳",
+    "queued": "⏳",
+    "running": "⏳",
+    "succeeded": "✅",
+    "failed": "❌",
+    "unknown": "❔",
+    "cancelled": "⏹",
+}
+
+
+def _short(text, limit):
+    # PC names often share a long prefix. Keep the distinguishing suffix in buttons.
+    if len(text) <= limit:
+        return text
+    end = limit // 2
+    return text[: limit - end - 1] + "…" + text[-end:]
+
+
+def _history_label(row):
+    name = "Диспетчер" if row["role"] == "dispatcher" else f"ПК {_short(row['target'], 31)}"
+    icon = _RESULT_ICONS.get(row["status"], "❔")
+    return f"{icon} {name} → {_short(row['version'], 18)}"
+
+
+def _target_text(target):
+    is_pc = target["role"] == "connector"
+    label = f"ПК {target['target']}" if is_pc else "Диспетчер"
+    report = target["report"]
+    if report is None:
+        state = {
+            "offline": "не в сети",
+            "unsupported": "старому коннектору требуется локальное обновление",
+        }.get(target["state"], "версия временно недоступна, обновите список")
+        return f"{label}: {state}"
+    git = is_pc and editable_connector(report)
+    platform = {"win32": "Windows", "linux": "Linux", "darwin": "macOS", "other": "другая ОС"}
+    managers = {"docker": "Docker", "binary": "файл", "unmanaged": "вручную", "uv": "uv"}
+    manager = "Git" if git else managers[report.manager]
+    lines = [f"{label}: {report.installed_version} ({manager}, {platform[report.platform]})"]
+    if git:
+        lines.append(
+            "Fast-forward до тега версии. Сохраните локальные правки в Git."
+            if report.can_update
+            else "Разрешите эту копию на ПК через updater --init --git-checkout."
+        )
+    if report.platform == "darwin":
+        lines.append("Для macOS доступно только ручное обновление.")
+    elif report.manager == "binary":
+        lines.append("Замените исполняемый файл вручную после остановки службы.")
+    elif not report.can_update:
+        if is_pc:
+            lines.append(f"Updater недоступен. Проверьте /diagnostics {target['target']}.")
+        elif report.manager == "docker":
+            lines.append("Updater недоступен. Проверьте службу обновлений на сервере.")
+        else:
+            lines.append("Updater недоступен. Проверьте настройки обновлений диспетчера.")
+    if target["newer_stable"]:
+        lines.append(f"Доступно обновление до {target['available_version']}.")
+    if target.get("artifact_state") == "unpublished":
+        lines.append(
+            "Образ этой версии ещё не опубликован."
+            if report.manager == "docker"
+            else "Пакет этой версии ещё не опубликован."
+        )
+    elif target.get("artifact_state") == "unavailable":
+        lines.append("Не удалось проверить доступность файлов этой версии.")
+    if report.manager == "docker":
+        lines.append("За Docker отвечает внешний updater на сервере.")
+    return "\n".join(lines)
 
 
 class Updates:
@@ -32,11 +105,11 @@ class Updates:
                     continue
                 # An interrupted or ambiguous Telegram send must not generate automatic duplicates.
                 service.journal.notice(row["id"], status, "unknown")
-                label = "диспетчер" if row["role"] == "dispatcher" else row["target"]
+                label = "диспетчера" if row["role"] == "dispatcher" else f"ПК {row['target']}"
                 state = {
                     "succeeded": "завершено",
                     "failed": "не завершено",
-                    "unknown": "исход неизвестен",
+                    "unknown": "исход неизвестен. Не запускайте установку повторно",
                 }[status]
                 await self._send(
                     chat,
@@ -60,107 +133,89 @@ class Updates:
         if self.update_inventory is None:
             raise GatewayError("Панель обновлений недоступна в этой конфигурации.")
         try:
-            page = int(argument or "0")
-            if not 0 <= page <= 100:
+            parts = (argument or "0").split()
+            if (
+                len(parts) not in {1, 2}
+                or len(parts[0]) > 3
+                or not parts[0].isascii()
+                or not parts[0].isdigit()
+                or int(parts[0]) > 100
+            ):
                 raise ValueError
+            page = int(parts[0])
+            part = panel_part(parts[1]) if len(parts) == 2 else 1
         except ValueError:
             raise GatewayError("Откройте /updates для просмотра обновлений.") from None
-        lines = ["Обновления диспетчера и компьютеров"]
+        failed = False
         if command == "/updates_check":
             try:
                 await self.update_inventory.check_release()
             except RELEASE_ERRORS:
-                lines += ["", "Не удалось проверить новую версию. Повторите проверку позже."]
+                failed = True
         try:
             inventory = await self.update_inventory.targets(page=page)
         except (OSError, ValueError):
             raise GatewayError("Не удалось прочитать версии. Повторите /updates позже.") from None
+        targets = inventory["targets"]
         latest = inventory["latest"]
-        lines += [
-            "",
-            f"Последняя проверенная stable версия: {latest}"
-            if latest
-            else "Доступная stable версия ещё не проверена.",
-        ]
-        for target in inventory["targets"]:
-            label = "Диспетчер" if target["role"] == "dispatcher" else f"ПК {target['target']}"
-            report = target["report"]
-            if report is None:
-                state = {
-                    "offline": "не в сети",
-                    "unsupported": "старому коннектору требуется локальное обновление",
-                }.get(target["state"], "версия временно недоступна; обновите список")
-                lines += ["", f"{label}: {state}"]
-                continue
-            manager = "Git" if editable_connector(report) else report.manager
-            lines += [
-                "",
-                f"{label}: {report.installed_version} ({manager}, {report.platform})",
-            ]
-            if editable_connector(report):
-                lines.append(
-                    "Fast-forward до тега версии. Сначала сохраните локальные правки в Git."
-                    if report.can_update
-                    else "Разрешите эту копию на ПК через updater --init --git-checkout."
-                )
-            if not report.can_update:
-                lines += ["Updater недоступен; подробности — в диагностике компьютера."]
-            if target["newer_stable"]:
-                lines += ["Доступна более новая stable версия."]
-            if target.get("artifact_state") == "unpublished":
-                lines += ["Артефакт этой stable версии для данного backend не опубликован."]
-                if report.manager == "uv" and report.source == "registry":
-                    lines += [
-                        "Сразу после выпуска возможна задержка или кэш PyPI; "
-                        "повторите проверку позже."
-                    ]
-            elif target.get("artifact_state") == "unavailable":
-                lines += ["Доступность артефакта временно не удалось проверить."]
-            if report.manager == "docker":
-                lines += [
-                    "Docker обслуживает внешний updater на host, без Docker socket в gateway."
-                ]
-            if report.platform == "darwin":
-                lines += ["Обновление macOS пока не поддерживается."]
+        blocks = [_target_text(target) for target in targets]
+        destination = self._destination_text(chat)
+        window, section, nav = panel_window(
+            [len(block) for block in blocks],
+            part,
+            f"/updates {page}",
+            destination=destination,
+            reserved=400,
+            previous=f"/updates {page - 1}" if page else None,
+            following=f"/updates {page + 1}" if inventory["more"] and page < 100 else None,
+        )
+        group = f" · стр. {page + 1}" if page or inventory["more"] else ""
+        lines = [f"Обновления диспетчера и компьютеров{group}{section}"]
+        if failed:
+            lines.append("Не удалось проверить версию. Предыдущие данные сброшены.")
+        elif latest:
+            lines.append(f"Последняя проверенная стабильная версия: {latest}")
+        else:
+            lines.append("Нажмите «Проверить версии», чтобы узнать о новых выпусках.")
+        lines.extend(blocks[window])
         if (
             command == "/updates_check"
             and latest
-            and not any(target.get("newer_stable") for target in inventory["targets"])
+            and (
+                not any(target.get("newer_stable") for target in targets)
+                or any(t.get("artifact_state") == "unpublished" for t in targets[window])
+            )
         ):
-            lines += [
-                "Если релиз опубликован только что, PyPI может несколько минут "
-                "отдавать старые данные — повторите проверку позже."
-            ]
-        lines += [
-            "",
-            "Updater подготавливается автоматически при обычной настройке/запуске. "
-            "Если цель недоступна, проверьте локальный opt-out и готовность host companion.",
-        ]
+            lines.append(
+                "PyPI может обновиться с задержкой. Если выпуск свежий, повторите проверку позже."
+            )
+        lines.append("Установка не запускается автоматически. Выберите цель и подтвердите версию.")
+        position = f"{page} {part or 'last'}"
         rows = [
             [
-                ("🔎 Проверить версии", f"/updates_check {page}"),
-                ("↻ Обновить список", f"/updates {page}"),
+                ("🔎 Проверить версии", f"/updates_check {position}"),
+                ("↻ Обновить список", f"/updates {position}"),
             ]
         ]
         if self.update_service is not None:
-            for target in inventory["targets"]:
+            for target in targets[window]:
                 report = target["report"]
-                if report is not None and report.can_update and target["newer_stable"]:
+                if not failed and report and report.can_update and target["newer_stable"]:
                     label = "диспетчер" if target["role"] == "dispatcher" else target["target"]
-                    rows += [
+                    rows.append(
                         [
                             (
-                                f"⬆ Обновить {label}",
+                                f"⬆ Обновить {_short(label, 45)}",
                                 f"/update_prepare {target['role']} {target['target']}",
                             )
                         ]
-                    ]
-            rows += [[("📋 История обновлений", "/update_history")]]
-        if page:
-            rows += [[("← Назад", f"/updates {page - 1}")]]
-        if inventory["more"]:
-            rows += [[("Далее →", f"/updates {page + 1}")]]
-        await self._panel(chat, "\n".join(lines), rows + self._back_rows())
+                    )
+            rows.append([("📋 История обновлений", "/update_history")])
+        if nav:
+            rows.append(nav)
+        await self._panel(
+            chat, "\n\n".join(lines), rows + self._back_rows(), destination=destination
+        )
         return True
 
     async def _update_action(self, chat, command, argument):
@@ -176,7 +231,7 @@ class Updates:
                 [
                     [
                         (
-                            f"{row['role']} {row['target']} → {row['version']}",
+                            _history_label(row),
                             f"/update_status {row['id']}",
                         )
                     ]
@@ -201,8 +256,8 @@ class Updates:
     async def _update_operation_panel(self, chat, row):
         labels = {
             "awaiting_confirmation": "Ожидает вашего подтверждения",
-            "dispatching": "Передаётся локальному updater",
-            "queued": "Принято updater",
+            "dispatching": "Запрос передаётся службе обновлений",
+            "queued": "Запрос в очереди на обновление",
             "running": "Обновление выполняется",
             "succeeded": "Обновление завершено",
             "failed": "Обновление не завершено",
@@ -225,7 +280,7 @@ class Updates:
                 "Не запускайте установку повторно. Обновление статуса не повторяет установку."
             ),
             "rolled_back": "Восстановлены предыдущий образ и база данных.",
-            "worker_stopped": "Отдельный updater не запущен или недоступен.",
+            "worker_stopped": "Служба обновлений не запущена или недоступна.",
             "activity_unknown": (
                 "Состояние активности не удалось подтвердить; проверьте коннектор на ПК."
             ),
@@ -284,12 +339,19 @@ class Updates:
                 # A diagnostic is advisory and must not change the durable outcome.
                 self._log.warning("update activity unavailable", error_type=type(exc).__name__)
         rows = []
+        if row["role"] == "connector" and row["status"] in {"failed", "unknown"}:
+            rows.append([("🔎 Диагностика ПК", f"/diagnostics {row['target']}")])
         if row["status"] == "awaiting_confirmation":
+            destination = (
+                "диспетчера" if row["role"] == "dispatcher" else f"компьютера {row['target']}"
+            )
             text += (
-                "\n\nПодтвердите обновление именно этого компьютера до указанной версии. "
-                "Активные задачи не прерываются: при занятости потребуется новая явная команда. "
-                "После перезапуска продолжение диалога или attachment может быть потеряно; "
-                "при необходимости начните новый диалог. Результат обновления сохранится в истории."
+                f"\n\nПодтвердите обновление {destination} до версии {row['version']}. "
+                "Если есть активные задачи, установка не начнётся. "
+                "Когда они завершатся, потребуется новая явная команда.\n\n"
+                "После перезапуска продолжение диалога может быть недоступно. "
+                "При необходимости выберите агента заново или создайте новый диалог. "
+                "Результат останется в истории обновлений."
             )
             rows += [
                 [

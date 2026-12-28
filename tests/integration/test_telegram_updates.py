@@ -260,7 +260,7 @@ async def test_git_inventory_explains_local_opt_in_and_release_tag(telegram, ena
     )
     await feed(channel, 1, "/updates_check")
     text = session.sent[-1].text
-    assert "ПК home: 0.2.8 (Git, win32)" in text
+    assert "ПК home: 0.2.8 (Git, Windows)" in text
     assert ("fast-forward до тега версии" in text.casefold()) == enabled
     assert ("--git-checkout" in text) != enabled
     assert not server.log
@@ -436,3 +436,131 @@ async def test_docker_confirmation_reaches_host_and_reports_checked_outcome(
         assert conn.execute("SELECT data FROM gateway_state").fetchone()[0] == (
             "migrated" if healthy else "original"
         )
+
+
+async def test_update_pages_only_offer_visible_computers_and_preserve_navigation(telegram):
+    from test_telegram import OWNER
+
+    _, channel, session, server = telegram
+    identifiers = [f"office_{i:02}_" + "x" * 54 for i in range(11)]
+
+    async def remote(target):
+        return InstallationReport(
+            installed_version="0.2.8",
+            manager="unmanaged",
+            source="editable",
+            platform="win32",
+            can_update=True,
+        )
+
+    checks = []
+    channel.update_service = SimpleNamespace()
+    channel.update_inventory = UpdateInventory(
+        dispatcher=SimpleNamespace(
+            status=lambda: [{"computer_id": cid, "connected": True} for cid in identifiers],
+            update_info=remote,
+        ),
+        local_report=report,
+        release_lookup=lambda: checks.append(1) or Version("0.2.9"),
+        package_lookup=lambda version: True,
+        image_lookup=lambda version: None,
+    )
+    await feed(channel, 1, "/updates_check")
+    panels = []
+    for number in range(2, 20):
+        assert len(session.sent) == 1
+        card = session.sent[0]
+        panels.append(card.text)
+        assert "0.2.9" in card.text and "/context" in card.text
+        buttons = [b for row in card.reply_markup.inline_keyboard for b in row]
+        actions = [
+            channel._panels.actions[b.callback_data.removeprefix("u:")].command
+            for b in buttons
+            if b.callback_data.removeprefix("u:") in channel._panels.actions
+        ]
+        for cid in identifiers:
+            assert (f"/update_prepare connector {cid}" in actions) == (cid in card.text)
+        more = [item for item in buttons if "Далее" in item.text]
+        if not more:
+            break
+        channel._recent.clear()  # Simulate reading between pages.
+        await click(channel, number, card, more[0].callback_data, user=OWNER)
+    assert 2 < len(panels) < 18
+    assert all("\n".join(panels).count(cid) == 1 for cid in identifiers)
+    await click(channel, 25, card, button(card, "Назад").callback_data)
+    assert session.sent[0].text == panels[-2]
+    assert checks == [1] and not server.log
+
+
+async def test_update_check_failure_never_offers_last_known_target_as_fresh(telegram):
+    _, channel, session, server = telegram
+
+    def lookup():
+        raise httpx.ConnectError("private diagnostic")
+
+    channel.update_service = SimpleNamespace()
+    inventory = UpdateInventory(
+        local_report=lambda: report("uv").model_copy(update={"can_update": True}),
+        release_lookup=lookup,
+        package_lookup=lambda version: True,
+    )
+    channel.update_inventory = inventory
+    inventory.latest = "0.3.0"
+    await feed(channel, 1, "/updates_check")
+    card = session.sent[-1]
+    assert "Не удалось проверить" in card.text and "private diagnostic" not in card.text
+    assert "предыдущ" in card.text.casefold()
+    assert not any(
+        "Обновить диспетчер" in b.text for row in card.reply_markup.inline_keyboard for b in row
+    )
+    assert not server.log
+
+
+async def test_dispatcher_confirmation_distinguishes_the_server_from_a_pc(telegram):
+    from test_telegram import OWNER
+
+    _, channel, session, server = telegram
+    await channel._update_operation_panel(
+        OWNER,
+        {
+            "id": "test",
+            "role": "dispatcher",
+            "target": "dispatcher",
+            "current_version": "0.2.8",
+            "version": "0.2.9",
+            "status": "awaiting_confirmation",
+            "reason": None,
+        },
+    )
+    text = session.sent[-1].text
+    assert "Подтвердите обновление диспетчера" in text
+    assert "этого компьютера" not in text and "attachment" not in text
+    assert "0.2.8 → 0.2.9" in text
+    assert not server.log
+
+
+async def test_history_identifies_the_target_result_and_version_even_for_similar_names(telegram):
+    from test_telegram import OWNER
+
+    _, channel, session, server = telegram
+    prefix = "remote_" + "x" * 52
+    targets = [prefix + "home", prefix + "work"]
+    history = [
+        {"role": "dispatcher", "target": "dispatcher", "status": "succeeded", "id": "a" * 32},
+        {"role": "connector", "target": targets[0], "status": "failed", "id": "b" * 32},
+        {"role": "connector", "target": targets[1], "status": "unknown", "id": "c" * 32},
+    ]
+
+    def recent(*, actor):
+        assert actor == f"{channel.namespace}:{OWNER}"
+        return [dict(row, version="0.2.9") for row in history]
+
+    channel.update_service = SimpleNamespace(journal=SimpleNamespace(recent=recent))
+    await feed(channel, 1, "/update_history")
+    message = session.sent[-1]
+    labels = [row[0].text for row in message.reply_markup.inline_keyboard[:3]]
+    assert "Диспетчер" in labels[0] and "✅" in labels[0]
+    assert "home" in labels[1] and "❌" in labels[1]
+    assert "work" in labels[2] and "❔" in labels[2]
+    assert all("0.2.9" in item and len(item) <= 60 for item in labels)
+    assert not server.log

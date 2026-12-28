@@ -2,6 +2,7 @@
 
 # ruff: noqa: RUF001
 from acp_gateway.agents.errors import AgentUnavailable
+from acp_gateway.channels.telegram_pages import panel_part, panel_window
 from acp_gateway.connectors.diagnostics import computer_diagnostics
 from acp_gateway.connectors.protocol import ProtocolError, RuntimeSessionRef
 from acp_gateway.core import GatewayError
@@ -18,6 +19,44 @@ AGENT_KINDS = {"codex": "Codex", "claude_code": "Claude Code", "hermes": "Hermes
 def agent_kind(kind, fallback=None):
     """Product name of the agent; a generic ACP agent keeps its configured name."""
     return AGENT_KINDS.get(kind) or label(fallback or kind or "Агент", 60)
+
+
+def _duration(seconds):
+    hours, seconds = divmod(seconds, 3600)
+    minutes, seconds = divmod(seconds, 60)
+    values = ((hours, "ч"), (minutes, "мин"), (seconds, "с"))
+    return " ".join(f"{n} {unit}" for n, unit in values if n) or "0 с"
+
+
+def _runtime_block(profile):
+    host = "WSL" if profile.environment == "wsl" else "на ПК"
+    lines = [
+        f"{label(profile.alias)} · {agent_kind(profile.kind)} · {host}",
+        f"Процессы: {profile.launchers} · диалоги: {profile.dialogues} · задачи: {profile.turns}",
+    ]
+    if profile.pending or profile.approvals or profile.opening:
+        lines.append(
+            f"Запросы: {profile.pending} · подтверждения: {profile.approvals} · "
+            f"запуск и очистка: {profile.opening}"
+        )
+    if profile.uncertain:
+        lines.append("⚠ Завершение работы не подтверждено.")
+    if profile.closing:
+        lines.append("Идёт завершение процессов.")
+    if profile.truncated:
+        lines.append("Показаны общие счётчики для всех подключений.")
+    if profile.idle_seconds is not None:
+        age = _duration(profile.idle_seconds)
+        qualifier = "не менее " if profile.idle_seconds == 86400 else ""
+        lines.append(f"Последняя активность: {qualifier}{age} назад.")
+    if profile.idle_timeout is not None:
+        if profile.idle_timeout:
+            lines.append(f"Автоочистка после {_duration(profile.idle_timeout)} простоя.")
+            if profile.kind == "claude_code":
+                lines.append("Claude ждёт простоя всех диалогов подключения.")
+        else:
+            lines.append("Автоочистка выключена.")
+    return "\n".join(lines)
 
 
 def model_line(kind, provider, model, effort=None):
@@ -331,15 +370,16 @@ class Dashboard:
 
     async def _runtime_panel(self, chat, argument):
         parts = argument.split()
-        if (
-            len(parts) != 2
-            or len(parts[1]) > 2
-            or not parts[1].isascii()
-            or not parts[1].isdigit()
-            or not 1 <= int(parts[1]) <= 13
-        ):
-            raise GatewayError("Используйте /runtimes COMPUTER_ID PAGE.")
-        cid, page = parts[0], int(parts[1])
+        try:
+            if len(parts) not in {2, 3}:
+                raise ValueError
+            page = panel_part(parts[1])
+            if page is None or page > 13:
+                raise ValueError
+            part = panel_part(parts[2]) if len(parts) == 3 else 1
+        except ValueError:
+            raise GatewayError("Используйте /runtimes COMPUTER_ID PAGE.") from None
+        cid = parts[0]
         if self.connector_dispatcher is None:
             raise GatewayError("Подключение компьютеров не настроено.")
         computer = next(
@@ -384,51 +424,46 @@ class Dashboard:
         if result.status != "ok":
             await self._panel(chat, "Сведения о процессах сейчас недоступны.", rows)
             return
-        lines = [f"Процессы агентов · {label(cid)} · {result.page}/{result.pages}"]
-        for profile in result.profiles:
-            suffix = " · список транспортов ограничен" if profile.truncated else ""
-            lines.append(
-                f"{label(profile.alias)} · {agent_kind(profile.kind)} · "
-                f"{profile.environment}{suffix}\n"
-                f"Процессы: {profile.launchers} · диалоги: {profile.dialogues} · "
-                f"задачи: {profile.turns}\n"
-                f"Запросы: {profile.pending} · подтверждения: {profile.approvals} · "
-                f"запуск/очистка: {profile.opening}"
+        blocks = [_runtime_block(profile) for profile in result.profiles]
+        if not blocks:
+            blocks.append("Нет управляемых профилей Codex или Claude Code.")
+        # Reserve the bounded title width first. Only visible titles need SQLite lookups.
+        dialogues = [owned[index][0] for index in result.matched]
+        title_limit = 45
+        sizes = [len(block) for block in blocks]
+        sizes.extend(len(f"💬 #{item.id} · ") + title_limit for item in dialogues)
+        destination = self._destination_text(chat)
+        page = result.page
+        command = f"/runtimes {cid}"
+        window, section, nav = panel_window(
+            sizes,
+            part,
+            f"{command} {page}",
+            destination=destination,
+            reserved=300,
+            previous=f"{command} {page - 1}" if page > 1 else None,
+            following=f"{command} {page + 1}" if page < result.pages else None,
+        )
+        lines = [
+            f"Процессы агентов · {label(cid)} · {page}/{result.pages}{section}",
+            "Только процессы коннектора.",
+            *blocks[window],
+        ]
+        visible = dialogues[max(0, window.start - len(blocks)) : max(0, window.stop - len(blocks))]
+        if visible:
+            lines.append("Открытые диалоги этого чата, до 32 из 50 последних")
+        for dialogue in visible:
+            title = self.core.store.channel_state(
+                "dialogue_display_titles",
+                self.core._dialogue_title_key(dialogue),
+                dialogue.title,
             )
-            if profile.uncertain or profile.closing:
-                lines.append("⚠ Есть неопределённость или процесс завершается.")
-            if profile.idle_seconds is not None:
-                lines.append(f"Последняя активность: не менее {profile.idle_seconds} с назад.")
-            if profile.idle_timeout is not None:
-                lines.append(
-                    "Автоочистка выключена."
-                    if profile.idle_timeout == 0
-                    else f"Автоочистка: после {profile.idle_timeout} с простоя."
-                )
-            if profile.kind == "claude_code":
-                lines.append("Claude: очистка всего транспорта, когда все диалоги простаивают.")
-        if not result.profiles:
-            lines.append("Управляемые Codex/Claude профили не настроены.")
-        if result.matched:
-            lines.append("Открытые диалоги этого чата (до 32 из 50 последних):")
-            for index in result.matched:
-                dialogue = owned[index][0]
-                title = self.core.store.channel_state(
-                    "dialogue_display_titles",
-                    self.core._dialogue_title_key(dialogue),
-                    dialogue.title,
-                )
-                lines.append(f"#{dialogue.id} · {label(title or 'Без названия', 45)}")
-        lines.append("Только процессы коннектора; системные процессы не учитываются.")
-        nav = []
-        if result.page > 1:
-            nav.append(("←", f"/runtimes {cid} {result.page - 1}"))
-        if result.page < result.pages:
-            nav.append(("→", f"/runtimes {cid} {result.page + 1}"))
+            lines.append(f"💬 #{dialogue.id} · {label(title or 'Без названия', title_limit)}")
         if nav:
             rows.insert(0, nav)
-        rows.insert(0, [("↻ Обновить", f"/runtimes {cid} {result.page}")])
-        await self._panel(chat, "\n\n".join(lines), rows)
+        refresh = f"{command} {page} {part or 'last'}"
+        rows.insert(0, [("↻ Обновить", refresh)])
+        await self._panel(chat, "\n\n".join(lines), rows, destination=destination)
 
     async def _diagnostic_panel(self, chat, argument):
         parts = argument.split()
@@ -494,8 +529,8 @@ class Dashboard:
             "unsupported": "способ установки не поддерживается",
             "worker_stopped": "служба updater не запущена",
             "not_provisioned": "updater ещё не подготовлен",
-            "heartbeat_stale": "нет актуального heartbeat updater",
-            "scope_mismatch": "updater настроен для другой установки",
+            "heartbeat_stale": "служба обновлений давно не выходила на связь",
+            "scope_mismatch": "служба обновлений настроена для другой установки",
             "unknown": "неизвестно",
         }
         lines = [
@@ -508,8 +543,8 @@ class Dashboard:
         ]
         if alias:
             probes = {
-                "ok": "initialize выполнен",
-                "failed": "initialize не выполнен",
+                "ok": "соединение проверено, initialize выполнен",
+                "failed": "не удалось открыть соединение, initialize не выполнен",
                 "busy": "ПК занят обслуживанием или другой проверкой",
                 "unavailable": "профиль недоступен",
                 "cleanup_unknown": "остановка проверочного процесса не подтверждена",
@@ -517,7 +552,7 @@ class Dashboard:
             }
             lines.append(f"{label(alias)}: {probes[diag.probe]}.")
         lines.append(
-            "Проверка агента только инициализирует соединение: диалог и модель не запускаются."
+            "Проверка открывает соединение с агентом без создания диалога и запроса к модели."
         )
         for name in reversed(agents[(page - 1) * 8 : page * 8]):
             rows.insert(0, [(f"Проверить {label(name, 35)}", f"/diagnostics {cid} {name}")])

@@ -181,7 +181,14 @@ class UpdateInventory:
     async def check_release(self):
         async with self._check_lock:
             if self.checked is None or time.monotonic() - self.checked >= 60:
-                latest = await asyncio.to_thread(self.release_lookup)
+                try:
+                    latest = await asyncio.to_thread(self.release_lookup)
+                except RELEASE_ERRORS:
+                    # An earlier successful lookup must not advertise a version after
+                    # the owner explicitly checked again and the refresh failed.
+                    self.latest = self.checked = None
+                    self._artifacts.clear()
+                    raise
                 self.latest = str(latest) if latest is not None else None
                 self._artifacts.clear()
                 self.checked = time.monotonic()
@@ -230,6 +237,9 @@ class UpdateInventory:
             {"target": "dispatcher", "role": "dispatcher", "state": "ready", "report": local},
             *await asyncio.gather(*(connector(row) for row in selected)),
         ]
+        # A concurrent release refresh can complete between two artifact lookups.
+        # Advertise only results checked for the version shown in the heading.
+        snapshot = self.latest
         for target in targets:
             report = target["report"]
             version, artifact_state = await self.available_version(report)
@@ -242,6 +252,11 @@ class UpdateInventory:
                 if self.latest
                 else None
             )
+        if snapshot != self.latest or any(
+            t["available_version"] not in (None, snapshot) for t in targets
+        ):
+            for target in targets:
+                target.update(available_version=None, artifact_state="unchecked", newer_stable=None)
         return {"targets": targets, "latest": self.latest, "more": len(rows) > (page + 1) * 10}
 
 

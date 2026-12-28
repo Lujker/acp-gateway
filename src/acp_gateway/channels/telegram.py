@@ -724,11 +724,12 @@ class TelegramChannel(
             rows.append([("История диалога", f"/history {job.session_id} {job.id}")])
         return rows + TelegramChannel._back_rows()
 
-    async def _panel(self, chat, text, rows, *, editable=True):
+    async def _panel(self, chat, text, rows, *, editable=True, destination=None):
         body = text
         selection = self._navigation_selection(chat)
         if editable:
-            text += "\n\n" + self._destination_text(chat)
+            # Paginated dashboards size their contents against this same local snapshot.
+            text += "\n\n" + (destination or self._destination_text(chat))
         context = PANEL_CONTEXT.get() if editable else None
         chunks = system_chunks(text)
         if context is not None and context[0].chat.id == chat and len(chunks) == 1:

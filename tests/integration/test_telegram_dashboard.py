@@ -363,3 +363,83 @@ async def test_connected_computer_can_have_unchecked_agent_without_probe(telegra
     assert "готовность ещё не проверена" in session.sent[-1].text
     assert "Выбрать hermes" in button(session.sent[-1], "hermes").text
     assert not server.log
+
+
+async def test_busy_runtime_pages_keep_the_whole_dialogue_list_in_one_edited_card(telegram):
+    from acp_gateway.connectors.protocol import RuntimeResult, RuntimeSummary
+
+    core, channel, session, server = telegram
+    profile = SimpleNamespace(backend="connector", computer_id="work", alias="code", kind="codex")
+    core.agents["work/code"] = SimpleNamespace(profile=profile, session_availability=lambda _: "ok")
+    titles = []
+    for index in range(32):
+        row = core.store.add_session(
+            Conversation("telegram", str(OWNER), "work/code"), f"remote-id-{index}", "/work"
+        )
+        titles.append(f"Title {index:02} " + "🧪" * 35)
+        core.store.set_session_title(row.id, titles[-1])
+
+    async def runtime(cid, page, candidates):
+        assert len(candidates) == 32
+        return RuntimeResult(
+            page=1,
+            pages=1,
+            matched=list(range(32)),
+            profiles=[
+                RuntimeSummary(
+                    alias=f"agent_{index}",
+                    kind="claude_code",
+                    environment="wsl",
+                    launchers=20,
+                    dialogues=20,
+                    turns=1,
+                    pending=2,
+                    approvals=1,
+                    opening=1,
+                    uncertain=True,
+                    closing=True,
+                    truncated=True,
+                    idle_seconds=3661,
+                    idle_timeout=1800,
+                )
+                for index in range(8)
+            ],
+        )
+
+    channel.connector_dispatcher = SimpleNamespace(
+        status=lambda: [
+            {
+                "computer_id": "work",
+                "connected": True,
+                "runtime_inventory": True,
+                "advertised_agents": ["code"],
+            }
+        ],
+        runtime=runtime,
+    )
+    try:
+        await feed(channel, 1, "/runtimes work 1")
+        panels = []
+        for number in range(2, 20):
+            assert len(session.sent) == 1
+            card = session.sent[-1]
+            assert "remote-id" not in card.text
+            assert "Выбор на момент обновления панели" in card.text
+            panels.append(card.text)
+            more = [
+                b for row in card.reply_markup.inline_keyboard for b in row if "Далее" in b.text
+            ]
+            if not more:
+                break
+            channel._recent.clear()  # Simulate reading between pages, without a wall-clock delay.
+            await click(channel, number, card, more[0].callback_data)
+        assert 1 < len(panels) < 18
+        text = "\n".join(panels)
+        assert all(text.count(title) == 1 for title in titles)
+        assert all(text.count(f"agent_{index}") == 1 for index in range(8))
+        assert "WSL" in text and "1 ч 1 мин 1 с" in text and "30 мин" in text
+        await click(channel, 25, card, button(card, "Назад").callback_data)
+        assert session.sent[-1].text == panels[-2]
+        assert not server.log
+    finally:
+        del core.agents["work/code"]
