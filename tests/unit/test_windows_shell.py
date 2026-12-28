@@ -78,6 +78,7 @@ def test_environment_and_unicode_powershell_payload_are_local_and_bounded(monkey
     script = base64.b64decode(argv[-1]).decode("utf-16le")
     assert script.endswith("Write-Output '雪'; exit 7") and "UTF8Encoding" in script
     assert "-NoProfile" in argv and "-NonInteractive" in argv
+    assert "$ProgressPreference = 'SilentlyContinue'" in script
 
 
 @pytest.mark.parametrize("root", ["", "relative", r"\\server\Windows", r"C:\bad\..\Windows"])

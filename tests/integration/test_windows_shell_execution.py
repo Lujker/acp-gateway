@@ -35,6 +35,16 @@ async def test_native_shell_unicode_stderr_exit_and_noninteractive_input(tmp_pat
     assert "[stderr]\nerror" in result["output"]
 
 
+async def test_progress_xml_does_not_hide_real_stderr_or_unicode(tmp_path):
+    result = await runner(tmp_path).run(
+        "Write-Progress -Activity 'Example' -Status 'ok'; "
+        "[Console]::Write('雪'); [Console]::Error.Write('failed'); exit 7",
+        str(tmp_path),
+    )
+    assert result["state"] == "failed" and result["exit_code"] == 7
+    assert result["cleanup_verified"] and result["output"] == "雪\n[stderr]\nfailed"
+
+
 async def test_native_shell_does_not_inherit_gateway_credentials(tmp_path, monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-value")
     monkeypatch.setenv("ACPGW_CONNECTOR_KEY", "test-value")
@@ -72,7 +82,8 @@ async def test_native_job_cleans_descendant_and_leaves_unrelated_process_alone(t
     command = (
         "$exe = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'; "
         "$child = Start-Process -FilePath $exe -ArgumentList "
-        "'-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 30' -PassThru; "
+        "'-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 30' "
+        "-WindowStyle Hidden -PassThru; "
         "[IO.File]::WriteAllText((Join-Path (Get-Location) 'child.pid'), [string]$child.Id); "
         + (
             "Start-Sleep -Seconds 30"
@@ -115,7 +126,7 @@ async def test_native_job_cleans_descendant_and_leaves_unrelated_process_alone(t
 
 async def test_internal_worker_entry_uses_job_gate_before_payload(tmp_path):
     # The source interpreter drives the same hidden CLI entry as a frozen child.
-    # The actual PyInstaller archive still needs a Windows binary smoke test.
+    # scripts/smoke_frozen_shell.py separately exercises the real PyInstaller executable.
     from acp_gateway.connectors._windows_shell_job import WindowsShellJob
 
     job = WindowsShellJob("Local\\ACPGW-Shell-" + os.urandom(32).hex())

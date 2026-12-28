@@ -42,7 +42,11 @@ def shell_environment():
 def shell_argv(command):
     _, root = shell_environment()
     executable = root / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    script = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);\n" + command
+    # Module autoload otherwise writes CLIXML progress to stderr on successful commands.
+    script = (
+        "$ProgressPreference = 'SilentlyContinue';\n"
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);\n" + command
+    )
     encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
     return [str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
 
