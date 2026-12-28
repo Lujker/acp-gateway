@@ -1,6 +1,7 @@
 """Offline checks for public entry points. Source versions may be ahead of stable."""
 
 import re
+import tomllib
 from html.parser import HTMLParser
 from pathlib import Path
 from xml.etree import ElementTree
@@ -116,3 +117,22 @@ def test_banner_is_a_self_contained_svg():
     for item in svg.iter():
         assert item.tag.split("}")[-1] not in {"script", "foreignObject", "image"}
         assert not any(key.startswith("on") or key.endswith("href") for key in item.attrib)
+
+
+def test_pypi_description_has_standalone_links_and_consistent_funding():
+    project = tomllib.loads(read("pyproject.toml"))["project"]
+    description = project["readme"]
+    if isinstance(description, str):
+        markdown = read(description)
+    else:
+        assert description["content-type"] == "text/markdown"
+        markdown = description["text"] if "text" in description else read(description["file"])
+    links = re.findall(r"\]\(([^)]+)\)", markdown)
+    assert links and all(url.startswith("https://") for url in links)
+    assert any(url.endswith("/docs/banner.svg") for url in links)
+    assert any(url.endswith("/README.ru.md") for url in links)
+    assert project["urls"]["Documentation"] in links
+    (support,) = re.findall(r'"(https://[^"]+)"', read(".github/FUNDING.yml"))
+    assert project["urls"]["Funding"] == support and support in links
+    assert "uv tool install --python 3.12 acp-gateway" in markdown
+    assert "/delivery JOB_ID" in markdown and "/result JOB_ID" in markdown
