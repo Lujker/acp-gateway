@@ -16,7 +16,7 @@ from acp_gateway.remote_update_worker import (
     valid_intent,
     version_info,
 )
-from acp_gateway.update_journal import Journal, operation_id
+from acp_gateway.update_journal import Journal, operation_id, worker_matches
 from acp_gateway.updater_service import _atomic, _private_directory
 
 
@@ -35,10 +35,12 @@ def diagnose(path):
     policy = load_policy(path)
     result = {"role": policy["role"], "target": policy["target"], "backend": policy["backend"]}
     journal_path = Path(policy["spool_dir"]) / "operations.db"
+    result["worker_ready"] = False
     if journal_path.is_file():
-        journal = Journal(journal_path)
+        journal = Journal(journal_path, read_only=True)
         try:
             result["worker"] = journal.worker()
+            result["worker_ready"] = worker_matches(policy, result["worker"])
             result["operations"] = journal.recent()
             result["resolutions"] = {
                 row["id"]: journal.resolution(row["id"]) for row in result["operations"]

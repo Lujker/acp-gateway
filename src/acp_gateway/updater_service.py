@@ -158,7 +158,7 @@ def manage(action, policy):
     if action == "status":
         path = root / "operations.db"
         if path.is_file():
-            journal = Journal(path)
+            journal = Journal(path, read_only=True)
             try:
                 print("Worker: " + json.dumps(journal.worker(), ensure_ascii=True))
                 print("Unfinished: " + json.dumps(journal.unfinished(), ensure_ascii=True))

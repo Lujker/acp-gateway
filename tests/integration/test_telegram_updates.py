@@ -264,3 +264,166 @@ async def test_git_inventory_explains_local_opt_in_and_release_tag(telegram, ena
     assert ("fast-forward до тега версии" in text.casefold()) == enabled
     assert ("--git-checkout" in text) != enabled
     assert not server.log
+
+
+@pytest.mark.parametrize("healthy", [True, False])
+async def test_docker_confirmation_reaches_host_and_reports_checked_outcome(
+    telegram, tmp_path, monkeypatch, healthy
+):
+    """Use real handlers, mailbox, snapshot, Compose argv and recovery with a fake engine."""
+    import asyncio
+    import json
+    import sqlite3
+    import time
+    from contextlib import closing
+
+    from acp_gateway import remote_update_worker as worker
+    from acp_gateway.update_journal import Journal
+    from acp_gateway.update_service import LocalUpdates, UpdateService
+
+    _, channel, session, server = telegram
+    state, runtime, private = tmp_path / "state", tmp_path / "runtime", tmp_path / "private-updater"
+    for folder in (state, runtime, private):
+        folder.mkdir(mode=0o700)
+    database = state / "gateway.db"
+    with closing(sqlite3.connect(database)) as conn, conn:
+        conn.execute("CREATE TABLE gateway_state(data TEXT)")
+        conn.execute("INSERT INTO gateway_state VALUES ('original')")
+    cfg = SimpleNamespace(
+        settings=SimpleNamespace(
+            updates=SimpleNamespace(enabled=True, spool_dir=state / "update-spool")
+        )
+    )
+    local = LocalUpdates(cfg, role="dispatcher", target="dispatcher", idle_check=lambda: True)
+    image = "ghcr.io/lujker/acp-gateway@sha256:" + "a" * 64
+    old_image = "sha256:" + "c" * 64
+    override = private / "image.json"
+    env = tmp_path / ".env"
+    env.write_bytes(b"ACPGW_UID=1000\nACPGW_PROXY_NETWORK=private\n")
+    policy = {
+        "backend": "docker",
+        "role": "dispatcher",
+        "target": "dispatcher",
+        "docker": "fake-engine",
+        "service": "gateway",
+        "project_dir": str(tmp_path),
+        "compose_files": [str(tmp_path / name) for name in ("compose.yaml", "compose.proxy.yaml")],
+        "override_file": str(override),
+        "image_env": str(env),
+        "delivery": "official",
+        "auto_refresh": True,
+        "images": {},
+        "config": "/config/gateway.yaml",
+        "env_file": "/config/gateway.env",
+        "database": str(database),
+        "work_dir": str(private / "backups"),
+        "spool_dir": str(local.path.parent),
+        "container_spool": "/data/update-spool",
+    }
+    starts, pulls = [], []
+
+    def invoke(cmd, **kwargs):
+        assert cmd[0] == "fake-engine"
+        if "compose" in cmd:
+            assert all(file in cmd for file in policy["compose_files"])
+        if "pull" in cmd:
+            pulls.append(cmd[-1])
+        elif "ps" in cmd:
+            return "b" * 64
+        elif "{{.Image}}" in cmd:
+            return old_image
+        elif "{{json .Mounts}}" in cmd:
+            return json.dumps(
+                [
+                    {"Type": "bind", "Source": str(state), "Destination": "/data", "RW": True},
+                    {"Type": "bind", "Source": str(runtime), "Destination": "/config", "RW": False},
+                ]
+            )
+        elif "config" in cmd:
+            return json.dumps(
+                {
+                    "services": {
+                        "gateway": {
+                            "volumes": [
+                                {"type": "bind", "source": str(state), "target": "/data"},
+                                {
+                                    "type": "bind",
+                                    "source": str(runtime),
+                                    "target": "/config",
+                                    "read_only": True,
+                                },
+                            ]
+                        }
+                    }
+                }
+            )
+        elif "up" in cmd:
+            assert {"--wait", "--no-deps", "--no-build", "--pull", "never"} <= set(cmd)
+            starts.append(json.loads(override.read_text())["services"]["gateway"]["image"])
+            if len(starts) == 1:
+                with closing(sqlite3.connect(database)) as conn, conn:
+                    conn.execute("UPDATE gateway_state SET data='migrated'")
+        elif "version" in cmd:
+            return json.dumps({"version": "0.3.0" if len(starts) == 1 else "0.2.0"})
+        elif "status" in cmd and len(starts) == 1 and not healthy:
+            raise ValueError("unhealthy")
+        else:
+            assert "down" not in cmd and "--remove-orphans" not in cmd
+        return ""
+
+    monkeypatch.setattr(worker, "invoke", invoke)
+    monkeypatch.setattr(worker, "official_image", lambda version: image)
+    monkeypatch.setattr("acp_gateway.update_service.official_image", lambda version: image)
+    monkeypatch.setattr("acp_gateway.update_service.installation_report", lambda **kw: report())
+    with (
+        closing(Journal(local.path)) as spool,
+        closing(Journal(tmp_path / "control.db")) as journal,
+    ):
+        spool.set_worker(
+            {
+                "published": time.time(),
+                "role": "dispatcher",
+                "target": "dispatcher",
+                "backend": "docker",
+                "delivery": "official",
+                "versions": [],
+            }
+        )
+        channel.update_inventory = UpdateInventory(
+            local_report=local.report,
+            release_lookup=lambda: Version("0.3.0"),
+            image_lookup=local.version_allowed,
+        )
+        channel.update_service = UpdateService(channel.update_inventory, journal, local)
+        await feed(channel, 1, "/updates_check")
+        panel = session.sent[-1]
+        await click(channel, 2, panel, button(panel, "Обновить диспетчер").callback_data)
+        card = session.sent[-1]
+        confirm = button(card, "Подтвердить").callback_data
+        assert not spool.unfinished()
+        await click(channel, 3, card, confirm)
+        await click(channel, 4, card, confirm)
+        [row] = spool.unfinished()
+        assert spool.transition(row["id"], ("queued",), "running")
+        outcome = await asyncio.to_thread(worker.execute, policy, spool.get(row["id"]))
+        assert spool.transition(row["id"], ("running",), *outcome)
+        await feed(channel, 5, f"/update_status {row['id']}")
+        expected = (
+            "Обновление завершено" if healthy else "Восстановлены предыдущий образ и база данных"
+        )
+        assert expected in session.sent[-1].text
+        await click(channel, 6, card, confirm)
+        assert not spool.unfinished() and len(spool.recent()) == 1
+        assert len(journal.recent()) == 1 and not server.log
+    assert pulls == [image]
+    assert starts == ([image] if healthy else [image, old_image])
+    assert (private / "backups" / (row["id"] + ".db")).is_file()
+    assert env.read_text().splitlines() == [
+        "ACPGW_UID=1000",
+        "ACPGW_PROXY_NETWORK=private",
+        "ACPGW_IMAGE=" + starts[-1],
+    ]
+    with closing(sqlite3.connect(database)) as conn:
+        assert conn.execute("SELECT data FROM gateway_state").fetchone()[0] == (
+            "migrated" if healthy else "original"
+        )

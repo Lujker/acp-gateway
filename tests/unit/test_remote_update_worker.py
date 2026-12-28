@@ -4,6 +4,7 @@ import json
 import sqlite3
 import subprocess
 import time
+from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
@@ -212,7 +213,7 @@ def docker(native, tmp_path):
         "container_spool": "/data/update-spool",
         "images": {"0.3.0": "sha256:" + "a" * 64},
     }
-    with sqlite3.connect(policy["database"]) as conn:
+    with closing(sqlite3.connect(policy["database"])) as conn, conn:
         conn.execute("CREATE TABLE evidence(value TEXT)")
         conn.execute("INSERT INTO evidence VALUES ('before')")
     Path(policy["spool_dir"]).mkdir()
@@ -554,3 +555,90 @@ def test_staged_helper_publication_and_swap_share_a_private_lease(tmp_path, acti
             worker.install_staged_runtime(runtime, tmp_path / "spool")
     assert (runtime / "worker.py").read_text() == "old"
     assert staged.is_dir()
+
+
+@pytest.mark.parametrize("stage", ["inspect", "backup", "swapped"])
+def test_docker_rechecks_deadline_and_identity_before_replacement(docker, row, monkeypatch, stage):
+    calls = []
+
+    def invoke(command, **kwargs):
+        calls.append(command)
+        if "ps" in command:
+            if stage == "swapped" and sum("ps" in c for c in calls) > 1:
+                return "d" * 64
+            return "b" * 64
+        if "--format" in command:
+            if stage == "inspect":
+                row["expires"] = 0
+            return "sha256:" + "c" * 64
+        if "prepare" in command and stage == "backup":
+            row["expires"] = 0
+        return ""
+
+    monkeypatch.setattr(worker, "invoke", invoke)
+    result = worker.docker_update(docker, row)
+    assert result == ("failed", "stale" if stage == "swapped" else "expired")
+    assert not Path(docker["override_file"]).exists()
+    assert not any("up" in cmd or "stop" in cmd for cmd in calls)
+    assert any("resume" in cmd for cmd in calls) == (stage != "inspect")
+
+
+@pytest.mark.parametrize("bad", ["wrong_db", "wrong_source", "readonly", "extra", "live", "valid"])
+def test_standard_host_checks_compose_and_running_mounts_before_stop(
+    docker, row, monkeypatch, tmp_path, bad
+):
+    state = tmp_path / "state"
+    state.mkdir()
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    database = state / "gateway.db"
+    if bad != "wrong_db":
+        Path(docker["database"]).replace(database)
+        docker["database"] = str(database)
+    docker.update(
+        auto_refresh=True,
+        delivery="official",
+        image_env=str(tmp_path / ".env"),
+        spool_dir=str(state / "update-spool"),
+    )
+    Path(docker["spool_dir"]).mkdir()
+    volumes = [
+        {"type": "bind", "source": str(state), "target": "/data"},
+        {"type": "bind", "source": str(runtime), "target": "/config", "read_only": True},
+    ]
+    live = [
+        {"Type": "bind", "Source": str(state), "Destination": "/data", "RW": True},
+        {"Type": "bind", "Source": str(runtime), "Destination": "/config", "RW": False},
+    ]
+    if bad == "wrong_source":
+        volumes[0]["source"] = str(tmp_path / "another")
+    if bad == "readonly":
+        volumes[0]["read_only"] = True
+    if bad == "extra":
+        volumes.append({"type": "bind", "source": str(tmp_path), "target": "/data/update-spool"})
+    if bad == "live":
+        live[0]["Source"] = str(tmp_path / "other")
+
+    commands = []
+
+    def invoke(command, **kwargs):
+        commands.append(command)
+        if "config" in command:
+            return json.dumps({"services": {"gateway": {"volumes": volumes}}})
+        if "ps" in command:
+            return "b" * 64
+        if "{{json .Mounts}}" in command:
+            return json.dumps(live)
+        if "--format" in command:
+            return "sha256:" + "a" * 64
+        return ""
+
+    monkeypatch.setattr(worker, "invoke", invoke)
+    monkeypatch.setattr(worker, "docker_health", lambda *a: None)
+    if bad == "valid":
+        assert worker.docker_update(docker, row) == ("succeeded", "")
+        assert any("up" in c for c in commands)
+    else:
+        assert worker.docker_update(docker, row) == ("failed", "stale")
+        assert not any("prepare" in c or "stop" in c or "up" in c for c in commands)
+        assert not Path(docker["override_file"]).exists()

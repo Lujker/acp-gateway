@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
 from uuid import uuid4
 
@@ -361,6 +362,92 @@ def docker_health(policy, version):
     cli(policy, "status", capture=True)
 
 
+def _standard_mounts(policy, container):
+    """Match the selected Compose layout and live bind mounts before reserving."""
+    if not policy.get("auto_refresh") or policy.get("delivery") != "official":
+        # Explicit legacy policies can have a separately reviewed volume layout.
+        return True
+    project = Path(policy["project_dir"])
+    state, runtime = project / "state", project / "runtime"
+    database = state / "gateway.db"
+    if (
+        state.resolve() != state
+        or runtime.resolve() != runtime
+        or database.is_symlink()
+        or not database.is_file()
+        or Path(policy["database"]) != database
+        or Path(policy["spool_dir"]) != state / "update-spool"
+        or (state / "update-spool").is_symlink()
+        or policy["container_spool"] != "/data/update-spool"
+    ):
+        return False
+
+    def matches(mounts, *, live):
+        if not isinstance(mounts, list):
+            return False
+        expected = {"/data": (state, True), "/config": (runtime, False)}
+        for mount in mounts:
+            if not isinstance(mount, dict):
+                return False
+            kind = mount.get("Type" if live else "type")
+            target = mount.get("Destination" if live else "target")
+            if kind == "tmpfs" and target == "/tmp":  # noqa: S108 — container mount name only
+                continue
+            if kind != "bind" or not isinstance(target, str) or target not in expected:
+                return False
+            source, writable = expected.pop(target)
+            actual = mount.get("Source" if live else "source")
+            if not isinstance(actual, str) or Path(actual) != source:
+                return False
+            if live and mount.get("RW") is not writable:
+                return False
+            if not live and mount.get("read_only", False) is not (not writable):
+                return False
+        return not expected
+
+    try:
+        model = json.loads(
+            invoke([*compose(policy), "config", "--format", "json"], capture=True, timeout=30)
+        )
+        volumes = model["services"][policy["service"]]["volumes"]
+        if not matches(volumes, live=False):
+            return False
+        mounts = json.loads(
+            invoke(
+                [policy["docker"], "inspect", "--format", "{{json .Mounts}}", container],
+                capture=True,
+                timeout=30,
+            )
+        )
+        return matches(mounts, live=True)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return False
+
+
+def _container(policy):
+    return invoke(
+        [*compose(policy), "ps", "-q", policy["service"]], capture=True, timeout=30
+    ).strip()
+
+
+def _copy_database(source, destination):
+    # sqlite3's normal connection context manager commits but does not close.
+    # A busy database must not suspend the worker indefinitely.
+    deadline = time.monotonic() + 90
+
+    def check_time(*_):
+        if time.monotonic() > deadline:
+            raise TimeoutError("Update database snapshot timed out")
+
+    with (
+        closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as reader,
+        closing(sqlite3.connect(destination.as_uri() + "?mode=rw", uri=True)) as writer,
+    ):
+        reader.backup(writer, pages=256, progress=check_time)
+        if writer.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+            raise ValueError("Update database integrity check failed")
+
+
 def docker_update(policy, row):
     if not valid_intent(policy, row):
         return "failed", "conflict"
@@ -375,16 +462,16 @@ def docker_update(policy, row):
         return "failed", "expired"
     invoke([policy["docker"], "image", "inspect", image], timeout=30)
     # Pin the old image ID before replacing any container or definition.
-    container = invoke(
-        [*compose(policy), "ps", "-q", policy["service"]], capture=True, timeout=30
-    ).strip()
+    container = _container(policy)
     if not re.fullmatch(r"[a-f0-9]{12,64}", container):
         return "failed", "stale"
     old_image = invoke(
         [policy["docker"], "inspect", "--format", "{{.Image}}", container], capture=True, timeout=30
     ).strip()
-    if not IMAGE.fullmatch(old_image):
+    if not IMAGE.fullmatch(old_image) or not _standard_mounts(policy, container):
         return "failed", "stale"
+    if row["expires"] <= time.time():
+        return "failed", "expired"
     reservation_name = "reservation-" + row["id"] + ".json"
     reservation = policy["container_spool"].rstrip("/") + "/" + reservation_name
     try:
@@ -401,14 +488,14 @@ def docker_update(policy, row):
     changed = False
     try:
         backup.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if backup.exists():
-            raise ValueError("Update backup already exists")
-        backup.touch(mode=0o600)
-        with (
-            sqlite3.connect(Path(policy["database"]).as_uri() + "?mode=ro", uri=True) as source,
-            sqlite3.connect(backup) as destination,
-        ):
-            source.backup(destination)
+        if backup.parent.is_symlink() or Path(policy["database"]).is_symlink():
+            raise ValueError("Refusing symlinked update storage")
+        backup.touch(mode=0o600, exist_ok=False)
+        _copy_database(Path(policy["database"]), backup)
+        if _container(policy) != container:
+            return "failed", "stale"
+        if row["expires"] <= time.time():
+            return "failed", "expired"
         changed = True
         image_override(policy, image)
         docker_start(policy)
@@ -422,11 +509,7 @@ def docker_update(policy, row):
             raise
         try:
             invoke([*compose(policy), "stop", policy["service"]], timeout=60)
-            with (
-                sqlite3.connect(backup) as source,
-                sqlite3.connect(policy["database"]) as destination,
-            ):
-                source.backup(destination)
+            _copy_database(backup, Path(policy["database"]))
             image_override(policy, old_image)
             docker_start(policy)
             docker_health(policy, row["current_version"])

@@ -32,9 +32,14 @@ Telegram ──> Gateway на VPS ──> home/goose
 Из каталога распакованного комплекта или репозитория ACP Gateway:
 
 ```bash
-python3 deploy/docker/prepare.py
+python3 deploy/docker/prepare.py --no-updater
 cd deploy/docker
 ```
+
+На этапе проверки состав Compose меняется, поэтому пока пропускаем установку
+помощника обновлений. После выбора постоянного варианта пройдите
+[подготовку на хосте](updates-out-of-box.md#standard-linux-docker-deployment)
+со всеми используемыми файлами Compose в том же порядке.
 
 Скрипт создаёт приватные `runtime/` (настройки и токены), `state/` (SQLite,
 отпечатки сертификатов и экспортированные ключи регистрации) и `.env` (UID/GID

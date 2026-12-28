@@ -72,6 +72,9 @@ def test_normal_prepare_owns_host_bootstrap_and_preserves_existing_files(
     tmp_path, monkeypatch, opt_out
 ):
     prepare = load_prepare()
+    # The host is Linux even when exercising its deployment script on Windows.
+    monkeypatch.setattr(prepare.os, "getuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(prepare.os, "getgid", lambda: 1001, raising=False)
     (tmp_path / "gateway.example.yaml").write_text("data_dir: /data\n")
     (tmp_path / "nginx.conf.example").write_text("example")
     (tmp_path / "runtime").mkdir()
@@ -81,6 +84,7 @@ def test_normal_prepare_owns_host_bootstrap_and_preserves_existing_files(
     prepare.main(
         ["--no-updater"] if opt_out else ["--compose-file", "compose.proxy.yaml"], root=tmp_path
     )
+    assert (tmp_path / ".env").read_text() == "ACPGW_UID=1000\nACPGW_GID=1001\n"
     assert (tmp_path / "runtime/gateway.env").read_text() == "PRIVATE=kept\n"
     assert calls == (
         []

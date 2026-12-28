@@ -38,3 +38,4 @@ spike-runs/
 # Private VPS deployment configuration, credentials and persistent state
 deploy/docker/runtime/
 deploy/docker/state/
+deploy/docker/private-updater/

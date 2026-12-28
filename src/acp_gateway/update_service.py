@@ -1,5 +1,6 @@
 """Confirmed human update operations and a local, durable executor mailbox."""
 
+import asyncio
 import re
 import sqlite3
 import sys
@@ -11,7 +12,7 @@ from acp_gateway.agents.errors import AgentError
 from acp_gateway.connectors.protocol import UpdateOperation, UpdateRequest
 from acp_gateway.core import GatewayError
 from acp_gateway.update_delivery import official_image
-from acp_gateway.update_journal import ACTIVE, TERMINAL, Journal
+from acp_gateway.update_journal import ACTIVE, TERMINAL, Journal, read_operation, read_worker
 from acp_gateway.updates import editable_connector, installation_report
 
 
@@ -64,16 +65,10 @@ class LocalUpdates:
             return "disabled"
         if not self.path.is_file():
             return "not_provisioned"
-        journal = None
         try:
-            journal = Journal(self.path)
-            worker = journal.worker()
-            return self._worker_state(worker, backend)
+            return self._worker_state(read_worker(self.path), backend)
         except (OSError, ValueError, sqlite3.Error):
             return "unknown"
-        finally:
-            if journal is not None:
-                journal.close()
 
     def available(self, backend=None):
         return self.readiness(backend) == "ready"
@@ -101,15 +96,45 @@ class LocalUpdates:
         )
 
     def version_allowed(self, version):
-        journal = Journal(self.path)
         try:
-            return self._allows(journal.worker(), version)
+            return self._allows(read_worker(self.path), version)
         except (OSError, ValueError, sqlite3.Error):
             return False
-        finally:
-            journal.close()
 
-    def request(self, request):
+    def idle_reason(self):
+        if self.idle_check is None:
+            return ""
+        try:
+            if self.idle_check():
+                return ""
+            if self.activity_status is None:
+                return "busy"
+            from acp_gateway.connectors.maintenance import activity_reason
+
+            return {
+                "uncertain": "activity_uncertain",
+                "reserved": "maintenance_reserved",
+                "unsupported": "agent_unsupported",
+                "unknown": "activity_unknown",
+            }.get(activity_reason(self.activity_status()), "busy")
+        except Exception:
+            return "activity_unknown"
+
+    @staticmethod
+    def _existing(row, request):
+        if row is None:
+            return UpdateOperation(operation=request.operation, status="not_found")
+        if (row["actor"], row["version"], row["current_version"]) != (
+            request.actor,
+            request.target_version,
+            request.current_version,
+        ):
+            return UpdateOperation(operation=request.operation, status="failed", reason="conflict")
+        return public_operation(row)
+
+    def request(self, request, *, activity=None):
+        if request.action == "status":
+            return self._existing(read_operation(self.path, request.operation), request)
         journal = Journal(self.path)
         try:
             try:
@@ -117,17 +142,7 @@ class LocalUpdates:
             except ValueError:
                 row = None
             if row is not None:
-                if (row["actor"], row["version"], row["current_version"]) != (
-                    request.actor,
-                    request.target_version,
-                    request.current_version,
-                ):
-                    return UpdateOperation(
-                        operation=request.operation, status="failed", reason="conflict"
-                    )
-                return public_operation(row)
-            if request.action == "status":
-                return UpdateOperation(operation=request.operation, status="not_found")
+                return self._existing(row, request)
             reason = ""
             try:
                 worker = journal.worker()
@@ -143,33 +158,14 @@ class LocalUpdates:
             elif self._worker_state(worker) != "ready":
                 reason = "worker_stopped"
             else:
-                if self.idle_check is not None:
-                    try:
-                        idle = self.idle_check()
-                    except Exception:
-                        reason = "activity_unknown"
-                    else:
-                        if not idle:
-                            reason = "busy"
-                            if self.activity_status is not None:
-                                from acp_gateway.connectors.maintenance import (
-                                    activity_reason,
-                                )
-
-                                try:
-                                    reason = {
-                                        "uncertain": "activity_uncertain",
-                                        "reserved": "maintenance_reserved",
-                                        "unsupported": "agent_unsupported",
-                                        "unknown": "activity_unknown",
-                                    }.get(activity_reason(self.activity_status()), "busy")
-                                except Exception:
-                                    reason = "activity_unknown"
+                reason = self.idle_reason() if activity is None else activity
                 try:
                     if not reason and not self._allows(worker, request.target_version):
                         reason = "version_not_allowed"
                 except (OSError, ValueError, sqlite3.Error):
                     reason = "version_not_allowed"
+                if not reason and request.expires <= time.time():
+                    reason = "expired"
             try:
                 row = journal.create(
                     key=request.operation,
@@ -198,15 +194,7 @@ class LocalUpdates:
                         status="failed",
                     )
                     journal.transition(existing["id"], ("failed",), "failed", "busy")
-                if (existing["actor"], existing["version"], existing["current_version"]) != (
-                    request.actor,
-                    request.target_version,
-                    request.current_version,
-                ):
-                    return UpdateOperation(
-                        operation=request.operation, status="failed", reason="conflict"
-                    )
-                return public_operation(journal.get(existing["id"]))
+                return self._existing(journal.get(existing["id"]), request)
             if reason:
                 journal.transition(row["id"], ("failed",), "failed", reason)
             return public_operation(journal.get(row["id"]))
@@ -217,10 +205,9 @@ class LocalUpdates:
 class UpdateService:
     def __init__(self, inventory, journal, local):
         self.inventory, self.journal, self.local = inventory, journal, local
+        self._dispatching = set()
 
     async def _target(self, role, target):
-        import asyncio
-
         if role == "dispatcher" and target == "dispatcher":
             return await asyncio.to_thread(self.local.report), "local"
         dispatcher = self.inventory.dispatcher
@@ -244,7 +231,9 @@ class UpdateService:
             raise GatewayError(
                 "Опубликованный артефакт этой версии для выбранной установки недоступен."
             )
-        if role == "dispatcher" and not self.local.version_allowed(version):
+        if role == "dispatcher" and not await asyncio.to_thread(
+            self.local.version_allowed, version
+        ):
             raise GatewayError("Эта версия ещё не подготовлена в локальной политике updater.")
         from packaging.version import Version
 
@@ -291,7 +280,10 @@ class UpdateService:
     async def _dispatch(self, row, action):
         request = self._request(row, action)
         if row["role"] == "dispatcher":
-            return self.local.request(request)
+            # Read the gateway's thread-affine activity on its event loop.
+            # SQLite mailbox I/O and registry access must not pause that loop.
+            activity = self.local.idle_reason() if action == "execute" else None
+            return await asyncio.to_thread(self.local.request, request, activity=activity)
         return await self.inventory.dispatcher.update_operation(
             row["target"], row["binding"], request
         )
@@ -326,17 +318,24 @@ class UpdateService:
             self.journal.transition(row["id"], ("awaiting_confirmation",), "cancelled", "stale")
             return self.owned(actor, key)
         if self.journal.transition(row["id"], ("awaiting_confirmation",), "dispatching"):
+            self._dispatching.add(row["id"])
             try:
                 self._save_result(row, await self._dispatch(row, "execute"))
-            except (AgentError, OSError, ValueError, TimeoutError, BufferError):
+            except (AgentError, OSError, ValueError, sqlite3.Error, BufferError):
                 self.journal.transition(row["id"], ("dispatching",), "unknown", "unknown")
+            finally:
+                self._dispatching.discard(row["id"])
         return self.owned(actor, key)
 
     async def status(self, actor, key):
         row = self.owned(actor, key)
+        # A concurrent status lookup can reach the mailbox before the first
+        # execute request. After a restart there is no in-flight call to wait for.
+        if row["id"] in self._dispatching:
+            return row
         if row["status"] not in TERMINAL and row["status"] != "awaiting_confirmation":
             try:
                 self._save_result(row, await self._dispatch(row, "status"))
-            except (AgentError, OSError, ValueError, TimeoutError, BufferError):
+            except (AgentError, OSError, ValueError, sqlite3.Error, BufferError):
                 self.journal.transition(row["id"], ACTIVE, "unknown", "unknown")
         return self.owned(actor, key)

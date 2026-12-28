@@ -30,9 +30,14 @@ preparation script; Git is needed only for the source-build alternative. Runtime
 From the extracted bundle or ACP Gateway checkout:
 
 ```bash
-python3 deploy/docker/prepare.py
+python3 deploy/docker/prepare.py --no-updater
 cd deploy/docker
 ```
+
+This two-stage exercise changes the Compose overlays. Skip host updater
+provisioning until you select the permanent layout, then follow the
+[host preparation guide](updates-out-of-box.md#standard-linux-docker-deployment)
+with every selected overlay in the same order.
 
 Preparation creates private `runtime/` (configuration/tokens), `state/` (SQLite,
 pins and enrollment exports), and `.env` (Compose UID/GID). Existing files are

@@ -21,12 +21,14 @@ from acp_gateway.installation import PACKAGE, REPOSITORY, installation_info, lat
 from acp_gateway.update_delivery import STABLE, official_image
 
 
+def in_container():
+    return Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
+
+
 def installation_report(*, role):
     info = installation_info()
     manager = info["manager"]
-    if role == "dispatcher" and (
-        Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
-    ):
+    if role == "dispatcher" and in_container():
         manager = "docker"
     return InstallationReport(
         installed_version=info["version"],

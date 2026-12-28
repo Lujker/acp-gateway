@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -11,16 +12,62 @@ ACTIVE = ("awaiting_confirmation", "dispatching", "queued", "running", "unknown"
 TERMINAL = ("succeeded", "failed", "cancelled")
 
 
+def read_worker(path):
+    if not Path(path).is_file():
+        return None
+    with closing(Journal(path, read_only=True)) as journal:
+        worker = journal.worker()
+        if worker is not None and not isinstance(worker, dict):
+            raise ValueError("Invalid worker heartbeat")
+        return worker
+
+
+def worker_matches(policy, worker):
+    """Report a fresh heartbeat for this exact host policy, including Git scope."""
+    if not isinstance(worker, dict):
+        return False
+    published = worker.get("published")
+    now = time.time()
+    return (
+        all(worker.get(key) == policy[key] for key in ("role", "target", "backend"))
+        and (policy["backend"] != "git" or worker.get("scope") == policy["scope"])
+        and type(published) in {int, float}
+        and now - 10 <= published <= now
+    )
+
+
+def read_operation(path, key=None):
+    if not Path(path).is_file():
+        return None
+    with closing(Journal(path, read_only=True)) as journal:
+        if key is None:
+            rows = journal.recent(limit=1)
+            return rows[0] if rows else None
+        try:
+            return journal.get(key)
+        except ValueError:
+            return None
+
+
 def operation_id(value):
     return UUID(str(value)).hex
 
 
 class Journal:
-    def __init__(self, path):
+    def __init__(self, path, *, read_only=False):
         path = Path(path)
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if path.is_symlink():
             raise ValueError("Update journal must not be a symlink")
+        if read_only:
+            self.conn = sqlite3.connect(
+                path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0.25
+            )
+            self.conn.row_factory = sqlite3.Row
+        else:
+            self._initialize(path)
+
+    def _initialize(self, path):
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.touch(mode=0o600, exist_ok=True)
         if os.name == "posix":
             path.chmod(0o600)

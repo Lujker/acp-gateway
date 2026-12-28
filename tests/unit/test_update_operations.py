@@ -375,3 +375,151 @@ def test_busy_admission_is_persisted_not_a_deferred_queue(operations):
     local.idle_check = lambda: True
     assert local.request(request).status == "failed"
     assert not spool.unfinished()
+
+
+async def test_container_registry_lookup_never_blocks_owner_loop(operations, monkeypatch):
+    import threading
+
+    service, spool, _ = operations
+    owner = threading.get_ident()
+    probes, activity_checks = [], []
+
+    def official(version):
+        probes.append(threading.get_ident())
+        return "ghcr.io/lujker/acp-gateway@sha256:" + "a" * 64
+
+    monkeypatch.setattr("acp_gateway.update_service.official_image", official)
+    monkeypatch.setattr(
+        "acp_gateway.update_service.installation_report",
+        lambda **kw: info().model_copy(update={"manager": "docker"}),
+    )
+    service.local.idle_check = lambda: activity_checks.append(threading.get_ident()) or True
+    service.inventory.image_lookup = service.local.version_allowed
+    spool.set_worker(
+        {
+            "role": "dispatcher",
+            "target": "dispatcher",
+            "backend": "docker",
+            "delivery": "official",
+            "versions": [],
+            "published": time.time(),
+        }
+    )
+    row = await service.prepare("owner", "dispatcher", "dispatcher")
+    assert (await service.confirm("owner", row["id"]))["status"] == "queued"
+    assert probes and owner not in probes
+    assert activity_checks == [owner]
+
+
+def test_checking_worker_readiness_never_writes_or_reinitializes_spool(operations, monkeypatch):
+    service, spool, _ = operations
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("read-only check opened a writable Journal")
+
+    monkeypatch.setattr(Journal, "_initialize", unexpected)
+    assert service.local.readiness("uv") == "ready"
+    assert service.local.version_allowed("0.3.0")
+    assert spool.worker()["backend"] == "uv"
+
+
+async def test_status_while_confirmation_is_pending_does_not_report_lost_update(
+    operations, monkeypatch
+):
+    service, _, _ = operations
+    row = await service.prepare("owner", "dispatcher", "dispatcher")
+    started, finish = asyncio.Event(), asyncio.Event()
+    original = service._dispatch
+
+    async def blocked(operation, action):
+        if action == "execute":
+            started.set()
+            await finish.wait()
+        return await original(operation, action)
+
+    monkeypatch.setattr(service, "_dispatch", blocked)
+    pending = asyncio.create_task(service.confirm("owner", row["id"]))
+    try:
+        await started.wait()
+        current = await service.status("owner", row["id"])
+    finally:
+        finish.set()
+        result = await pending
+    assert current["status"] == "dispatching"
+    assert result["status"] == "queued"
+
+
+def test_unknown_status_does_not_create_a_mailbox(tmp_path):
+    cfg = SimpleNamespace(
+        settings=SimpleNamespace(
+            updates=SimpleNamespace(enabled=True, spool_dir=tmp_path / "empty")
+        )
+    )
+    local = LocalUpdates(cfg, role="dispatcher", target="dispatcher")
+    request = UpdateRequest(
+        epoch=uuid4(),
+        request=uuid4(),
+        operation=uuid4(),
+        action="status",
+        actor="owner",
+        target_version="0.3.0",
+        current_version="0.2.0",
+        expires=time.time() + 60,
+    )
+    assert local.request(request).status == "not_found"
+    assert not local.path.parent.exists()
+
+
+def test_expired_after_registry_lookup_does_not_queue(operations, monkeypatch):
+    service, spool, _ = operations
+    request = UpdateRequest(
+        epoch=uuid4(),
+        request=uuid4(),
+        operation=uuid4(),
+        action="execute",
+        actor="owner",
+        target_version="0.3.0",
+        current_version="0.2.0",
+        expires=time.time() + 60,
+    )
+
+    def delayed(*_):
+        monkeypatch.setattr(
+            "acp_gateway.update_service.time", SimpleNamespace(time=lambda: request.expires + 1)
+        )
+        return True
+
+    monkeypatch.setattr(service.local, "_allows", delayed)
+    result = service.local.request(request)
+    assert (result.status, result.reason) == ("failed", "expired")
+    assert not spool.unfinished()
+
+
+def test_updater_diagnose_and_status_only_read_mailbox(operations, tmp_path, monkeypatch, capsys):
+    import json
+
+    from acp_gateway import updater_recovery, updater_service
+
+    service, spool, _ = operations
+    policy = {
+        "backend": "uv",
+        "role": "dispatcher",
+        "target": "dispatcher",
+        "spool_dir": str(service.local.path.parent),
+    }
+    for module in (updater_recovery, updater_service):
+        monkeypatch.setattr(module, "load_policy", lambda path: policy)
+    monkeypatch.setattr(updater_recovery, "version_info", lambda p: {"version": "0.2.0"})
+    monkeypatch.setattr(updater_recovery, "health", lambda p: None)
+    monkeypatch.setattr(updater_service, "_control", lambda *a: None)
+    policy_path = tmp_path / "updater.json"
+    timestamp = service.local.path.stat().st_mtime_ns
+    assert updater_recovery.diagnose(policy_path) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["worker_ready"] is True and data["health"] == "healthy"
+    spool.set_worker({"published": 0})
+    assert updater_recovery.diagnose(policy_path) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["worker_ready"] is False and data["health"] == "healthy"
+    assert updater_service.manage("status", policy_path) == 0
+    assert service.local.path.stat().st_mtime_ns == timestamp

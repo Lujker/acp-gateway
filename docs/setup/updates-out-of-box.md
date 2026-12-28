@@ -133,6 +133,27 @@ inspect updater readiness. The systemd helper retries a failed initial startup.
 Use the same overlays on subsequent deployment preparation; conflicting existing
 policy is not silently retargeted.
 
+In P4.19.5 builds, the dispatcher checks the host heartbeat when it starts.
+The host command below reads a saved policy, the existing mailbox and the
+gateway's live status. Run it from the deployment root with the matching CLI.
+Keep the output private because it includes local paths and operation history.
+
+```sh
+acpgw updater --policy "$PWD/deploy/docker/private-updater/updater.json" diagnose
+```
+
+Check both `worker_ready` and `health`. The first requires a fresh heartbeat for
+the selected updater. The second refers to the gateway. A running gateway can
+continue to serve requests while its updater is offline. On earlier builds,
+check the role, target, backend and publication time in `worker` directly.
+
+For the standard host setup the worker checks the effective Compose model and
+the running container's mounts before reserving maintenance. It expects exactly
+the selected writable state and read-only configuration binds, with an optional
+temporary filesystem at `/tmp`. A changed container ID or expired request after
+the SQLite snapshot cancels replacement. A timeout during replacement leaves the
+result unknown. Inspect the host before taking recovery action.
+
 ### Artifact delivery
 
 The host worker resolves only exact stable `major.minor.patch` versions in

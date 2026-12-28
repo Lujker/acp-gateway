@@ -86,13 +86,9 @@ def _spool_path(config):
 
 
 def _worker_scope(config):
-    from acp_gateway.update_journal import Journal
+    from acp_gateway.update_journal import read_worker
 
-    journal = Journal(_spool_path(config))
-    try:
-        return journal.worker()
-    finally:
-        journal.close()
+    return read_worker(_spool_path(config))
 
 
 def _local_view(args, report):
@@ -355,17 +351,12 @@ def _docker_status(config):
     if not path.is_file():
         print("No recorded maintenance operation.")
         return 0
-    from acp_gateway.update_journal import Journal
+    from acp_gateway.update_journal import read_operation
 
-    journal = Journal(path)
-    try:
-        rows = journal.recent(limit=1)
-    finally:
-        journal.close()
-    if not rows:
+    row = read_operation(path)
+    if row is None:
         print("No recorded maintenance operation.")
         return 0
-    row = rows[0]
     print(
         json.dumps(
             {

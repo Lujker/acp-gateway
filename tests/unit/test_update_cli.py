@@ -600,3 +600,15 @@ def test_docker_status_remains_readable_when_updates_are_disabled(monkeypatch, t
 
     assert json.loads(capsys.readouterr().out)["status"] == "running"
     journal.close()
+
+
+def test_check_and_status_never_reopen_mailbox_for_writing(docker_env, monkeypatch):
+    with contextlib.closing(seed_worker(docker_env)) as journal:
+
+        def unexpected(*args, **kwargs):
+            pytest.fail("read-only command opened a writable Journal")
+
+        monkeypatch.setattr(Journal, "_initialize", unexpected)
+        assert update_command.run(parsed("update", "--check"), INFO_DOCKER) == 0
+        assert update_command.run(parsed("update", "--status"), INFO_DOCKER) == 0
+        assert not journal.recent()

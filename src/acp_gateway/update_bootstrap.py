@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,23 @@ def ensure_updates(config, *, role, target=None, timeout=5):
         return BootstrapResult(False, "disabled")
     if role not in {"dispatcher", "connector"}:
         raise ValueError("Updater role must be dispatcher or connector")
+    from acp_gateway.updates import in_container
+
+    if role == "dispatcher" and in_container():
+        from acp_gateway.update_service import LocalUpdates
+
+        # Docker lifecycle belongs to the host. A pre-start worker may still
+        # be waiting for Compose to expose the selected gateway.
+        local = LocalUpdates(config, role=role, target="dispatcher")
+        deadline = time.monotonic() + timeout
+        while True:
+            state = local.readiness("docker")
+            if state == "ready":
+                return BootstrapResult(True, "ready")
+            if time.monotonic() >= deadline or state in {"scope_mismatch", "disabled"}:
+                return BootstrapResult(False, f"Docker host companion: {state}")
+            time.sleep(0.25)
+
     info = installation_info()
     if role == "connector" and (info["manager"], info["source"]) == ("unmanaged", "editable"):
         from acp_gateway.update_service import LocalUpdates
@@ -140,22 +158,13 @@ def docker_executable():
 
 
 def policy_worker_ready(value):
-    from acp_gateway.update_journal import Journal
+    from acp_gateway.update_journal import read_worker, worker_matches
 
-    path = Path(value["spool_dir"]) / "operations.db"
-    if not path.is_file():
-        return False
-    journal = Journal(path)
     try:
-        worker = journal.worker()
-        return bool(
-            isinstance(worker, dict)
-            and all(worker.get(key) == value[key] for key in ("role", "target", "backend"))
-            and type(worker.get("published")) in {int, float}
-            and 0 <= time.time() - worker["published"] <= 10
-        )
-    finally:
-        journal.close()
+        worker = read_worker(Path(value["spool_dir"]) / "operations.db")
+        return worker_matches(value, worker)
+    except (OSError, sqlite3.Error, ValueError):
+        return False
 
 
 def ensure_docker_host(project_dir, *, compose_files=None, timeout=0):
