@@ -359,7 +359,9 @@ async def _events(bus, devices: ClientDevices, device: Device):
                         if not devices.live(device):
                             return
                 stream.discard_pending()
-                next_hint = devices.clock() + 1
+                # Two watchers may each refetch a page per hint. At 48 hints/min
+                # each, the 120-request budget still covers setup and other reads.
+                next_hint = devices.clock() + 1.25
                 yield 'event: refresh\ndata: {"reason":"changed"}\n\n'
         finally:
             device.streams.discard(stream)

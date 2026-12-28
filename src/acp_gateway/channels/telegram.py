@@ -486,10 +486,13 @@ class TelegramChannel(
     async def _deliver_result(self, row):
         deliveries = self.core.store.deliveries
         job_id = row["job_id"]
+        change = DeliveryChanged(
+            Conversation(row["channel"], row["conversation_key"], row["agent"])
+        )
         if not deliveries.claim(self.namespace, job_id):
             return
-        job = None
         try:
+            self.core.bus.publish(change)
             chat = int(row["conversation_key"])
             if chat not in self._chats or chat not in self.settings.allowed_user_ids:
                 deliveries.settle(self.namespace, job_id, "failed")
@@ -553,9 +556,9 @@ class TelegramChannel(
             deliveries.settle(self.namespace, job_id, "unknown")
             self._log.warning("Telegram delivery outcome unknown; use /result")
         finally:
-            # Notify only after the send attempt has settled. The journal remains authoritative.
-            if job is not None:
-                self.core.bus.publish(DeliveryChanged(job.conversation))
+            # The journal is authoritative even when authorization changed before
+            # we loaded the saved result, or a retry was deferred.
+            self.core.bus.publish(change)
 
     async def _update_statuses(self):
         while True:

@@ -457,3 +457,17 @@ async def test_dispatcher_resolves_only_mapped_domains_before_session_ownership(
     assert denied.status_code == 404
     unknown = await nodes.api.get("/sessions", params={"agent": "missing.example.org/goose"})
     assert unknown.status_code == 404
+
+
+async def test_both_health_urls_accept_the_same_computer_name_without_connecting(nodes):
+    reference = await nodes.api.get("/health/agents/home/goose")
+    assert reference.status_code in {200, 503}
+    for path in ("/health/desk.example.org/goose", "/health/agents/desk.example.org/goose"):
+        response = await nodes.api.get(path)
+        assert response.status_code == reference.status_code and response.json() == reference.json()
+    assert (await nodes.api.get("/health/unknown.example.org/goose")).status_code == 404
+    # No human approval stream is open, so the CLI channel is unavailable.
+    short = await nodes.api.get("/health/cli")
+    explicit = await nodes.api.get("/health/channels/cli")
+    assert short.status_code == explicit.status_code == 503
+    assert short.json() == explicit.json() and short.json()["connected"] is False

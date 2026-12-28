@@ -83,7 +83,7 @@ class TaskFeed:
             prefix = computer + "/"
             condition += " AND substr(s.agent,1,length(?))=?"
             values.extend((prefix, prefix))
-        if attention:
+        if attention or delivery in {"failed", "unknown"}:
             # Empty and sparse inboxes should not join every historical job to
             # its session and delivery. A short list is only an optimization:
             # check visibility and state again in the authoritative query below.
@@ -96,6 +96,7 @@ class TaskFeed:
                     return {"tasks": [], "next_before": None}
                 condition += " AND j.id IN (" + ",".join("?" for _ in candidates) + ")"
                 values.extend(candidates)
+        if attention:
             condition += (
                 " AND (j.status IN ('failed','interrupted') OR d.state IN ('failed','unknown')"
             )
@@ -133,10 +134,22 @@ class TaskFeed:
     def _attention_candidates(self, waiting: frozenset[str]) -> list[str] | None:
         if len(waiting) > _ATTENTION_PROBE:
             return None
+        # outbound_due starts with namespace. Seek to each distinct namespace
+        # and then its two problem states, even before SQLite has statistics.
+        # The number of seeks scales with bot identities, not delivered messages.
         rows = self._conn.execute(
-            "SELECT id FROM jobs WHERE status IN ('failed','interrupted') "
-            "UNION ALL SELECT job_id FROM outbound_deliveries "
-            "WHERE state IN ('failed','unknown') LIMIT ?",
+            """WITH RECURSIVE names(ns) AS (
+                   SELECT min(namespace) FROM outbound_deliveries
+                   UNION ALL
+                   SELECT (SELECT min(d.namespace) FROM outbound_deliveries d
+                           WHERE d.namespace > names.ns)
+                   FROM names WHERE names.ns IS NOT NULL
+               )
+               SELECT id FROM jobs WHERE status IN ('failed','interrupted')
+               UNION ALL
+               SELECT d.job_id FROM names CROSS JOIN outbound_deliveries d
+               WHERE d.namespace=names.ns AND d.state IN ('failed','unknown')
+               LIMIT ?""",
             (_ATTENTION_PROBE + 1,),
         ).fetchall()
         if len(rows) + len(waiting) > _ATTENTION_PROBE:

@@ -408,13 +408,53 @@ async def test_running_delivery_offers_refresh_without_a_finished_result(telegra
 async def test_delivery_change_refreshes_readers_after_ack_without_exposing_text(telegram):
     from acp_gateway.core.bus import DeliveryChanged
 
-    core, channel, _, server = telegram
+    core, channel, _session, server = telegram
     await feed(channel, 1, "/start")
     await pause_sender(channel)
     job = saved(core, channel, "private answer")
     with core.bus.subscribe(lambda e: isinstance(e, DeliveryChanged)) as changes:
         await channel._deliver_result(core.store.deliveries.due(channel.namespace))
-        event = await asyncio.wait_for(changes.get(), 1)
-        assert event.conversation == job.conversation and "private answer" not in repr(event)
+        for _ in range(2):
+            event = await asyncio.wait_for(changes.get(), 1)
+            assert event.conversation == job.conversation and "private answer" not in repr(event)
         assert core.store.deliveries.get(channel.namespace, job.id)["state"] == "delivered"
         assert not server.log
+
+
+@pytest.mark.parametrize("recipient", ["ready", "missing"])
+async def test_watch_observes_claim_and_both_delivery_outcomes(telegram, monkeypatch, recipient):
+    from acp_gateway.core.bus import DeliveryChanged
+
+    core, channel, session, _ = telegram
+    await feed(channel, 1, "/start")
+    await pause_sender(channel)
+    job = saved(core, channel, "private text")
+    journal = core.store.deliveries
+    observed = []
+    original = core.bus.publish
+
+    def track(event):
+        if isinstance(event, DeliveryChanged):
+            assert event.conversation == job.conversation
+            assert "private text" not in repr(event)
+            observed.append(journal.get(channel.namespace, job.id)["state"])
+        original(event)
+
+    monkeypatch.setattr(core.bus, "publish", track)
+    if recipient == "missing":
+        channel._chats.discard(OWNER)
+        await channel._deliver_result(journal.due(channel.namespace))
+        assert observed == ["sending", "failed"]
+        assert not any(answer_body(m.text) == "private text" for m in session.sent)
+    else:
+        session.failures.append(
+            lambda m: TelegramRetryAfter(method=m, message="slow", retry_after=31)
+        )
+        await channel._deliver_result(journal.due(channel.namespace))
+        assert observed == ["sending", "pending"]
+        core.store._conn.execute(
+            "UPDATE outbound_deliveries SET retry_at=0 WHERE job_id=?", (job.id,)
+        )
+        await channel._deliver_result(journal.due(channel.namespace))
+        assert observed == ["sending", "pending", "sending", "delivered"]
+        assert sum(answer_body(m.text) == "private text" for m in session.sent) == 1

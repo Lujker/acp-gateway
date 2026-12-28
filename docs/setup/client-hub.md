@@ -164,7 +164,8 @@ Authorization: Bearer <device-token>
 
 The events stream starts with `event: refresh` and `data: {"reason":"snapshot"}`.
 Later hints carry `{"reason":"changed"}`. Fetch the current page on each hint.
-Bursts coalesce, and a reconnect always starts with a fresh snapshot hint.
+After the first change, bursts coalesce to at most one hint every 1.25 seconds
+per stream. A reconnect always starts with a fresh snapshot hint.
 There is no event replay or raw agent payload. Refresh the node list separately.
 `--watch --json` writes one JSON object per changed first page, including the
 initial page. Ctrl+C stops the watcher. On stream termination, reopen the inbox

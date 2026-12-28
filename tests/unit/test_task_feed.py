@@ -217,3 +217,35 @@ def test_empty_attention_uses_a_bounded_probe_instead_of_joining_history(db):
         db._conn.set_trace_callback(None)
     assert any("UNION ALL" in s and "LIMIT" in s for s in statements)
     assert all("JOIN sessions" not in s for s in statements)
+
+
+def test_sparse_attention_uses_delivery_index_across_namespaces(db):
+    connection = db._conn
+    session = db.add_session(Conversation("telegram", "7", "home/x"), "many", "/work")
+    connection.execute(
+        """WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<20000)
+           INSERT INTO jobs(id, session_id, status, created_at)
+           SELECT 'done-'||n, ?, 'completed','2026-12-28T15:00:00+00:00' FROM seq""",
+        (session.id,),
+    )
+    connection.execute(
+        """INSERT INTO outbound_deliveries(job_id, namespace, state)
+           SELECT id, 'bot-'||(rowid % 4), 'delivered' FROM jobs WHERE session_id=?""",
+        (session.id,),
+    )
+    connection.execute(
+        "UPDATE outbound_deliveries SET state='unknown' WHERE job_id IN ('done-1','done-2')"
+    )
+    statements, steps = [], []
+    connection.set_trace_callback(statements.append)
+    connection.set_progress_handler(lambda: steps.append(1) or 0, 100)
+    try:
+        page = db.task_feed.page(access("telegram"), attention=True)
+    finally:
+        connection.set_progress_handler(None, 0)
+        connection.set_trace_callback(None)
+    assert ids(page) == ["done-2", "done-1"]
+    probe = next(s for s in statements if "UNION ALL" in s)
+    plan = " ".join(row[3] for row in connection.execute("EXPLAIN QUERY PLAN " + probe))
+    assert "outbound_due" in plan and "state=?" in plan
+    assert len(steps) < 100  # Under 10,000 VM steps even on a 20,000-delivery history.

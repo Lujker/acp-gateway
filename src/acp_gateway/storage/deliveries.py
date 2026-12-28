@@ -26,7 +26,7 @@ class DeliveryStore:
 
     def due(self, namespace: str) -> dict | None:
         row = self._conn.execute(
-            "SELECT d.*, s.conversation_key FROM outbound_deliveries d "
+            "SELECT d.*, s.channel, s.conversation_key, s.agent FROM outbound_deliveries d "
             "JOIN jobs j ON j.id = d.job_id JOIN sessions s ON s.id = j.session_id "
             "WHERE d.namespace = ? AND d.state = 'pending' AND d.retry_at <= ? "
             "ORDER BY d.retry_at, j.created_at, j.id LIMIT 1",

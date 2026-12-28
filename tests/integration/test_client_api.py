@@ -479,3 +479,48 @@ async def test_sse_coalesces_bursts_and_revocation_interrupts_the_delay(api):
     devices.revoke(device["id"])
     assert await asyncio.wait_for(following, 0.5) is None
     assert not grant_state.streams
+
+
+async def test_two_watches_leave_headroom_for_other_reads_under_continuous_change(api, monkeypatch):
+    """Advance the SSE timers deterministically, without patching the event loop's clock."""
+    from acp_gateway.api import clients
+    from acp_gateway.core import rate_limits
+
+    client, app, core = api
+    devices = app.state.client_devices
+    now = [0.0]
+    devices.clock = lambda: now[0]
+    monkeypatch.setattr(rate_limits, "time", SimpleNamespace(monotonic=devices.clock))
+
+    async def fast_forward(coro, timeout):
+        if timeout < 5:
+            coro.close()
+            now[0] += timeout
+            raise TimeoutError
+        return await asyncio.wait_for(coro, 1)
+
+    monkeypatch.setattr(clients, "asyncio", SimpleNamespace(wait_for=fast_forward))
+    _, headers = await grant(client)
+    (device,) = devices.list_active()
+    watchers = [clients._events(core.bus, devices, device) for _ in range(2)]
+    job = core.store.job("aaa")
+    try:
+        for stream in watchers:
+            device.limiter.check("requests")  # GET /events
+            assert "snapshot" in await anext(stream)
+            assert (await client.get(ROOT + "/tasks", headers=headers)).status_code == 200
+        third = clients._events(core.bus, devices, device)
+        assert await anext(third, None) is None
+        rounds = 0
+        while now[0] < 59:
+            core.bus.publish(JobFinished(job.conversation, job))
+            for stream in watchers:
+                assert "changed" in await anext(stream)
+                assert (await client.get(ROOT + "/tasks", headers=headers)).status_code == 200
+            rounds += 1
+            assert rounds < 60
+        assert rounds >= 30
+    finally:
+        for stream in watchers:
+            await stream.aclose()
+    assert not device.streams

@@ -269,6 +269,8 @@ def create_app(
 
     @app.get("/health/{target:path}")
     async def component_health(target: str, check: bool = False):
+        if "/" in target:
+            target = core.resolve_agent(target)
         if target in core.agents and target in core.channels:
             raise HTTPException(400, "use /health/agents/ or /health/channels/ for this name")
         if target in core.agents:
