@@ -47,6 +47,10 @@ def checkout(tmp_path, monkeypatch):
         "pyproject.toml": '[project]\nname = "acp-gateway"\nversion = "1.0.0"\n',
         "uv.lock": '[[package]]\nname = "acp-gateway"\nversion = "1.0.0"\n',
         "README.md": "public",
+        "README.ru.md": "reader",
+        "road-map.md": "roadmap",
+        "docs/index.html": "demo",
+        "docs/banner.svg": "banner",
         "LICENSE": "MIT",
         ".gitignore": ".env\n*.log\ndist/\n",
         "scripts/install_release.sh": "script",
@@ -110,7 +114,15 @@ def test_archive_omits_ignored_files_even_in_preview(checkout, monkeypatch, tmp_
     )
     with tarfile.open(archive) as tar:
         names = tar.getnames()
-        assert "acpgw-1.0.0/docs/setup/guide.md" in names
+        for entry in (
+            "README.md",
+            "README.ru.md",
+            "road-map.md",
+            "docs/index.html",
+            "docs/banner.svg",
+            "docs/setup/guide.md",
+        ):
+            assert "acpgw-1.0.0/" + entry in names
         assert ("acpgw-1.0.0/docs/new.md" in names) is dirty
         assert "acpgw-1.0.0/docs/.env" not in names
         assert "acpgw-1.0.0/docs/setup/user.log" not in names

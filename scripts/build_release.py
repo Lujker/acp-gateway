@@ -117,12 +117,10 @@ def build(destination: Path, image: str, *, include_image=False, allow_dirty=Fal
         )
         shutil.copy(source / "scripts/install_release.sh", root / "install.sh")
         shutil.copy(source / "scripts/install_release.ps1", root / "install.ps1")
-        for name in ("README.md", "LICENSE"):
+        for name in ("README.md", "README.ru.md", "road-map.md", "LICENSE"):
             shutil.copy(source / name, root / name)
-        docs = root / "docs/setup"
-        docs.mkdir(parents=True)
-        # Only the selected sources are present, including all public docs.
-        shutil.copytree(source / "docs", root / "docs", dirs_exist_ok=True)
+        # Ship the offline demo, SVG and both sets of local documentation links.
+        shutil.copytree(source / "docs", root / "docs")
         deployment = root / "deploy/docker"
         deployment.mkdir(parents=True)
         for name in DEPLOY_FILES:

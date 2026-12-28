@@ -1,6 +1,6 @@
 # Documentation
 
-[ACP Gateway](../README.md) · [Project status](project-status.md) · [Roadmap](../road-map.md)
+[ACP Gateway](../README.md) · [По-русски](../README.ru.md) · [Offline demo](index.html) · [Project status](project-status.md) · [Roadmap](../road-map.md)
 
 Start with the installation guide for your deployment. Setup guides explain
 how to operate the product; item journals record decisions and verification.

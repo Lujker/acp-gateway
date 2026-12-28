@@ -4,6 +4,16 @@
 
 Release snapshot: **2026-10-27**. Stable was **0.2.8**, published to GitHub, PyPI and GHCR. The architecture direction changed on **2026-10-29**; deployments were not checked during that discussion. [Owner decisions](plans/p4.20-paperclip-direction.ru.md).
 
+## Development snapshot · 2026-12-28
+
+The working branch `feature/p419-product` adds [opt-in Git connector updates](setup/updates-out-of-box.md#editable-git-connector-p419-development-builds),
+[Docker replacement checks](setup/updates-out-of-box.md#how-a-docker-replacement-starts)
+and [release preparation](setup/distribution.md#prepare-a-stable-release).
+The independent review found issues with SQLite access across threads, restoring
+service state, applying image settings and rolling back after accepting jobs.
+Corrections and isolated Windows/WSL results are in the [work log](plans/p4.19-progress.ru.md).
+No deployment or publication of these changes has taken place.
+
 ## Versions and deployment
 
 | Component | State and evidence |
