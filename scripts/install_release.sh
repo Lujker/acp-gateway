@@ -24,6 +24,23 @@ fi
 case "$task_source" in
     -*) echo 'Invalid installation source.' >&2; exit 2 ;;
 esac
+# A local wheel under '#' or ';' can be parsed as a URL fragment or a
+# requirement marker by uv. Older releases also decode %23 too early.
+# Keep the basename, use a private directory, and leave registry/Git URLs alone.
+case "$task_source" in
+    *'#'*.whl|*';'*.whl)
+        if [ -f "$task_source" ]; then
+            task_tmpbase=${TMPDIR:-/tmp}
+            case "$task_tmpbase" in *'#'*|*';'*) task_tmpbase=/tmp ;; esac
+            task_stage=$(mktemp -d "$task_tmpbase/acpgw-wheel.XXXXXXXX")
+            task_copy=$task_stage/${task_source##*/}
+            trap 'rm -f -- "$task_copy"; rmdir -- "$task_stage"' EXIT
+            trap 'exit 1' HUP INT TERM
+            cp -- "$task_source" "$task_copy"
+            task_source=$task_copy
+        fi
+        ;;
+esac
 task_config_dir=
 task_expect_config=0
 for task_argument in "$@"; do

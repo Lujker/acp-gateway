@@ -258,3 +258,17 @@ def test_update_passes_the_complete_lock_path_to_uv(uv_tool, monkeypatch):
     [argv] = calls
     assert "acp-gateway @ " + wheel.resolve().as_uri() in argv
     assert argv[argv.index("--constraints") + 1] == lock.resolve().as_uri()
+
+
+def test_uv_tool_directory_uses_utf8_with_a_legacy_console(monkeypatch, tmp_path):
+    import subprocess
+
+    directory = tmp_path / "Мои программы"
+
+    def run(argv, **kwargs):
+        assert argv == ["uv", "tool", "dir"]
+        output = str(directory).encode("utf-8").decode(kwargs.get("encoding", "cp866"))
+        return subprocess.CompletedProcess(argv, 0, output + "\r\n", "")
+
+    monkeypatch.setattr(installation.subprocess, "run", run)
+    assert installation._tool_directory("uv") == directory.resolve()

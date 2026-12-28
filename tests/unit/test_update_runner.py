@@ -16,13 +16,14 @@ def provision(saved, tmp_path, monkeypatch):
     config, _ = saved
     env = tmp_path / "private.env"
     env.write_text("")
-    bin_dir = tmp_path / "bin"
+    bin_dir = tmp_path / "Мои программы"
     bin_dir.mkdir()
     calls = []
 
     def run(command, **kw):
         calls.append(command)
-        return subprocess.CompletedProcess(command, 0, str(bin_dir), "")
+        output = str(bin_dir).encode("utf-8").decode(kw.get("encoding", "cp866"))
+        return subprocess.CompletedProcess(command, 0, output, "")
 
     monkeypatch.setattr(
         installation, "installation_info", lambda: {"manager": "uv", "source": "registry"}
@@ -60,6 +61,8 @@ def test_init_policy_records_exact_paths_and_no_secrets_or_start(provision, tmp_
     assert value["target"] == "home" and value["role"] == "connector"
     assert value["config"] == str(config) and value["env_file"] == str(env)
     assert value["result_dir"] == str(tmp_path / "platform-data/updates/installation")
+    binary = "acpgw.exe" if update_runner.sys.platform == "win32" else "acpgw"
+    assert value["entry"] == str(tmp_path / "Мои программы" / binary)
     assert "acpc_" not in policy.read_text()
     assert calls == [["/fake/uv", "tool", "dir", "--bin"]]
     original = policy.read_bytes()

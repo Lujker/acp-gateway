@@ -38,7 +38,7 @@ def _uv() -> str:
 def _tool_directory(executable: str) -> Path:
     try:
         result = subprocess.run(  # noqa: S603 — explicit executable/argv, no shell
-            [executable, "tool", "dir"], capture_output=True, text=True, timeout=10
+            [executable, "tool", "dir"], capture_output=True, encoding="utf-8", timeout=10
         )
     except subprocess.TimeoutExpired:
         raise ValueError("uv tool dir timed out") from None
@@ -155,7 +155,11 @@ def _handoff(args, command: list[str], descriptor: int) -> None:
 
     prefix = Path(sys.prefix).resolve()
     bin_result = subprocess.run(  # noqa: S603 — resolved uv executable
-        [_uv(), "tool", "dir", "--bin"], capture_output=True, text=True, timeout=10, check=True
+        [_uv(), "tool", "dir", "--bin"],
+        capture_output=True,
+        encoding="utf-8",
+        timeout=10,
+        check=True,
     )
     entry = Path(bin_result.stdout.strip()) / ("acpgw.exe" if os.name == "nt" else "acpgw")
     if not entry.is_file():
@@ -335,7 +339,11 @@ def _handoff_service_update(args, descriptor):
         temporary_pointer.replace(pointer)
         raise
     result = subprocess.run(  # noqa: S603 — resolved uv executable and fixed arguments
-        [_uv(), "tool", "dir", "--bin"], capture_output=True, text=True, timeout=10, check=True
+        [_uv(), "tool", "dir", "--bin"],
+        capture_output=True,
+        encoding="utf-8",
+        timeout=10,
+        check=True,
     )
     entry = Path(result.stdout.strip()) / ("acpgw.exe" if sys.platform == "win32" else "acpgw")
     if not entry.is_file():

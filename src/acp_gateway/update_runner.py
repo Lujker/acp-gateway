@@ -69,7 +69,7 @@ def _uv_policy():
     result = subprocess.run(  # noqa: S603 — resolved uv executable, fixed arguments
         [_uv(), "tool", "dir", "--bin"],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         timeout=10,
         check=True,
     )
