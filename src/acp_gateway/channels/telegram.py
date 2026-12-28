@@ -81,6 +81,8 @@ COMMANDS = (
     ("recent", "Recent dialogues across agents", "Недавние диалоги всех агентов"),
     ("favorites", "Favorite routes", "Избранные маршруты"),
     ("computers", "Computers", "Компьютеры и подключения"),
+    ("diagnostics", "Check a PC with /diagnostics ID", "Диагностика ПК по ID"),
+    ("runtimes", "Agent activity with /runtimes ID 1", "Процессы агентов через /runtimes ID 1"),
     ("profiles", "Manage connector profiles", "Профили агентов: /profiles КОМПЬЮТЕР"),
     ("work", "Public work updates", "Ход работы: /work JOB_ID"),
     ("updates", "Dispatcher and connector updates", "Версии и обновления компьютеров"),

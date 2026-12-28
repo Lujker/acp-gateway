@@ -93,3 +93,18 @@ async def test_connector_folder_does_not_bypass_local_profile_policy(telegram, m
     with pytest.raises(GatewayError, match="закреплена"):
         await channel._command(OWNER, f"/cwd_hint {original.id}")
     assert not channel._cwd_input(OWNER) and not server.log
+
+
+@pytest.mark.parametrize("command", ["/runtimes home 1", "/diagnostics@acpgw_bot home"])
+async def test_computer_panels_never_become_paths_for_a_new_dialogue(
+    telegram, command, monkeypatch
+):
+    core, channel, _, server = telegram
+    original = record(core)
+    create = AsyncMock(side_effect=AssertionError("a command was treated as a path"))
+    monkeypatch.setattr(core, "new_session", create)
+    await channel._command(OWNER, f"/cwd_hint {original.id}")
+    assert not await channel._cwd_message(OWNER, command)
+    assert not channel._cwd_input(OWNER)
+    assert not server.log
+    create.assert_not_awaited()

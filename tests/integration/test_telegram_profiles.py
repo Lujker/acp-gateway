@@ -102,7 +102,15 @@ async def test_stop_during_directory_input_still_cancels_active_job(telegram, ex
 
 
 @pytest.mark.parametrize(
-    "command", ["/approval id", "/pair_deny id", "/favorite add", "/open_dialogue 1"]
+    "command",
+    [
+        "/approval id",
+        "/pair_deny id",
+        "/favorite add",
+        "/open_dialogue 1",
+        "/runtimes home 1",
+        "/diagnostics home",
+    ],
 )
 async def test_management_and_navigation_commands_take_priority_over_directory_input(
     telegram, command
