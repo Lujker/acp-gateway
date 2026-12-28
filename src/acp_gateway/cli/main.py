@@ -414,6 +414,9 @@ def _build_parser() -> argparse.ArgumentParser:
         approval_sub.add_parser(action, help=f"{action} a pending request once").add_argument(
             "approval_id"
         )
+    from acp_gateway.cli.inbox_args import add_commands
+
+    add_commands(commands)
     return parser
 
 
@@ -743,7 +746,9 @@ def _run_configured(args) -> int:
                 saved_env = Path(saved.get("env_file", selected_config.parent / ".env"))
                 if "env_file" in saved or saved_env.is_file():
                     args.env_file = saved_env
-        cfg = load_config(args.config, args.env_file)
+        # A delegated client must never load the owner's configuration or .env.
+        delegated = args.command == "inbox" and args.device_file is not None
+        cfg = None if delegated else load_config(args.config, args.env_file)
     except FileNotFoundError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -757,6 +762,10 @@ def _run_configured(args) -> int:
     if args.command == "config" and args.config_command == "check":
         return _cmd_config_check(cfg)
     try:
+        if args.command in {"inbox", "devices"}:
+            from acp_gateway.cli.inbox import run
+
+            return run(cfg, args)
         if args.command in {"owner", "pairing"}:
             from acp_gateway.cli.pairing import run
 

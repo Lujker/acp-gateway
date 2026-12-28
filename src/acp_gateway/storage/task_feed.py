@@ -69,10 +69,15 @@ class TaskFeed:
         channel: str | None = None,
         status: JobStatus | None = None,
         agent: str | None = None,
+        computer: str | None = None,
     ) -> dict:
         if type(limit) is not int or not 1 <= limit <= 50:
             raise ValueError("page size must be 1..50")
         condition, values = scope.where()
+        if computer is not None:
+            prefix = computer + "/"
+            condition += " AND substr(s.agent,1,length(?))=?"
+            values.extend((prefix, prefix))
         for column, value in (("s.channel", channel), ("j.status", status), ("s.agent", agent)):
             if value is not None:
                 condition += f" AND {column}=?"

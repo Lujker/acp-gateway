@@ -60,6 +60,7 @@ def menu(config_file=None, env_file=None, *, prompts=None, execute=None):
                 "computers",
                 "conversation",
                 "approvals",
+                "inbox",
                 "updates",
                 "updater",
                 "exit",
@@ -133,6 +134,8 @@ def menu(config_file=None, env_file=None, *, prompts=None, execute=None):
                 elif operation == "stop" and not prompts.yes("Cancel jobs in this conversation?"):
                     continue
                 run(args)
+            elif action == "inbox":
+                run(["inbox", "--interactive"])
             elif action == "approvals":
                 operation = prompts.choice("Approvals", ("list", "watch"), "list")
                 run(["approvals", operation])

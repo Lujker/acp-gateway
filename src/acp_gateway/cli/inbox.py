@@ -1,0 +1,211 @@
+"""Read the same v1 endpoints with a delegated file or a temporary owner grant."""
+
+from __future__ import annotations
+
+import re
+import sys
+from contextlib import contextmanager
+
+import httpx
+
+from acp_gateway.cli.device_file import client_base_url, export_device, load_device
+from acp_gateway.cli.inbox_args import CHANNELS
+from acp_gateway.cli.inbox_view import InboxView
+
+_ROUTES = "/api/v1"
+_SESSIONS = "/client-sessions"
+_FILTERS = ("channel", "computer", "agent", "status", "before", "limit")
+
+
+def _connect(url, token):
+    return httpx.Client(
+        base_url=url,
+        headers={"Authorization": f"Bearer {token}"},
+        trust_env=False,
+        follow_redirects=False,
+        timeout=10,
+    )
+
+
+class RequestError(ValueError):
+    def __init__(self, status: int):
+        self.status = status
+        detail = {
+            401: "session expired, revoked or invalid",
+            403: "permission or channel not available",
+            404: "not found or no longer visible",
+            409: "task is still running",
+            422: "invalid filters or device options",
+            429: "too many requests or sessions",
+            503: "gateway is starting",
+        }.get(status, "client request failed")
+        super().__init__(f"HTTP {status}: {detail}")
+
+
+def _call(client, method, path, **kwargs):
+    response = client.request(method, path, **kwargs)
+    if not response.is_success:
+        # Never pass server-supplied error text, secrets or terminal escapes through.
+        raise RequestError(response.status_code)
+    if response.status_code == 204:
+        return None
+    data = response.json()
+    if not isinstance(data, dict):
+        raise ValueError("invalid client response")
+    return data
+
+
+def _revoke(owner, device_id, *, cleanup=False):
+    if not re.fullmatch(r"[a-f0-9]{24}", device_id):
+        raise ValueError("invalid device ID")
+    try:
+        _call(owner, "DELETE", f"{_SESSIONS}/{device_id}")
+    except RequestError as exc:
+        if not (cleanup and exc.status == 404):
+            raise
+
+
+def _devices(owner, gateway, args, view):
+    if args.device_action == "revoke":
+        _revoke(owner, args.device_id)
+        view.revoked(args.device_id)
+        return
+    if args.device_action == "list":
+        view.devices(_call(owner, "GET", _SESSIONS))
+        return
+    grant = {
+        "name": args.name,
+        "channels": args.channel or ["cli"],
+        "computer": args.computer,
+        "permissions": [k for k in ("results", "nodes") if getattr(args, k)],
+        "ttl_minutes": args.ttl_minutes,
+    }
+    issued = _call(owner, "POST", _SESSIONS, json=grant)
+    device = issued["device"]
+    try:
+        export_device(args.out, gateway.host, gateway.port, issued["token"])
+    except BaseException:
+        _revoke(owner, device["id"], cleanup=True)
+        raise
+    view.devices(device)
+
+
+@contextmanager
+def _temporary_reader(owner, url, args):
+    grant = {
+        "name": "acpgw inbox",
+        "channels": [args.channel] if args.channel else list(CHANNELS),
+        "computer": args.computer,
+        "permissions": (
+            ["results"] if args.job_id or args.interactive else ["nodes"] if args.nodes else []
+        ),
+        "ttl_minutes": 15 if args.interactive else 1,
+    }
+    issued = _call(owner, "POST", _SESSIONS, json=grant)
+    try:
+        with _connect(url, issued["token"]) as client:
+            yield client
+    finally:
+        _revoke(owner, issued["device"]["id"], cleanup=True)
+
+
+def _validate(args):
+    if args.job_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", args.job_id):
+        raise ValueError("invalid task ID")
+    if (args.nodes or args.job_id) and (
+        (args.nodes and args.job_id)
+        or args.interactive
+        or any(getattr(args, key) is not None for key in _FILTERS)
+    ):
+        raise ValueError("filters and interactive mode are for the task list only")
+    if args.limit is not None and not 1 <= args.limit <= 50:
+        raise ValueError("page size must be 1..50")
+    if args.interactive and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise ValueError("interactive inbox requires a terminal")
+
+
+def _result(client, job_id):
+    if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", job_id):
+        raise ValueError("invalid task ID")
+    return _call(client, "GET", f"{_ROUTES}/tasks/{job_id}/result")
+
+
+def _inbox(client, args, view):
+    if args.nodes:
+        view.nodes(_call(client, "GET", _ROUTES + "/nodes"))
+        return
+    if args.job_id:
+        view.result(_result(client, args.job_id))
+        return
+    options = {k: getattr(args, k) for k in _FILTERS if getattr(args, k) is not None}
+    if not args.interactive:
+        view.page(_call(client, "GET", _ROUTES + "/tasks", params=options))
+        return
+
+    options.setdefault("limit", 10)
+    pages = [options.pop("before", None)]
+    while True:
+        params = dict(options)
+        if pages[-1] is not None:
+            params["before"] = pages[-1]
+        try:
+            page = _call(client, "GET", _ROUTES + "/tasks", params=params)
+        except RequestError as exc:
+            if exc.status != 404 or pages[-1] is None:
+                raise
+            view.notice("expired")
+            pages[:] = [None]
+            continue
+        view.page(page, number=len(pages))
+        while True:
+            key = view.action(
+                count=len(page["tasks"]),
+                next_page=bool(page["next_before"]),
+                previous=len(pages) > 1,
+            )
+            if key == "q":
+                return
+            if key == "n" and page["next_before"]:
+                pages.append(page["next_before"])
+                break
+            if key == "p" and len(pages) > 1:
+                pages.pop()
+                break
+            if key == "r":
+                pages[:] = [None]
+                break
+            if not re.fullmatch(r"[1-9][0-9]?", key) or int(key) > len(page["tasks"]):
+                view.notice("invalid")
+                continue
+            row = page["tasks"][int(key) - 1]
+            try:
+                view.result(_result(client, row["id"]))
+            except RequestError as exc:
+                reason = {403: "denied", 404: "missing", 409: "running"}.get(exc.status)
+                if reason is None:
+                    raise
+                view.notice(reason)
+            view.back()
+            view.page(page, number=len(pages))
+
+
+def run(config, args) -> int:
+    view = InboxView(getattr(args, "lang", None), getattr(args, "json", False))
+    if args.command == "inbox":
+        _validate(args)
+        if args.device_file is not None:
+            with _connect(*load_device(args.device_file)) as client:
+                _inbox(client, args, view)
+            return 0
+
+    from acp_gateway.daemon import owner_token
+
+    gateway = config.settings.gateway
+    url = client_base_url(gateway.host, gateway.port)
+    with _connect(url, owner_token(config).get_secret_value()) as owner:
+        if args.command == "devices":
+            _devices(owner, gateway, args, view)
+        else:
+            with _temporary_reader(owner, url, args) as client:
+                _inbox(client, args, view)
+    return 0

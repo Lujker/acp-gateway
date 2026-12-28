@@ -1,0 +1,44 @@
+"""Keep quick commands independent of the networking and configuration stack."""
+
+from pathlib import Path
+
+CHANNELS = ("cli", "telegram", "mcp")
+
+
+def add_commands(commands):
+    inbox = commands.add_parser(
+        "inbox", help="browse tasks, saved answers and computers across channels"
+    )
+    inbox.add_argument("job_id", nargs="?", help="read a saved turn by ID")
+    inbox.add_argument("--device-file", type=Path, help="use only this delegated credential")
+    inbox.add_argument("--channel", choices=CHANNELS)
+    inbox.add_argument("--computer", help="filter by computer ID")
+    inbox.add_argument("--agent", help="filter by agent address")
+    inbox.add_argument(
+        "--status", choices=("running", "completed", "failed", "cancelled", "interrupted")
+    )
+    inbox.add_argument("--before", metavar="ID", help="continue from next_before")
+    inbox.add_argument("--limit", type=int, help="page size (1-50)")
+    inbox.add_argument("--nodes", action="store_true", help="list computers and online agents")
+    inbox.add_argument("--lang", choices=("en", "ru"), help="language for human-readable output")
+    mode = inbox.add_mutually_exclusive_group()
+    mode.add_argument("--json", action="store_true")
+    mode.add_argument("-i", "--interactive", action="store_true", help="browse pages in a terminal")
+
+    devices = commands.add_parser("devices", help="manage short-lived local reader sessions")
+    actions = devices.add_subparsers(dest="device_action", required=True)
+    issue = actions.add_parser("issue", help="save a credential to a new private file")
+    issue.add_argument("name", help="label for this device")
+    issue.add_argument(
+        "--out", type=Path, required=True, help="new file inside a private directory"
+    )
+    issue.add_argument("--ttl-minutes", type=int, default=15, help="1-60, default 15")
+    issue.add_argument("--channel", choices=CHANNELS, action="append", help="repeat, default cli")
+    issue.add_argument("--computer", help="restrict access to one computer")
+    issue.add_argument("--results", action="store_true", help="allow reading prompts and answers")
+    issue.add_argument("--nodes", action="store_true", help="allow reading computer inventory")
+    issue.add_argument("--json", action="store_true")
+    active = actions.add_parser("list", help="list active devices without credentials")
+    active.add_argument("--json", action="store_true")
+    revoke = actions.add_parser("revoke", help="terminate a session and its event streams")
+    revoke.add_argument("device_id")

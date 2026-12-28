@@ -14,10 +14,14 @@ def test_menu_dispatch_preserves_explicit_paths(tmp_path, monkeypatch):
     config = tmp_path / "custom" / "config.yaml"
     env = tmp_path / "private.env"
     calls = []
-    choose(monkeypatch, ["check", "updates", "exit"])
+    choose(monkeypatch, ["check", "inbox", "updates", "exit"])
     assert menu(config, env, prompts=Prompts(), execute=lambda args: calls.append(args) or 0) == 0
     prefix = ["--config", str(config), "--env-file", str(env)]
-    assert calls == [[*prefix, "config", "check"], [*prefix, "update", "--check"]]
+    assert calls == [
+        [*prefix, "config", "check"],
+        [*prefix, "inbox", "--interactive"],
+        [*prefix, "update", "--check"],
+    ]
 
 
 def test_menu_survives_command_error(monkeypatch, capsys):

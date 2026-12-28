@@ -79,6 +79,7 @@ class TaskFilter(BaseModel):
     channel: Source | None = None
     status: JobStatus | None = None
     agent: Agent | None = None
+    computer: Computer | None = None
 
 
 class TaskInfo(BaseModel):
