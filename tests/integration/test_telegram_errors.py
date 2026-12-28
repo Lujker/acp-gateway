@@ -88,3 +88,39 @@ async def test_help_explains_plain_text_rename_cancel_and_saved_result(telegram)
     assert "затем отправьте название" in text and "без запуска агента" in text
     assert "Обычные сообщения идут в выбранный диалог" in text
     assert not server.log
+
+
+@pytest.mark.parametrize(
+    "topic,commands",
+    [
+        ("Компьютеры", ["/computers", "/pairing", "/diagnostics", "/runtimes"]),
+        ("Диалоги", ["/sessions", "/switch", "/model state", "/mode"]),
+        ("Задачи", ["/jobs active", "/delivery", "/result", "/approvals"]),
+        ("Обновления", ["/updates_check", "/update_status", "/update_history"]),
+        ("Команды на ПК", ["!команда", "safe", "work", "/shells"]),
+    ],
+)
+async def test_help_topics_edit_one_card_and_never_trigger_actions(telegram, topic, commands):
+    from test_telegram import click
+
+    core, channel, session, server = telegram
+    await feed(channel, 1, "/help")
+    assert len(session.sent) == 1
+    home = session.sent[0]
+    await click(channel, 2, home, button(home, topic).callback_data)
+    assert len(session.sent) == 1
+    page = session.sent[0]
+    assert all(value in page.text for value in commands)
+    assert "Выбор на момент обновления панели" in page.text
+    await click(channel, 3, page, button(page, "К справке").callback_data)
+    assert len(session.sent) == 1 and session.sent[0].text == home.text
+    assert not core.store.recent_sessions("telegram", str(OWNER), 5)
+    assert not server.log
+
+
+async def test_help_ignores_free_text_and_does_not_echo_it(telegram):
+    _, channel, session, server = telegram
+    await feed(channel, 1, "/help do-not-echo-this")
+    page = session.sent[-1]
+    assert "do-not-echo-this" not in page.text
+    assert button(page, "Компьютеры") and not server.log

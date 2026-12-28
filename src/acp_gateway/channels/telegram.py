@@ -54,6 +54,7 @@ from acp_gateway.channels.telegram_format import (
     result_chunks,
     system_chunks,
 )
+from acp_gateway.channels.telegram_help import help_panel
 from acp_gateway.channels.telegram_pairing import PairingCards
 from acp_gateway.channels.telegram_profiles import ProfileCards
 from acp_gateway.channels.telegram_progress import ProgressCards
@@ -69,39 +70,6 @@ from acp_gateway.core.bus import ApprovalRequested, ApprovalResolved, JobFinishe
 from acp_gateway.core.errors import SelectionChanged
 from acp_gateway.log import get_logger, redact_text, register_secret
 from acp_gateway.storage import Conversation, Job
-
-HELP = (
-    "❓ Помощь ACP Gateway\n\n"
-    "Выберите агента, затем создайте или выберите диалог. "
-    "Обычные сообщения идут в выбранный диалог.\n\n📍 Навигация\n"
-    "/context — отдельная обновляемая карточка контекста\n"
-    "/recent — недавние диалоги всех агентов\n/favorites — избранные маршруты\n"
-    "/menu — панель и текущий выбор\n/start, /help — начало работы и подсказки\n"
-    "\n💻 Компьютеры и агенты\n"
-    "/computers — компьютеры и подключения\n/agent [ALIAS] — список или выбор агента\n"
-    "/profiles КОМПЬЮТЕР — настройка профилей владельцем\n"
-    "/updates — версии диспетчера и компьютеров; /updates_check — проверить обновления\n"
-    "\n💬 Диалоги\n/new [ALIAS] — новый диалог\n/sessions [PAGE] — список диалогов\n"
-    "/dialogue ID [PAGE] — предпросмотр диалога\n/switch ID — выбрать диалог\n"
-    "Переименовать: откройте диалог и нажмите «Переименовать», затем отправьте название.\n"
-    "/cancel — отменить ввод названия\n/rename ID TITLE — название диспетчера; Hermes не меняется\n"
-    "\n📋 Задачи и результаты\n"
-    "/status — подключения и задачи\n/jobs — история задач этого чата\n/job ID — карточка задачи\n"
-    "/work JOB_ID — отдельный ход работы\n"
-    "/result JOB_ID — получить сохранённый результат без запуска агента\n"
-    "/delivery JOB_ID — состояние доставки и действия при сбое\n"
-    "/stop — остановить поддерживающие отмену задачи этого чата\n"
-    "\n⌨ Shell без модели\n"
-    "!команда — прямое выполнение на ПК через managed work-профиль\n"
-    "/shells — сохранённые shell-операции, статус и вывод\n"
-    "Safe-профиль отклоняет shell. Результат передаётся агенту только явно.\n"
-    "\n⚙️ Настройки диалога\n/model, /models — текущая модель и каталог\n"
-    "/model state — сохранённые сведения без подключения к агенту\n"
-    "Выбор модели — кнопками карточки диалога.\n"
-    "/mode — режим выполнения выбранного диалога\n/approvals — ожидающие подтверждения\n"
-    "По умолчанию разрешения подтверждает человек. /mode явно меняет режим выбранного диалога."
-)
-
 
 COMMANDS = (
     ("owner", "Pairing owner profile", "Профиль владельца подключения"),
@@ -1181,7 +1149,8 @@ class TelegramChannel(
             await self._home(chat)
             return
         if command == "/help":
-            await self._panel(chat, HELP, self._back_rows())
+            body, rows = help_panel(argument, updates=self.update_inventory is not None)
+            await self._panel(chat, body, rows + self._back_rows())
             return
         if command == "/agent" and argument:
             self._set_route(chat, argument)
