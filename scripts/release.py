@@ -23,7 +23,7 @@ from packaging.version import Version
 
 import build_release
 import release_assets
-from acp_gateway.update_delivery import REPOSITORY, official_image
+from acp_gateway.update_delivery import REPOSITORY, official_image, require_unpublished_image
 
 REPO = "Lujker/acp-gateway"
 GITHUB = f"https://github.com/{REPO}"
@@ -158,8 +158,9 @@ def remote_preflight(plan):
         refs = api("git/matching-refs/" + prefix)
         if not isinstance(refs, list) or any(row["ref"] == "refs/" + prefix for row in refs):
             raise ValueError("The release ref already exists or could not be verified")
-    if pypi(plan.version) is not None or official_image(plan.version) is not None:
-        raise ValueError("The version is already present on PyPI or GHCR")
+    if pypi(plan.version) is not None:
+        raise ValueError("The version is already present on PyPI")
+    require_unpublished_image(plan.version)
 
 
 def build(plan, output):
@@ -340,7 +341,7 @@ class Publisher:
         for attempt in range(12):
             if attempt:
                 time.sleep(5)
-            image = official_image(self.plan.version)
+            image = official_image(self.plan.version, architecture="amd64")
             if image:
                 return image
         raise ValueError("Published GHCR digest was not verified")

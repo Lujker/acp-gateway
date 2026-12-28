@@ -74,8 +74,8 @@ def validate_image_manifest(value):
         raise ValueError("Image manifest size exceeds its limit")
 
 
-def official_image(version):
-    """Return a content-verified immutable published image, or None if unpublished."""
+def _manifest(version):
+    """Only a 404 for the exact tag means absence. Authentication errors propagate."""
     if not isinstance(version, str) or len(version) > 64 or not STABLE.fullmatch(version):
         raise ValueError("Docker delivery requires an exact stable version")
     token_body, _ = _get(AUTH_URL, {})
@@ -99,6 +99,30 @@ def official_image(version):
         if exc.code == 404:
             return None
         raise
+    return body, response_headers, headers
+
+
+def require_unpublished_image(version):
+    """Do not overwrite a tag just because this machine cannot install its image."""
+    if _manifest(version) is not None:
+        raise ValueError("GHCR version tag already exists")
+
+
+def official_image(version, *, architecture=None):
+    """Resolve an immutable digest for this host or the release runner's architecture."""
+    found = _manifest(version)
+    if found is None:
+        return None
+    body, response_headers, headers = found
+    if architecture is None:
+        architecture = {
+            "x86_64": "amd64",
+            "amd64": "amd64",
+            "aarch64": "arm64",
+            "arm64": "arm64",
+        }.get(platform.machine().lower())
+    if architecture not in {"amd64", "arm64"}:
+        return None
     digest = "sha256:" + hashlib.sha256(body).hexdigest()
     if response_headers.get("Docker-Content-Digest") != digest:
         raise ValueError("Registry manifest digest mismatch")
@@ -110,12 +134,6 @@ def official_image(version):
     ):
         raise ValueError("Unsupported registry manifest")
     if value["mediaType"] in {INDEX, DOCKER_INDEX}:
-        architecture = {
-            "x86_64": "amd64",
-            "AMD64": "amd64",
-            "aarch64": "arm64",
-            "arm64": "arm64",
-        }.get(platform.machine())
         entries = value.get("manifests")
         if not isinstance(entries, list) or len(entries) > 128:
             raise ValueError("Invalid image index")
@@ -165,7 +183,7 @@ def official_image(version):
     else:
         # Published legacy single-manifest releases are Linux x86_64 only.
         # Other architectures require an explicit matching index descriptor.
-        if platform.machine() not in {"x86_64", "AMD64", "amd64"}:
+        if architecture != "amd64":
             return None
         validate_image_manifest(value)
     return REPOSITORY + "@" + digest

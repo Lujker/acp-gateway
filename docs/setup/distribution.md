@@ -502,8 +502,11 @@ version number or replace a tag. All publication jobs remain manual.
 The manual `Platform release checks` workflow has an optional `publish_image`
 input (off by default). When explicitly enabled, a separate job builds and
 smoke-tests the image after the native matrix and Linux checks pass, then pushes
-it using that job's short-lived GitHub token. It refuses an existing version tag.
-This publishes only the current runner's Linux x86_64 image. GHCR packages can
+it using that job's short-lived GitHub token. Both preflight and the final
+push step require a 404 for the exact manifest from the official registry.
+An authentication error, a timeout or an existing tag for a different platform
+stops publication. The release command verifies the Linux x86_64 image built
+by the workflow regardless of the operator's architecture. GHCR packages can
 initially be private: the owner must make the package public in GitHub package
 settings before anonymous `docker compose pull` works. Check an unauthenticated
 pull rather than inferring availability from a successful push.

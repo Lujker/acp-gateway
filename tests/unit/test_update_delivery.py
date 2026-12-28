@@ -202,3 +202,82 @@ def test_malformed_index_platform_is_a_controlled_failure(monkeypatch, platform_
     )
     with pytest.raises(ValueError, match="platform"):
         delivery.official_image("0.3.0")
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        "manifest_404",
+        "auth_404",
+        "server",
+        "denied",
+        "present",
+        "other_platform",
+        "bad_manifest",
+        "timeout",
+    ],
+)
+def test_release_requires_a_confirmed_absent_tag_even_on_another_platform(monkeypatch, event):
+    from urllib.error import HTTPError
+
+    from acp_gateway import update_delivery as delivery
+
+    def get(url, headers):
+        if url == delivery.AUTH_URL:
+            if event == "auth_404":
+                raise HTTPError(url, 404, "auth missing", {}, None)
+            return b'{"token":"public"}', {}
+        assert url.endswith("/manifests/0.3.0")
+        assert headers["Authorization"] == "Bearer public"
+        if event in {"manifest_404", "denied", "server"}:
+            raise HTTPError(
+                url,
+                {"manifest_404": 404, "denied": 403, "server": 502}[event],
+                "unavailable",
+                {},
+                None,
+            )
+        if event == "timeout":
+            raise TimeoutError("registry timeout")
+        body = manifest()
+        if event == "other_platform":
+            body = json.dumps(
+                {
+                    "schemaVersion": 2,
+                    "mediaType": delivery.INDEX,
+                    "manifests": [{"platform": {"os": "linux", "architecture": "arm64"}}],
+                }
+            ).encode()
+        elif event == "bad_manifest":
+            body = b"incomplete"
+        return body, {"Docker-Content-Digest": "sha256:" + hashlib.sha256(body).hexdigest()}
+
+    monkeypatch.setattr(delivery, "_get", get)
+    if event == "manifest_404":
+        assert delivery.require_unpublished_image("0.3.0") is None
+    else:
+        with pytest.raises((ValueError, HTTPError, TimeoutError)):
+            delivery.require_unpublished_image("0.3.0")
+
+
+def test_release_uses_runner_platform_even_when_operator_is_on_arm(monkeypatch):
+    from acp_gateway import update_delivery as delivery
+
+    body = manifest()
+    digest = "sha256:" + hashlib.sha256(body).hexdigest()
+    monkeypatch.setattr(delivery.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(
+        delivery,
+        "_get",
+        lambda url, headers: (
+            (b'{"token":"public"}', {})
+            if url == delivery.AUTH_URL
+            else (body, {"Docker-Content-Digest": digest})
+        ),
+    )
+    assert delivery.official_image("0.3.0") is None
+    with pytest.raises(ValueError, match="exists"):
+        delivery.require_unpublished_image("0.3.0")
+    assert (
+        delivery.official_image("0.3.0", architecture="amd64") == delivery.REPOSITORY + "@" + digest
+    )

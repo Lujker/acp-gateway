@@ -129,10 +129,15 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          if docker manifest inspect "$ACPGW_RELEASE_IMAGE" >/dev/null 2>&1; then
-            echo 'Version tag already exists; increment the package version instead of replacing it.' >&2
-            exit 1
-          fi
+          env -u GHCR_TOKEN uv run --frozen python - <<'PY'
+          import os
+          from acp_gateway import __version__
+          from acp_gateway.update_delivery import REPOSITORY, require_unpublished_image
+
+          if os.environ["ACPGW_RELEASE_IMAGE"] != REPOSITORY + ":" + __version__:
+              raise SystemExit("Unexpected repository or release image")
+          require_unpublished_image(__version__)
+          PY
           docker push "$ACPGW_RELEASE_IMAGE"
       - name: Clear registry credentials
         if: ${{ always() }}

@@ -187,7 +187,7 @@ def offline(monkeypatch):
     def unexpected(*args, **kwargs):
         pytest.fail("unexpected network operation")
 
-    for name in ("api", "_upload", "official_image", "pypi"):
+    for name in ("api", "_upload", "official_image", "pypi", "require_unpublished_image"):
         monkeypatch.setattr(release, name, unexpected)
 
 
@@ -285,8 +285,15 @@ class Remote:
             if k.startswith("acp_gateway-")
         }
 
-    def image(self, version):
+    def ensure_absent(self, version):
         assert version == "1.0.0"
+        if self.mutation == "existing-image":
+            raise ValueError("tag exists")
+        if self.mutation == "registry-timeout":
+            raise TimeoutError("unavailable")
+
+    def image(self, version, *, architecture):
+        assert version == "1.0.0" and architecture == "amd64"
         if not self.dispatches or self.mutation == "no-image":
             return None
         return "ghcr.io/lujker/acp-gateway@sha256:" + "a" * 64
@@ -360,6 +367,8 @@ class Remote:
         ("downgrade", 0),
         ("collision", 0),
         ("already-published", 0),
+        ("existing-image", 0),
+        ("registry-timeout", 0),
         ("asset", 0),
         ("lost", 1),
         ("no-id", 1),
@@ -380,6 +389,7 @@ def test_one_confirmed_publication_and_no_implicit_retry(
     remote = Remote(checkout, mutation)
     monkeypatch.setattr(release, "api", remote.api)
     monkeypatch.setattr(release, "official_image", remote.image)
+    monkeypatch.setattr(release, "require_unpublished_image", remote.ensure_absent)
     monkeypatch.setattr(release, "_upload", remote.upload)
     monkeypatch.setattr(release, "pypi", remote.pypi)
     monkeypatch.setattr(release, "time", SimpleNamespace(sleep=lambda _: None, monotonic=lambda: 0))
@@ -395,7 +405,14 @@ def test_one_confirmed_publication_and_no_implicit_retry(
         }
         for img, dry in [(True, True), (False, True), (False, False)][:dispatches]
     ]
-    if mutation in {"moved", "downgrade", "collision", "already-published"}:
+    if mutation in {
+        "moved",
+        "downgrade",
+        "collision",
+        "already-published",
+        "existing-image",
+        "registry-timeout",
+    }:
         assert not remote.writes
         return
     folder = checkout.root / "dist/release/v1.0.0"
@@ -462,3 +479,15 @@ def test_workflow_rejects_replaced_distributions_even_with_matching_replacement_
     result = verify()
     assert result.returncode != 0 and "manifest" in result.stderr.lower()
     assert step["env"]["MANIFEST_SHA256"] == "$" + "{{ inputs.manifest_sha256 }}"
+
+
+def test_workflow_requires_confirmed_absence_immediately_before_docker_push():
+    import yaml
+
+    steps = yaml.safe_load(
+        (build_release.REPO / ".github/workflows/linux-binary.yml").read_text(encoding="utf-8")
+    )["jobs"]["publish-image"]["steps"]
+    [code] = [s["run"] for s in steps if "docker push" in s.get("run", "")]
+    assert "docker manifest inspect" not in code
+    assert code.index("require_unpublished_image(__version__)") < code.index("docker push")
+    assert "ACPGW_RELEASE_IMAGE" in code and 'REPOSITORY + ":" + __version__' in code
