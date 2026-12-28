@@ -6,13 +6,22 @@ Release snapshot: **2026-10-27**. Stable was **0.2.8**, published to GitHub, PyP
 
 ## Development snapshot · 2026-12-28
 
-The working branch `feature/p419-product` adds [opt-in Git connector updates](setup/updates-out-of-box.md#editable-git-connector-p419-development-builds),
-[Docker replacement checks](setup/updates-out-of-box.md#how-a-docker-replacement-starts)
-and [release preparation](setup/distribution.md#prepare-a-stable-release).
-The independent review found issues with SQLite access across threads, restoring
-service state, applying image settings and rolling back after accepting jobs.
-Corrections and isolated Windows/WSL results are in the [work log](plans/p4.19-progress.ru.md).
-No deployment or publication of these changes has taken place.
+The changes in `feature/p419-product` are available for review. They have not
+been deployed or included in a release.
+
+- [Telegram guide in Russian](setup/telegram-operations.ru.md) covers the new
+  help menu, process list, computer diagnostics and recovering saved results.
+  It identifies the commands already available in 0.2.8.
+- [Git connector updates](setup/updates-out-of-box.md#editable-git-connector-p419-development-builds)
+  require an explicit local choice. [Docker replacements](setup/updates-out-of-box.md#how-a-docker-replacement-starts)
+  check the new container before it can accept work.
+- [Release preparation](setup/distribution.md#prepare-a-stable-release) now
+  supports a local build and verification without publishing. Both installers
+  were exercised in temporary Windows and Linux profiles with Cyrillic paths.
+
+The [work log](plans/p4.19-progress.ru.md) records the fixes from independent
+review and the local test results. Live testing on the owner's dispatcher
+and connected computers is still pending.
 
 ## Versions and deployment
 
@@ -43,7 +52,7 @@ Claude dialogues can be explicitly resumed after confirmed process cleanup, with
 replaying the request. Codex retains its strict interruption fence. Large native
 output lines no longer hit the old 256 KiB reader limit. [Release notes](releases/0.2.8.md).
 
-## Acceptance decision and verification
+## Acceptance and verification for 0.2.8
 
 On **2026-10-27** the owner provisionally closed outstanding acceptance of shipped
 managed-agent, onboarding, pairing, updater and recovery behaviour. These checks
