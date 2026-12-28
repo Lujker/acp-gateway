@@ -290,6 +290,44 @@ def test_offline_local_wheel_avoids_refresh_conflict(
     assert ("--refresh-package" in argv) == refresh
 
 
+def test_local_wheel_in_hash_directory_is_staged_with_the_worker(tmp_path):
+    folder = tmp_path / "Данные %20 #1"
+    folder.mkdir()
+    original = folder / "acp_gateway-0.3.0-py3-none-any.whl"
+    original.write_bytes(b"wheel bytes")
+    lock = folder / "requirements.lock.txt"
+    worker = tmp_path / "maintenance"
+    worker.mkdir()
+    argv = [
+        "uv",
+        "tool",
+        "install",
+        "acp-gateway @ " + original.as_uri(),
+        "--constraints",
+        lock.as_uri(),
+    ]
+    prepared = installation._stage_local_wheel(str(original), argv, worker)
+    local = worker / original.name
+    assert prepared == [*argv[:3], "acp-gateway @ " + local.as_uri(), *argv[4:]]
+    assert original.read_bytes() == local.read_bytes() == b"wheel bytes"
+    assert argv[3] == "acp-gateway @ " + original.as_uri()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        None,
+        "https://example.com/acp_gateway-0.3.0-py3-none-any.whl#part",
+        "git+file:///repo#x",
+        "package %23/a.whl",
+    ],
+)
+def test_staging_ignores_nonlocal_and_unambiguous_sources(tmp_path, source):
+    argv = ["uv", "tool", "install", "acp-gateway @ file:///elsewhere.whl"]
+    assert installation._stage_local_wheel(source, argv, tmp_path) == argv
+    assert not list(tmp_path.glob("*.whl"))
+
+
 def test_uv_tool_directory_uses_utf8_with_a_legacy_console(monkeypatch, tmp_path):
     import subprocess
 

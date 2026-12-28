@@ -167,6 +167,21 @@ def _report_queued(message: str, result: str) -> None:
         pass
 
 
+def _stage_local_wheel(source: str | None, command: list[str], directory: Path) -> list[str]:
+    """Older uv decodes %23 before parsing a local wheel's file URL."""
+    if not source or "://" in source or "#" not in source or not source.lower().endswith(".whl"):
+        return command
+    wheel = Path(source).resolve()
+    selected = f"{PACKAGE} @ {wheel.as_uri()}"
+    if selected not in command or wheel.suffix.lower() != ".whl" or not wheel.is_file():
+        return command
+    # Keep the copy in the worker's existing private directory, including
+    # after Windows exits the original CLI. The worker removes it on exit.
+    copy = directory / wheel.name
+    shutil.copyfile(wheel, copy)
+    return [f"{PACKAGE} @ {copy.as_uri()}" if arg == selected else arg for arg in command]
+
+
 def _handoff(args, command: list[str], descriptor: int) -> None:
     from acp_gateway import maintenance_worker
 
@@ -219,6 +234,7 @@ def _handoff(args, command: list[str], descriptor: int) -> None:
     }
     temporary = Path(tempfile.mkdtemp(prefix="acpgw-maintenance-"))
     try:
+        plan["command"] = _stage_local_wheel(getattr(args, "source", None), command, temporary)
         helper = temporary / "worker.py"
         helper.write_text(
             Path(maintenance_worker.__file__).read_text(encoding="utf-8"), encoding="utf-8"
