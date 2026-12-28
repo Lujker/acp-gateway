@@ -1,6 +1,7 @@
 """Validate URL and credential boundaries without networking."""
 
 import os
+from contextlib import closing
 
 import pytest
 
@@ -73,29 +74,33 @@ def test_invalid_listener_paths_are_rejected(path):
         validate_connect_path(path)
 
 
-def test_credential_reader_rejects_public_symlink_directory_and_fifo(tmp_path):
-    store = Store.open(":memory:")
-    try:
+def test_credential_reader_accepts_issued_key_and_rejects_directory(tmp_path):
+    with closing(Store.open(":memory:")) as store:
         key = tmp_path / "key"
         store.computers.issue("work", key, display_name="Work")
-        credential = read_credential(key)
-        assert store.computers.authenticate("work", credential)
-        key.chmod(0o644)
-        with pytest.raises(ValueError, match="private permissions"):
-            read_credential(key)
-        key.chmod(0o600)
-        link = tmp_path / "link"
-        link.symlink_to(key)
-        with pytest.raises(OSError):
-            read_credential(link)
-        with pytest.raises((ValueError, OSError)):
-            read_credential(tmp_path)
-        fifo = tmp_path / "fifo"
-        os.mkfifo(fifo, 0o600)
-        with pytest.raises(ValueError, match="regular file"):
-            read_credential(fifo)
-    finally:
-        store.close()
+        assert store.computers.authenticate("work", read_credential(key))
+    with pytest.raises((ValueError, OSError)):
+        read_credential(tmp_path)
+
+
+# Native Windows ACLs and junctions are covered in test_windows_credential_acl.py.
+@pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits, O_NOFOLLOW and FIFOs")
+def test_posix_credential_reader_rejects_public_file_symlink_and_fifo(tmp_path):
+    with closing(Store.open(":memory:")) as store:
+        key = tmp_path / "key"
+        store.computers.issue("work", key, display_name="Work")
+    key.chmod(0o644)
+    with pytest.raises(ValueError, match="private permissions"):
+        read_credential(key)
+    key.chmod(0o600)
+    link = tmp_path / "link"
+    link.symlink_to(key)
+    with pytest.raises(OSError):
+        read_credential(link)
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo, 0o600)
+    with pytest.raises(ValueError, match="regular file"):
+        read_credential(fifo)
 
 
 def test_credential_reader_does_not_echo_undecodable_content(tmp_path):
