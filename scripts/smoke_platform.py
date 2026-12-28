@@ -12,6 +12,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import tomllib
 import uuid
 from pathlib import Path
 
@@ -23,6 +24,16 @@ REPO = Path(__file__).resolve().parents[1]
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def set_fixture_version(project: Path, version: str) -> str:
+    """Change only the temporary package version and return its previous value."""
+    original = project.read_text(encoding="utf-8")
+    previous = tomllib.loads(original)["project"]["version"]
+    current = f'version = "{previous}"'
+    require(current in original, "Missing package version in the smoke fixture")
+    project.write_text(original.replace(current, f'version = "{version}"', 1), encoding="utf-8")
+    return previous
 
 
 def smoke(wheel: Path, binary: Path | None = None):
@@ -132,12 +143,12 @@ def smoke(wheel: Path, binary: Path | None = None):
                 ]
             )
         command("setup", "--config-dir", str(config_dir))
-        settings = yaml.safe_load(config.read_text())
+        settings = yaml.safe_load(config.read_text(encoding="utf-8"))
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             settings["gateway"]["port"] = listener.getsockname()[1]
         settings["data_dir"] = str(root / "data")
-        config.write_text(yaml.safe_dump(settings))
+        config.write_text(yaml.safe_dump(settings), encoding="utf-8")
         secret = env_file.read_bytes()
         command(
             "computers",
@@ -155,7 +166,7 @@ def smoke(wheel: Path, binary: Path | None = None):
         )
 
         def start():
-            log = (root / "daemon.log").open("w")
+            log = (root / "daemon.log").open("wb")
             child = subprocess.Popen(  # noqa: S603 — temporary installed tool
                 [*prefix, "serve"], env=environment, cwd=root, stdout=log, stderr=log
             )
@@ -163,7 +174,9 @@ def smoke(wheel: Path, binary: Path | None = None):
             try:
                 for _ in range(50):
                     if child.poll() is not None:
-                        raise RuntimeError((root / "daemon.log").read_text())
+                        raise RuntimeError(
+                            (root / "daemon.log").read_text(encoding="utf-8", errors="replace")
+                        )
                     try:
                         command("status")
                         return child
@@ -190,13 +203,7 @@ def smoke(wheel: Path, binary: Path | None = None):
             shutil.copy(REPO / name, fixture / name)
         shutil.copytree(REPO / "src", fixture / "src", ignore=shutil.ignore_patterns("__pycache__"))
         project = fixture / "pyproject.toml"
-        original = project.read_text()
-        import tomllib
-
-        version = tomllib.loads(original)["project"]["version"]
-        project.write_text(
-            original.replace(f'version = "{version}"', 'version = "0.1.0+native"', 1)
-        )
+        version = set_fixture_version(project, "0.1.0+native")
         run([uv, "build", "--wheel", "--out-dir", str(root / "next")], cwd=fixture)
         candidate = next((root / "next").glob("*.whl"))
         command("update", "--from", str(candidate))
@@ -209,14 +216,12 @@ def smoke(wheel: Path, binary: Path | None = None):
         )
 
         # A package that installs successfully but fails its SQL health probe.
-        project.write_text(
-            original.replace(f'version = "{version}"', 'version = "0.1.0+broken"', 1)
-        )
+        set_fixture_version(project, "0.1.0+broken")
         migrations = fixture / "src/acp_gateway/storage/migrations"
         next_version = (
             max(int(path.name.split("_", 1)[0]) for path in migrations.glob("[0-9]*.sql")) + 1
         )
-        (migrations / f"{next_version:04d}_broken.sql").write_text("INVALID SQL;")
+        (migrations / f"{next_version:04d}_broken.sql").write_text("INVALID SQL;", encoding="utf-8")
         run([uv, "build", "--wheel", "--out-dir", str(root / "broken")], cwd=fixture)
         command("update", "--from", str(next((root / "broken").glob("*.whl"))), ok=False)
         require(
