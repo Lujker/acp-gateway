@@ -604,7 +604,9 @@ def maintenance(args) -> int:
     if args.command == "update" and args.constraints:
         if not args.source or not args.constraints.is_file():
             raise ValueError("--constraints requires --from and an existing requirements file")
-        command += ["--constraints", str(args.constraints.resolve())]
+        # uv before 0.13 splits a quoted constraint path on spaces. Keep
+        # --constraints a normal local path until this final uv invocation.
+        command += ["--constraints", args.constraints.resolve().as_uri()]
     if args.dry_run:
         # Do not print a source URL, which could contain credentials.
         print(

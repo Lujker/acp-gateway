@@ -243,3 +243,18 @@ def test_stable_update_refuses_file_install_and_conflicting_selector(uv_tool, mo
     assert "registry installation" in capsys.readouterr().err
     with pytest.raises(SystemExit):
         main(["update", "--stable", "--version", "0.2.0"])
+
+
+def test_update_passes_the_complete_lock_path_to_uv(uv_tool, monkeypatch):
+    folder = uv_tool / "User name #100% & data"
+    folder.mkdir()
+    lock = folder / "requirements.lock.txt"
+    lock.write_text("example==1.0\n")
+    wheel = folder / "acp_gateway-0.2.8-py3-none-any.whl"
+    wheel.touch()
+    calls = []
+    monkeypatch.setattr(installation, "_handoff", lambda args, argv, fd: calls.append(argv))
+    assert main(["update", "--from", str(wheel), "--constraints", str(lock)]) == 0
+    [argv] = calls
+    assert "acp-gateway @ " + wheel.resolve().as_uri() in argv
+    assert argv[argv.index("--constraints") + 1] == lock.resolve().as_uri()

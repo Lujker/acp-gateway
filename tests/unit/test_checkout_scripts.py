@@ -207,3 +207,15 @@ else:
     assert len(records) == 5
     assert all(args[args.index("--from") + 1] == str(repo) for args in records[3:])
     assert not (tmp_path / "SHOULD_NOT_EXIST").exists()
+
+
+def test_checkout_passes_the_complete_lock_path_to_uv(harness, monkeypatch, tmp_path):
+    parent = tmp_path / "User name #100% & data"
+    parent.mkdir()
+    monkeypatch.setattr(checkout.tempfile, "tempdir", str(parent))
+    _, calls, _ = harness
+    assert checkout.main(["install"]) == 0
+    lock = Path(next(args[-1] for args in calls if "--output-file" in args))
+    assert lock.is_relative_to(parent)
+    install = next(args for args in calls if args[1:3] == ["tool", "install"])
+    assert install[install.index("--constraints") + 1] == lock.resolve().as_uri()

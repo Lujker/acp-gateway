@@ -38,7 +38,12 @@ if (Test-Path -LiteralPath $entry) {
     }
 } else {
     $arguments = @('tool', 'install', '--python', '3.12', $From)
-    if (Test-Path -LiteralPath $constraints) { $arguments += @('--constraints', $constraints) }
+    if (Test-Path -LiteralPath $constraints) {
+        # uv before 0.13 splits even quoted constraint paths at spaces.
+        # Protect literal percent escapes in the directory name as well.
+        $lockUri = [Uri]::new($constraints.Replace('%', '%25')).AbsoluteUri
+        $arguments += @('--constraints', $lockUri)
+    }
     Invoke-Checked $uv $arguments
 }
 $setup = @('setup')

@@ -51,7 +51,10 @@ if [ -x "$task_bin_dir/acpgw" ]; then
         task_update --from "$task_source"
     fi
 elif [ -f "$task_bundle_dir/requirements.lock.txt" ]; then
-    uv tool install --force --python 3.12 --constraints "$task_bundle_dir/requirements.lock.txt" "$task_source"
+    # Older uv versions split even quoted constraint paths at spaces. Only
+    # redirect this command so interactive setup still reads the terminal.
+    uv tool install --force --python 3.12 --constraints - "$task_source" \
+        < "$task_bundle_dir/requirements.lock.txt"
 else
     uv tool install --force --python 3.12 "$task_source"
 fi

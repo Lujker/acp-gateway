@@ -148,8 +148,9 @@ def main(argv: list[str] | None = None) -> int:
                         "install",
                         "--python",
                         "3.12",
+                        # Older uv splits even a single quoted constraint path on spaces.
                         "--constraints",
-                        constraints,
+                        constraints.resolve().as_uri(),
                         ROOT,
                         "--refresh-package",
                         "acp-gateway",
