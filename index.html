@@ -168,6 +168,7 @@
     details[open] summary::after { content: "−" }
     summary:hover { color: var(--mint) }
     details p { padding-bottom: 19px }
+    details code { overflow-wrap: anywhere }
     .faq details:first-child summary { padding-top: 0 }
     footer { border-top: 1px solid var(--line); padding: 32px 0 42px; font-size: .92rem }
     footer .inline { flex-wrap: wrap; gap: 16px 24px }
@@ -431,7 +432,7 @@
         <div class="kicker" data-ru="Первая установка">Quick start</div>
         <h2 id="setup-heading" data-ru="Подключите первый компьютер">Connect your first computer</h2>
         <p data-ru="Начните с одного владельца, сервера Ubuntu и ПК с Windows и Hermes Desktop. Для этого примера понадобится личный бот Telegram.">Start with one owner, an Ubuntu server and a Windows PC running Hermes Desktop. You’ll also need your own Telegram bot.</p>
-        <a href="https://github.com/Lujker/acp-gateway/blob/ff3504425ccbd47380688a5c5dd8471428f52c5d/docs/setup/self-install-pypi.ru.md" data-ru="Пошаговая инструкция →">Full walkthrough in Russian →</a>
+        <a href="https://github.com/Lujker/acp-gateway/blob/ee0f6bd4aec3ff99846c0b63e6172ad8809fa1f8/docs/setup/self-install-pypi.ru.md" data-ru="Пошаговая инструкция →">Full walkthrough in Russian →</a>
       </div>
       <ol class="steps" role="list">
         <li class="step">
@@ -477,6 +478,10 @@ uv tool update-shell</code></pre>
         <details>
           <summary data-ru="Кто видит сообщения и даёт разрешения?">Who sees messages and approves requests?</summary>
           <p><span data-ru="Шлюз рассчитан на одного владельца. Сообщения проходят через Telegram и ваш диспетчер. Агент может обращаться к внешней модели. Не отправляйте секреты в чат. Подтверждения доступны в Telegram и CLI. В MCP таких кнопок нет.">The gateway is for one owner. Messages pass through Telegram and your dispatcher. An agent may use a remote model. Keep secrets out of chat. Human approvals are available through Telegram and the CLI. MCP has no approval controls.</span></p>
+        </details>
+        <details id="domain">
+          <summary data-ru="Можно указать домен вместо IP-адреса?">Can I use a domain instead of an IP address?</summary>
+          <p><span data-ru="Да. Настройте DNS и сертификат для домена диспетчера. На ПК в ">Yes. Set up DNS and a certificate for the dispatcher domain. On the PC, run </span><code>acpgw connect</code><span data-ru=" укажите свой домен, например "> and enter your domain, such as </span><code>gw.example.net</code><span data-ru=". Для нестандартного пути введите полный адрес, например ">. For a custom path, enter the full address, such as </span><code>wss://gw.example.net/acpgw/connect</code><span data-ru=". Добавлять ">. Leave off </span><code>/pair</code><span data-ru=" в конце не нужно."> at the end.</span></p>
         </details>
         <details>
           <summary data-ru="Нужно ли открывать порт на компьютере?">Does the PC need an open inbound port?</summary>
