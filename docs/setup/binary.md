@@ -10,13 +10,29 @@ Build on the target OS and architecture with Python 3.12 and uv:
 ```bash
 uv sync --frozen --group build
 uv run --frozen --group build python scripts/build_binary.py
+uv run --frozen python scripts/smoke_frozen_shell.py dist/acpgw-linux-x86_64/acpgw
 uv run --frozen python scripts/smoke_binary.py dist/acpgw-linux-x86_64/acpgw
 # With a working Linux Docker engine, repeat the full smoke without host Python:
 uv run --frozen python scripts/smoke_binary.py dist/acpgw-linux-x86_64/acpgw --container-image ubuntu:22.04
 ```
 
+For a local Windows x86_64 build, run the first two commands in PowerShell,
+then check the executable with this command.
+
+```powershell
+uv run --frozen python scripts/smoke_frozen_shell.py dist/acpgw-windows-x86_64/acpgw.exe
+```
+
+This short Linux/Windows check uses a temporary working directory and fixed
+commands. It validates the binary version, filtered environment, Unicode, stderr,
+exit codes, cancellation and cleanup. It needs no running gateway or account.
+The source-side client starts the packaged workers directly. The longer
+`smoke_binary.py` scenario above targets Linux.
+
 The output is a single `acpgw` executable with an embedded Python runtime,
-application dependencies and SQL migrations. It does not contain the
+application dependencies and SQL migrations. Packaging checks every migration
+and the four helper files, and rejects installer records such as local checkout
+URLs. `acpgw version --json` reports `binary` and `file`. The archive excludes the
 checkout's config, credentials, pins or database. `dist/` also contains a
 versioned `.tar.gz`, SHA-256 checksum and build metadata (Python, architecture,
 libc and lockfile hash). Rebuilds use the locked dependency versions; byte-for-byte
@@ -26,9 +42,10 @@ Download or copy the archive and checksum for your architecture into the
 same directory. Verify and install:
 
 ```bash
-sha256sum -c acpgw-0.1.0-linux-x86_64.tar.gz.sha256
+archive=acpgw-0.2.8-linux-x86_64.tar.gz  # use your build's actual version
+sha256sum -c "$archive.sha256"
 mkdir -p unpacked
-tar -xzf acpgw-0.1.0-linux-x86_64.tar.gz -C unpacked
+tar -xzf "$archive" -C unpacked
 mkdir -p ~/.local/bin
 install -m 755 unpacked/acpgw ~/.local/bin/acpgw
 acpgw --help
@@ -56,9 +73,8 @@ The automated smoke uses an empty working directory, a PATH containing no
 Python, private temporary config/data, and the recorded ACP mock. It checks
 help/version, all command families, setup preservation, migrations, API/SSE,
 MCP tools, agent prompts, human approvals, cancellation, persistence and
-frozen service installation. A real Windows reboot and native Windows binary
-are separate milestones; this Linux executable does not implement Windows
-service control.
+frozen service installation. Windows reboot and native service behavior require
+separate testing.
 
 The container smoke mounts only the executable and private temporary test
 files, uses the current user's uid/gid and Linux host networking for the mock
@@ -79,7 +95,8 @@ files from `dist/` before publishing:
 
 The archive version comes from the package; ensure it matches the release
 tag. This route needs no Actions run. Releases and uploads are manual;
-the workflow does not publish or change releases. If you choose to run the
+the workflow does not attach these archives to GitHub Releases. Its optional
+image and PyPI publication inputs are independent of binary distribution. If you choose to run the
 manual workflow instead, download its artifact ZIP, extract it, and attach
 the same three files to your release. CI artifacts are temporary downloads;
 release assets are the distribution route for a published version.
@@ -100,4 +117,4 @@ recovery, rollback and uninstall; the frozen binary check covers version, setup
 and configuration validation. It does not claim the full Linux ACP smoke,
 native service integration, OS reboot, Gatekeeper signing or Windows signing.
 Native service adapters are tracked separately in P3.2/P4.6. For routine install
-and update commands, prefer the [uv release bundle](distribution.md).
+and update commands, see the [distribution guide](https://github.com/Lujker/acp-gateway/blob/main/docs/setup/distribution.md).

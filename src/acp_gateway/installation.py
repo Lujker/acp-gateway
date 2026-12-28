@@ -61,17 +61,17 @@ def _source() -> str:
 
 
 def installation_info() -> dict:
-    manager = "unmanaged"
     if getattr(sys, "frozen", False):
-        manager = "binary"
-    else:
-        executable = shutil.which("uv")
-        if executable:
-            try:
-                if Path(sys.prefix).resolve() == _tool_directory(executable) / PACKAGE:
-                    manager = "uv"
-            except ValueError:
-                pass
+        # The builder's Python environment is unrelated to the standalone file.
+        return {"version": __version__, "manager": "binary", "source": "file"}
+    manager = "unmanaged"
+    executable = shutil.which("uv")
+    if executable:
+        try:
+            if Path(sys.prefix).resolve() == _tool_directory(executable) / PACKAGE:
+                manager = "uv"
+        except ValueError:
+            pass
     return {"version": __version__, "manager": manager, "source": _source()}
 
 

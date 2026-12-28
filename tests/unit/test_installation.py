@@ -22,6 +22,18 @@ def uv_tool(monkeypatch, tmp_path):
     return tmp_path
 
 
+def test_binary_reports_its_own_source_without_inspecting_build_machine(monkeypatch, capsys):
+    monkeypatch.setattr(installation.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(installation.shutil, "which", lambda *_: pytest.fail("looked up uv"))
+    monkeypatch.setattr(installation, "_source", lambda: pytest.fail("read build metadata"))
+    assert main(["version", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "version": installation.__version__,
+        "manager": "binary",
+        "source": "file",
+    }
+
+
 def test_version_without_configuration(monkeypatch, capsys):
     monkeypatch.setattr(
         installation,

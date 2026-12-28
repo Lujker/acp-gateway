@@ -1,20 +1,59 @@
 """Build a native executable and versioned archive from the locked environment."""
 
-import hashlib
 import json
 import os
 import platform
 import subprocess
 import sys
 import tarfile
-from pathlib import Path
+from collections.abc import Iterable
+from pathlib import Path, PurePosixPath
 
 from acp_gateway import __version__
+from build_release import checksum
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+HELPERS = (
+    "acp_gateway/adapters/_wsl_runner.py",
+    "acp_gateway/connectors/_discovery_probe.py",
+    "acp_gateway/connectors/_shell_worker.py",
+    "acp_gateway/connectors/_windows_shell_job.py",
+)
+
+
+def build_record(name: str) -> bool:
+    """Strip installer-specific records, including local checkout URLs and cache paths."""
+    path = PurePosixPath(name.replace("\\", "/"))
+    return path.parent.name.endswith(".dist-info") and path.name in {
+        "direct_url.json",
+        "uv_cache.json",
+        "RECORD",
+        "INSTALLER",
+        "REQUESTED",
+    }
+
+
+def check_entries(entries: Iterable[str]) -> None:
+    names = {name.replace("\\", "/") for name in entries}
+    if any(map(build_record, names)):
+        raise ValueError("Build-host metadata in executable")
+    source = ROOT / "src"
+    migrations = (source / "acp_gateway/storage/migrations").glob("*.sql")
+    required = {path.relative_to(source).as_posix() for path in migrations}
+    if not required:
+        raise ValueError("Source migrations missing")
+    required.update(HELPERS)
+    required.add(f"acp_gateway-{__version__}.dist-info/METADATA")
+    if missing := sorted(required - names):
+        raise ValueError("Executable missing required data: " + ", ".join(missing))
+
+
 def main() -> None:
+    # Only the optional locked build group needs PyInstaller.
+    from PyInstaller.archive.readers import CArchiveReader
+
     if sys.platform not in {"linux", "darwin", "win32"}:
         raise SystemExit("Supported build systems: Linux, macOS, Windows.")
     machine = {"AMD64": "x86_64", "arm64": "aarch64"}.get(platform.machine(), platform.machine())
@@ -32,49 +71,15 @@ def main() -> None:
         "PyInstaller",
         "--noconfirm",
         "--clean",
-        "--onefile",
-        "--name",
-        "acpgw",
         "--distpath",
         str(output),
         "--workpath",
         str(work),
-        "--specpath",
-        str(work),
-        "--copy-metadata",
-        "acp-gateway",
-        "--copy-metadata",
-        "agent-client-protocol",
-        "--copy-metadata",
-        "mcp",
-        "--collect-data",
-        "acp_gateway",
-        "--add-data",
-        str(ROOT / "src/acp_gateway/connectors/_discovery_probe.py")
-        + os.pathsep
-        + "acp_gateway/connectors",
-        "--add-data",
-        str(ROOT / "src/acp_gateway/connectors/_shell_worker.py")
-        + os.pathsep
-        + "acp_gateway/connectors",
-        "--add-data",
-        str(ROOT / "src/acp_gateway/connectors/_windows_shell_job.py")
-        + os.pathsep
-        + "acp_gateway/connectors",
-        "--add-data",
-        str(ROOT / "src/acp_gateway/adapters/_wsl_runner.py") + os.pathsep + "acp_gateway/adapters",
-        "--collect-submodules",
-        "acp_gateway",
-        "--collect-submodules",
-        "uvicorn",
-        "--collect-submodules",
-        "websockets",
-        "--collect-submodules",
-        "anyio",
-        str(ROOT / "scripts" / "binary_entry.py"),
+        str(ROOT / "scripts/acpgw.spec"),
     ]
     env = dict(os.environ, PYINSTALLER_CONFIG_DIR=str(work / "cache"))
     subprocess.run(command, cwd=ROOT, env=env, check=True)  # noqa: S603
+    check_entries(CArchiveReader(str(output / executable)).toc)
     archive = ROOT / "dist" / f"acpgw-{__version__}-{system}-{machine}.tar.gz"
     with tarfile.open(archive, "w:gz") as bundle:
         for path, name in (
@@ -83,9 +88,8 @@ def main() -> None:
             (ROOT / "docs/setup/binary.md", "INSTALL.md"),
         ):
             bundle.add(path, arcname=name)
-    checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix(archive.suffix + ".sha256").write_text(
-        f"{checksum}  {archive.name}\n", encoding="utf-8"
+        f"{checksum(archive)}  {archive.name}\n", encoding="utf-8"
     )
     archive.with_suffix(archive.suffix + ".build.json").write_text(
         json.dumps(
@@ -95,7 +99,7 @@ def main() -> None:
                 "system": system,
                 "python": platform.python_version(),
                 "libc": platform.libc_ver(),
-                "lock_sha256": hashlib.sha256((ROOT / "uv.lock").read_bytes()).hexdigest(),
+                "lock_sha256": checksum(ROOT / "uv.lock"),
             },
             indent=2,
         )
