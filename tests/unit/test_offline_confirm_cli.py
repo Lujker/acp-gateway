@@ -101,6 +101,7 @@ async def test_exact_fresh_local_answer_only(monkeypatch, answer, capsys):
                 "computer": "target",
                 "state": "succeeded",
                 "action": "agent-check",
+                "updated_at": 1_798_588_800,
                 "result": {"endpoint": "reachable", "model": "unverified"},
             }
 

@@ -141,12 +141,23 @@ def test_agent_cli_labels_the_endpoint_and_never_promises_a_model(tmp_path, caps
         out = capsys.readouterr().out
         assert "offline agent run" in out
         assert main([*args, "show", job, "--json"]) == 0
-        assert json.loads(capsys.readouterr().out)["result"]["model"] == "unverified"
+        saved = json.loads(capsys.readouterr().out)
+        assert saved["result"]["model"] == "unverified"
         assert server.log == ["initialize"]
         assert main([*args, "cancel", job]) == 2
         capsys.readouterr()
         assert main([*args, "prepare", "../invalid"]) == 1
         assert "invalid" not in capsys.readouterr().err
+
+    # The agent is now offline. Both commands read the saved observation.
+    for command in (["show", job], ["list"]):
+        assert main([*args, *command]) == 0
+        text = capsys.readouterr().out
+        assert "source clock" in text and "Endpoint was reachable." in text
+        assert "unverified" in text and job in text
+    assert main([*args, "show", job, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == saved
+    assert server.log == ["initialize"]
 
 
 async def test_missing_hermes_ping_reply_is_unavailable_not_incompatible(

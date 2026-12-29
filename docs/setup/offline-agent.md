@@ -100,6 +100,12 @@ The permitted range is 1 to 900 seconds, capped by the remaining grant.
 After a profile, key or Hermes process change, cancel the old ID and
 prepare a new one. You can still look up a recorded outcome locally by ID.
 
+For a saved outcome, `Last update` shows when the computer running the
+check last updated the record, in UTC (`updated_at` in JSON). For example,
+`Endpoint was reachable` means the agent answered at that check. The agent
+may have since disconnected. `show` and `list` read the saved status without
+querying the agent or model. Use a new ID for a fresh check.
+
 ## 3. Let home read one result
 
 Both of your computers must already be enrolled. Follow the

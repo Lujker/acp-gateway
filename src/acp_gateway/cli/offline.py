@@ -1,7 +1,7 @@
 """Owner CLI. Local by default, direct LAN access only via share and remote."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from acp_gateway.cli.console import print_line
 
@@ -109,7 +109,9 @@ def _add_contact(sub, *, agent):
 
 
 def _stamp(t):
-    return datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
+    # The wire allows years beyond the Windows C runtime's timestamp range.
+    instant = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=t)
+    return instant.isoformat(timespec="seconds")
 
 
 def _print_task(task, *, remote=False):
@@ -118,9 +120,12 @@ def _print_task(task, *, remote=False):
         print_line(f"{task['task_id']}  {task['computer']}  {task['action']}  {state}")
         print_line("Local confirmation requested. Use show for this ID to check the outcome.")
         return
-    if task["action"] == "agent-check":
-        label = f"  {task['agent']}" if "agent" in task else ""
-        print_line(f"{task['task_id']}  {task['computer']}  agent-check{label}  {state}")
+    agent = task["action"] == "agent-check"
+    label = f"  {task['agent']}" if agent and not remote and "agent" in task else ""
+    print_line(f"{task['task_id']}  {task['computer']}  {task['action']}{label}  {state}")
+    if state not in {"prepared", "queued"}:
+        print_line(f"Last update {_stamp(task['updated_at'])} (source clock).")
+    if agent:
         if state == "prepared":
             print_line(f"Start before {_stamp(task['expires_at'])}.")
             if not remote:
@@ -130,9 +135,14 @@ def _print_task(task, *, remote=False):
         elif state == "unknown":
             print_line("Outcome unknown. This ID cannot run again.")
         elif outcome := task.get("result"):
-            print_line(f"Endpoint {outcome['endpoint']}. Model availability unverified.")
+            endpoint = outcome["endpoint"]
+            detail = (
+                "Authentication was required (auth-required)."
+                if endpoint == "auth-required"
+                else f"Endpoint was {endpoint}."
+            )
+            print_line(f"{detail} Model availability unverified.")
         return
-    print_line(f"{task['task_id']}  {task['computer']}  test-report  {state}")
     if state == "prepared" and remote:
         print_line(f"Prepared on the other computer. Start before {_stamp(task['expires_at'])}.")
     elif state == "prepared":

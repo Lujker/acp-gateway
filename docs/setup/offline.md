@@ -91,6 +91,10 @@ failed. Running the same ID again returns its saved outcome. Use `list` to
 find a forgotten ID and `results` to read retained outcomes including
 uncertain ones. Both operations are local.
 
+For saved outcomes, `Last update` is the record's update time in UTC on
+the computer that owns the task (`updated_at` in JSON). The tests may
+have run earlier. Reading the same ID leaves this time unchanged.
+
 ## How expiry works
 
 When a journal exists, `remaining_seconds` in `offline status --json`
