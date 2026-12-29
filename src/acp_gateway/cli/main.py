@@ -41,6 +41,9 @@ def _build_parser() -> argparse.ArgumentParser:
         title="commands", dest="command", metavar="COMMAND", required=True
     )
 
+    from acp_gateway.cli.mesh import add_commands as add_mesh
+
+    add_mesh(commands)
     addresses = commands.add_parser(
         "addresses", help="show the configured WSS and computer names offline"
     )
@@ -777,6 +780,10 @@ def _run_configured(args) -> int:
     if args.command == "config" and args.config_command == "check":
         return _cmd_config_check(cfg)
     try:
+        if args.command == "mesh":
+            from acp_gateway.cli.mesh import run
+
+            return run(cfg, args)
         if args.command == "addresses":
             from acp_gateway.cli.addresses import show_addresses
 

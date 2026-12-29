@@ -31,6 +31,7 @@ from pydantic_settings import (
 )
 
 from acp_gateway import paths
+from acp_gateway.connectors.mesh_config import MeshSettings
 from acp_gateway.log import register_secret
 
 CONFIG_PATH_ENV = "ACPGW_CONFIG"
@@ -97,6 +98,7 @@ class WebSettings(_Section):
 
 
 class ConnectorSettings(_Section):
+    mesh: MeshSettings | None = None
     enabled: bool = False
     remote_profiles: bool = False
     profile_operation: str | None = None

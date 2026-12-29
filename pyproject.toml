@@ -20,6 +20,7 @@ classifiers = [
 dependencies = [
     "agent-client-protocol[http]>=0.12",
     "aiogram>=3.22,<4",
+    "cryptography>=44",
     "fastapi>=0.115",
     "filelock>=3.16",
     "httpx>=0.28",
@@ -101,7 +102,6 @@ build = [
     "pyinstaller>=6.16,<7",
 ]
 dev = [
-    "cryptography>=44",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
     "ruff>=0.9",

@@ -16,6 +16,7 @@ dependencies = [
     { name = "agent-client-protocol", extra = ["http"] },
     { name = "aiogram" },
     { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "filelock" },
     { name = "httpx" },
@@ -38,7 +39,6 @@ build = [
     { name = "pyinstaller" },
 ]
 dev = [
-    { name = "cryptography" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
@@ -49,6 +49,7 @@ requires-dist = [
     { name = "agent-client-protocol", extras = ["http"], specifier = ">=0.12" },
     { name = "aiogram", specifier = ">=3.22,<4" },
     { name = "colorama", marker = "sys_platform == 'win32'", specifier = ">=0.4.6" },
+    { name = "cryptography", specifier = ">=44" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "filelock", specifier = ">=3.16" },
     { name = "httpx", specifier = ">=0.28" },
@@ -69,7 +70,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 build = [{ name = "pyinstaller", specifier = ">=6.16,<7" }]
 dev = [
-    { name = "cryptography", specifier = ">=44" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.25" },
     { name = "ruff", specifier = ">=0.9" },
