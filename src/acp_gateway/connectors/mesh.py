@@ -70,6 +70,9 @@ async def _pump(incoming, outgoing):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        # Signal loss to the WSS endpoint immediately, before it waits for a ping.
+        local_writer.close()
+        remote_writer.close()
 
 
 class MeshNetwork:

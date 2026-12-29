@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
+from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.server import serve
 from websockets.datastructures import MultipleValuesError
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
@@ -26,6 +27,9 @@ from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidSta
 from acp_gateway.agents.errors import AgentError, AgentUnavailable, TLSFingerprintMismatch
 from acp_gateway.agents.tls import fingerprint_of, pin_certificate
 from acp_gateway.agents.transport import _NoRedirectConnect
+from acp_gateway.connectors.addresses import public_endpoint
+from acp_gateway.connectors.mesh import MeshNetwork, MeshRefused
+from acp_gateway.connectors.mesh_report import ReportedRoute
 from acp_gateway.connectors.protocol import (
     MAX_DATA_BYTES,
     AgentManifest,
@@ -52,6 +56,10 @@ class ConnectorUnavailable(ValueError):
 
     # True when a registered connection ended (not a failed attempt).
     established = False
+
+
+class _EndpointUnreachable(ConnectorUnavailable):
+    """Only transport unavailability before registration admits another route."""
 
 
 class ConnectorAccessError(ValueError):
@@ -92,6 +100,9 @@ class ControlDispatcher:
         self.max_connections = max_connections
         self.on_registration = None
         self.active: dict[str, Registration] = {}
+        # An enrolled connector reports its own path. Never use these labels for
+        # forwarding, authorization or determining the target computer.
+        self._paths: dict[str, ReportedRoute] = {}
         # Streams of a dropped connection, waiting for the same computer to return.
         self.parked: dict[str, StreamParking] = {}
         self._closing: set[asyncio.Task] = set()
@@ -107,6 +118,12 @@ class ControlDispatcher:
                 and registration.relay.ready.is_set()
                 and not registration.relay.closed.is_set()
             )
+            computer = row["computer_id"]
+            route = self._paths.get(computer)
+            row["route"] = route.export() if route and row["enabled"] else None
+            row["parked_streams"] = len(self.parked.get(computer, ()))
+            latency = getattr(registration.connection, "latency", 0) if row["connected"] else 0
+            row["latency_ms"] = max(1, round(latency * 1000)) if latency else None
             row["active_streams"] = len(registration.relay.streams) if row["connected"] else 0
             row["update_inventory"] = bool(row["connected"] and registration.relay.update_inventory)
             row["agent_discovery"] = bool(row["connected"] and registration.relay.agent_discovery)
@@ -156,6 +173,7 @@ class ControlDispatcher:
         self._drop_parked(registration.computer_id)
 
     def _access_changed(self, computer_id):
+        self._paths.pop(computer_id, None)
         self._drop_parked(computer_id)
         registration = self.active.get(computer_id)
         if registration is not None and not registration.relay.closed.is_set():
@@ -293,6 +311,7 @@ class ControlDispatcher:
         try:
             identity = request.headers.get("X-ACP-Computer", "")
             authorization = request.headers.get("Authorization", "")
+            report = request.headers.get("X-ACP-Route")
             update_inventory = request.headers.get("X-ACP-Update-Inventory") == "1"
             agent_profiles = request.headers.get("X-ACP-Agent-Profiles") == "1"
             agent_discovery = agent_profiles and request.headers.get("X-ACP-Agent-Discovery") == "1"
@@ -316,6 +335,10 @@ class ControlDispatcher:
         if generation is None:
             if self.registry.migration_required(identity, authorization[7:]):
                 return connection.respond(412, "migration-required; run acpgw connect\n")
+            return connection.respond(401, "Unauthorized\n")
+        try:
+            connection.reported_route = ReportedRoute.parse(identity, report)
+        except ValueError:
             return connection.respond(401, "Unauthorized\n")
         connection.computer_grant = (identity, generation)
         connection.update_inventory = update_inventory
@@ -388,6 +411,11 @@ class ControlDispatcher:
             self.registry.connection_opened(
                 identity, registration.connection_id, [agent.alias for agent in frame.agents]
             )
+            route = getattr(connection, "reported_route", None)
+            if route is None:
+                self._paths.pop(identity, None)
+            else:
+                self._paths[identity] = route
             if self.on_registration is not None:
                 await self.on_registration(registration)
             watcher = asyncio.create_task(self._watch_grant(registration))
@@ -533,6 +561,31 @@ def normalize_pin(value: str) -> str:
     return ":".join(hex_digits[i : i + 2] for i in range(0, 64, 2))
 
 
+def _pinned_client(expected: str):
+    class PinnedClient(ClientConnection):
+        async def handshake(self, *args, **kwargs):
+            # A pinned certificate may itself be a CA. Check the precise leaf on
+            # this socket before sending the Authorization header, not just HELLO.
+            peer = self.transport.get_extra_info("ssl_object")
+            der = peer.getpeercert(binary_form=True) if peer else None
+            if not der or fingerprint_of(der) != expected:
+                raise TLSFingerprintMismatch("dispatcher changed its TLS certificate")
+            await super().handshake(*args, **kwargs)
+
+    return PinnedClient
+
+
+@dataclass(frozen=True)
+class _RelayDial:
+    mesh: MeshNetwork
+    path: tuple[str, ...]
+    unavailable: int
+    stack: contextlib.AsyncExitStack
+
+    def socket(self):
+        return self.mesh.socket(self.path)
+
+
 async def connect_control(
     url: str,
     *,
@@ -547,8 +600,10 @@ async def connect_control(
     shell_operations=False,
     runtime_inventory=False,
     runtime_diagnostics=False,
+    _dial: _RelayDial | None = None,
 ):
     parts = validate_url(url)
+    route = f"{_dial.unavailable};{','.join(_dial.path)}" if _dial else f"0;{hello.computer_id}"
     if fingerprint is not None and parts.scheme != "wss":
         raise ValueError("a TLS fingerprint requires a wss:// dispatcher URL")
     fingerprint = normalize_pin(fingerprint) if fingerprint is not None else None
@@ -557,20 +612,30 @@ async def connect_control(
     try:
         if parts.scheme == "wss":
             if fingerprint is not None:
-                pin = await pin_certificate(
-                    parts.hostname,
-                    parts.port or 443,
-                    configured=fingerprint,
-                    pin_file=Path("unused-pin"),
-                )
+                async with _dial.socket() if _dial else contextlib.nullcontext() as probe:
+                    pin = await pin_certificate(
+                        parts.hostname,
+                        parts.port or 443,
+                        configured=fingerprint,
+                        pin_file=Path("unused-pin"),
+                        sock=probe,
+                    )
                 tls = pin.context
             else:
                 tls = ssl.create_default_context()
+        options = {}
+        if _dial:
+            options["sock"] = await _dial.stack.enter_async_context(_dial.socket())
+            options["server_hostname"] = parts.hostname
+        if pin:
+            options["create_connection"] = _pinned_client(pin.fingerprint)
         connection = await _NoRedirectConnect(
             url,
+            **options,
             additional_headers={
                 "Authorization": f"Bearer {credential}",
                 "X-ACP-Computer": hello.computer_id,
+                "X-ACP-Route": route,
                 **({"X-ACP-Update-Inventory": "1"} if update_inventory else {}),
                 **({"X-ACP-Update-Operations": "1"} if update_operations else {}),
                 **({"X-ACP-Agent-Profiles": "1"} if agent_profiles else {}),
@@ -599,23 +664,24 @@ async def connect_control(
             ) from None
         error = ConnectorAccessError if exc.response.status_code < 500 else ConnectorUnavailable
         raise error("cannot connect to dispatcher: verify endpoint and computer access") from None
-    except (TLSFingerprintMismatch, ssl.SSLCertVerificationError):
+    except (TLSFingerprintMismatch, ssl.SSLError):
         raise ConnectorAccessError(
             "cannot connect to dispatcher: verify TLS pin or certificate trust"
         ) from None
-    except (AgentError, OSError, TimeoutError, InvalidHandshake):
-        raise ConnectorUnavailable(
+    except (AgentError, OSError, TimeoutError, InvalidHandshake) as exc:
+        # A pin probe wraps its socket errors in AgentUnavailable. Only a
+        # connection problem can try another path. Never fail over on an
+        # HTTP refusal, bad TLS identity, redirect or protocol error.
+        reason = exc.__cause__ if isinstance(exc, AgentError) else exc
+        if isinstance(reason, ssl.SSLError):
+            raise ConnectorAccessError("dispatcher TLS verification failed") from None
+        failure = _EndpointUnreachable if isinstance(reason, OSError) else ConnectorUnavailable
+        raise failure(
             "cannot connect to dispatcher: verify TLS pin, reachability and computer access"
             if parts.scheme == "wss"
             else "cannot connect to dispatcher: verify reachability and computer access"
         ) from None
     try:
-        if pin is not None:
-            der = connection.transport.get_extra_info("ssl_object").getpeercert(binary_form=True)
-            if fingerprint_of(der) != pin.fingerprint:
-                raise ConnectorAccessError(
-                    "dispatcher TLS certificate changed between probe and connect"
-                )
         await connection.send(encode_frame(hello))
         welcome = decode_frame(await asyncio.wait_for(connection.recv(), timeout=5))
         if not isinstance(welcome, Welcome):
@@ -666,6 +732,7 @@ async def run_connector(
     profiles_handler=None,
     shell_handler=None,
     runtime_handler=None,
+    mesh: MeshNetwork | None = None,
 ):
     delays = (1, 2, 5, 10, 30)
     attempt = 0
@@ -676,6 +743,7 @@ async def run_connector(
             try:
                 await _run_connection(
                     url,
+                    mesh=mesh,
                     credential=credential,
                     hello=hello() if callable(hello) else hello,
                     fingerprint=fingerprint,
@@ -704,9 +772,37 @@ async def run_connector(
         parking.close_all()
 
 
-async def _run_connection(
+async def _run_connection(url, *, mesh=None, **options):
+    if mesh is None:
+        return await _serve_connection(url, **options)
+    if (
+        mesh.node != options["hello"].computer_id
+        or not url.startswith("wss://")
+        or public_endpoint(url, "/connect") != mesh.url
+    ):
+        raise ConnectorAccessError("mesh identity or dispatcher URL changed")
+    for index, path in enumerate(((mesh.node,), *mesh.routes)):
+        async with contextlib.AsyncExitStack() as stack:
+            dial = _RelayDial(mesh, path, index, stack) if index else None
+            try:
+                return await _serve_connection(url, mesh=mesh, dial=dial, **options)
+            except MeshRefused as exc:
+                raise ConnectorAccessError(str(exc)) from None
+            except _EndpointUnreachable:
+                if index == len(mesh.routes):
+                    raise ConnectorUnavailable(
+                        "all configured dispatcher paths unavailable"
+                    ) from None
+                get_logger(__name__).info(
+                    "dispatcher path unavailable", computer_id=mesh.node, via=path[1:]
+                )
+
+
+async def _serve_connection(
     url,
     *,
+    mesh=None,
+    dial=None,
     credential,
     hello,
     fingerprint,
@@ -720,6 +816,7 @@ async def _run_connection(
 ):
     connection, welcome = await connect_control(
         url,
+        _dial=dial,
         credential=credential,
         hello=hello,
         fingerprint=fingerprint,
@@ -741,7 +838,10 @@ async def _run_connection(
             parking.close_all()
     try:
         get_logger(__name__).info(
-            "computer connected", computer_id=hello.computer_id, epoch=str(welcome.connection_id)
+            "computer connected",
+            computer_id=hello.computer_id,
+            epoch=str(welcome.connection_id),
+            via=dial.path[1:] if dial else (),
         )
         if local_factory is None:
 
@@ -769,7 +869,8 @@ async def _run_connection(
             parking=parking if stream_resume else None,
             on_park=parking.park if stream_resume else None,
         )
-        await peer.run()
+        async with mesh.forwarding() if mesh else contextlib.nullcontext():
+            await peer.run()
     except ProtocolError:
         raise ConnectorAccessError("dispatcher protocol rejected; correct configuration") from None
     except (ConnectionClosed, ConnectionError, TimeoutError):

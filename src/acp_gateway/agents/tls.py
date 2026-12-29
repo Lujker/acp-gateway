@@ -40,14 +40,15 @@ def normalize_fingerprint(value: str) -> str | None:
     return ":".join(hex_digits[i : i + 2] for i in range(0, 64, 2))
 
 
-async def fetch_peer_certificate(host: str, port: int, timeout: float = 10) -> bytes:
+async def fetch_peer_certificate(host: str, port: int, timeout: float = 10, *, sock=None) -> bytes:
     """Read the server certificate without verifying it. Sends no credentials."""
     probe = ssl.create_default_context()
     probe.check_hostname = False
     probe.verify_mode = ssl.CERT_NONE
     try:
+        address = {"host": host, "port": port} if sock is None else {"sock": sock}
         _, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port, ssl=probe, server_hostname=host), timeout=timeout
+            asyncio.open_connection(**address, ssl=probe, server_hostname=host), timeout=timeout
         )
     except (OSError, TimeoutError) as exc:
         raise AgentUnavailable(f"cannot reach {host}:{port}: {exc or type(exc).__name__}") from exc
@@ -113,10 +114,11 @@ def _save_pin(pin_file: Path, fingerprint: str) -> None:
 
 
 async def pin_certificate(
-    host: str, port: int, *, configured: str | None, pin_file: Path, timeout: float = 10
+    host: str, port: int, *, configured: str | None, pin_file: Path, timeout: float = 10, sock=None
 ) -> TlsPin:
     """Verify the server certificate against the configured or saved pin (TOFU)."""
-    der = await fetch_peer_certificate(host, port, timeout)
+    options = {} if sock is None else {"sock": sock}
+    der = await fetch_peer_certificate(host, port, timeout, **options)
     actual = fingerprint_of(der)
 
     source: PinSource

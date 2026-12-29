@@ -230,3 +230,35 @@ def test_task_control_identity_is_validated_and_published(connector_args, tmp_pa
     monkeypatch.setattr("acp_gateway.connectors.commands.run_connector", connect)
     assert main([*connector_args, "--control-id", "a" * 32]) == 0
     assert main([*connector_args, "--control-id", "invalid"]) == 78
+
+
+def test_mesh_launch_uses_enrolled_id_and_no_inbound_listener_at_leaf(
+    connector_args, config, tmp_path, monkeypatch
+):
+    from acp_gateway.connectors.mesh_identity import MeshIdentity
+
+    captured = []
+
+    async def connect(url, **kwargs):
+        captured.append((url, kwargs["mesh"]))
+
+    monkeypatch.setattr("acp_gateway.connectors.commands.run_connector", connect)
+
+    home = MeshIdentity(tmp_path / "data")
+    home.initialize("work")
+    mini = MeshIdentity(tmp_path / "other")
+    m = mini.initialize("mini")
+    config.write_text(
+        config.read_text() + "connector:\n  mesh:\n    paths: [[work, mini]]\n"
+        "    peers:\n      mini: {host: mini.example.org}\n"
+    )
+    assert main(connector_args) == 78
+    connector_args[4] = "wss://desk.example.org/connect"
+    assert main(connector_args) == 78  # Trust must be configured locally first.
+    assert not captured
+    home.trust("mini", mini.public_path, m.fingerprint)
+    assert main(connector_args) == 0
+    ((url, mesh),) = captured
+    assert mesh.url == url == connector_args[4]
+    assert mesh.node == "work" and mesh.routes == (("work", "mini"),)
+    assert mesh.settings.listen is None and not mesh._admitting

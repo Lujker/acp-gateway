@@ -63,6 +63,11 @@ class ConnectorLaunch:
         if not args.dispatcher_url or not args.computer_id or args.token_file is None:
             raise ValueError("connector requires --dispatcher-url, --computer-id and --token-file")
         url = client_endpoint(args.dispatcher_url)
+        if config.settings.connector.mesh is not None:
+            from acp_gateway.connectors.addresses import public_endpoint
+
+            url = public_endpoint(url, "/connect")
+            config.settings.connector.mesh.routes(args.computer_id)
         parts = validate_url(url)
         fingerprint = args.tls_fingerprint
         if fingerprint is not None:

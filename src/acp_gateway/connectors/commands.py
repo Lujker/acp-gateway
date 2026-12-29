@@ -59,6 +59,18 @@ def run(config, args):
         from acp_gateway.connectors.maintenance import ConnectorMaintenance, watch
 
         maintenance = ConnectorMaintenance(config.settings.agents, managers)
+        mesh = None
+        if config.settings.connector.mesh is not None:
+            from acp_gateway.connectors.mesh import MeshNetwork
+            from acp_gateway.connectors.mesh_identity import MeshIdentity
+
+            mesh = MeshNetwork(
+                config.settings.connector.mesh,
+                MeshIdentity(config.settings.resolved_data_dir()),
+                launch.computer_id,
+                launch.dispatcher_url,
+                maintenance=maintenance,
+            )
         from acp_gateway.connectors.profiles import LocalProfiles
 
         profiles = LocalProfiles(config, launch, maintenance, clients, policies, managers)
@@ -197,6 +209,7 @@ def run(config, args):
                 await run_connector(
                     launch.dispatcher_url,
                     credential=credential,
+                    mesh=mesh,
                     hello=lambda: launch.hello(config),
                     fingerprint=launch.tls_fingerprint,
                     local_factory=local_factory,

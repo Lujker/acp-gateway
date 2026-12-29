@@ -1,0 +1,329 @@
+"""End-to-end WSS registrations. No model calls, RPC dispatch or broker processes."""
+
+import asyncio
+import ssl
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from types import SimpleNamespace
+
+import pytest
+from websockets.asyncio.client import connect
+from websockets.exceptions import InvalidStatus
+
+from acp_gateway.agents.tls import pinned_context
+from acp_gateway.connectors.control import ConnectorAccessError, ControlDispatcher, run_connector
+from acp_gateway.connectors.protocol import AgentManifest, Hello
+from acp_gateway.storage import Store
+from fakes.certs import fingerprint, make_cert
+from fakes.mesh import Identities
+from integration.test_connector_resume import LocalAgent, eventually, note
+
+SHORT = ("work", "mini")
+LONG = ("work", "entry", "exit")
+PATHS = (SHORT, LONG, ("entry", "exit"))
+
+
+@pytest.fixture(scope="module")
+def identities(tmp_path_factory):
+    return Identities(tmp_path_factory.mktemp("neighbors"), PATHS)
+
+
+def hello(node):
+    return Hello(computer_id=node, agents=[AgentManifest(alias="echo", display_name="Echo")])
+
+
+@pytest.fixture
+async def fleet(tmp_path, monkeypatch, identities, unused_tcp_port_factory):
+    nodes = sorted(identities.stores)
+    ports = {n: unused_tcp_port_factory() for n in nodes}
+    cert, key = make_cert(tmp_path, ca=True, hostname="desk.example.org")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    store = Store.open(":memory:")
+    credentials = {}
+    for node in nodes:
+        path = tmp_path / f"{node}.key"
+        store.computers.issue(node, path, display_name=node)
+        credentials[node] = path.read_text().strip()
+    dispatcher = ControlDispatcher(
+        store.computers, heartbeat_seconds=5, connect_path="/acp/connect"
+    )
+    agents = []
+
+    async def factory(alias):
+        assert alias == "echo"
+        agents.append(LocalAgent())
+        return agents[-1]
+
+    loop = asyncio.get_running_loop()
+    dial = loop.create_connection
+    state = SimpleNamespace(block=False, attempts=[])
+
+    async def network(factory, host=None, port=None, **kwargs):
+        # The origin uses TLS. The final forwarder delivers the still encrypted
+        # inner TLS stream as-is, so it remains reachable in this simulation.
+        if kwargs.get("ssl") and kwargs.get("sock") is None:
+            state.attempts.append(port)
+            if state.block and port == state.port:
+                raise ConnectionRefusedError("simulated direct outage")
+        if host == "desk.example.org":
+            host = "127.0.0.1"
+        return await dial(factory, host, port, **kwargs)
+
+    def row(node="work"):
+        return next(r for r in dispatcher.status() if r["computer_id"] == node)
+
+    async with dispatcher.listen("127.0.0.1", 0, tls=ctx) as server:
+        state.port = server.sockets[0].getsockname()[1]
+        url = f"wss://127.0.0.1:{state.port}/acp/connect"
+        monkeypatch.setattr(loop, "create_connection", network)
+
+        def network_for(node, *, endpoint=url, paths=PATHS):
+            return identities.network(node, paths, ports, endpoint)
+
+        def start(node, mesh, **kwargs):
+            return run_connector(
+                kwargs.pop("url", url),
+                credential=kwargs.pop("credential", credentials[node]),
+                hello=hello(node),
+                local_factory=factory,
+                fingerprint=kwargs.pop("fingerprint", fingerprint(cert)),
+                mesh=mesh,
+                **kwargs,
+            )
+
+        @asynccontextmanager
+        async def running(node, mesh=None, **kwargs):
+            mesh = mesh or network_for(node)
+            task = asyncio.create_task(start(node, mesh, **kwargs))
+            try:
+                await eventually(
+                    lambda: (
+                        task.done()
+                        or (
+                            row(node)["connected"] and (not mesh.settings.listen or mesh._admitting)
+                        )
+                    ),
+                    timeout=12,
+                )
+                if task.done():
+                    await task
+                yield task
+            finally:
+                if not task.done():
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await task
+
+        try:
+            yield SimpleNamespace(
+                dispatcher=dispatcher,
+                credentials=credentials,
+                ports=ports,
+                url=url,
+                agents=agents,
+                state=state,
+                row=row,
+                mesh=network_for,
+                start=start,
+                running=running,
+                cert=cert,
+                store=store,
+            )
+        finally:
+            store.close()
+
+
+async def test_direct_single_chain_and_recovery_one_agent_one_command(fleet):
+    f = fleet
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(f.running("exit"))
+        entry = await stack.enter_async_context(f.running("entry"))
+        mini = await stack.enter_async_context(f.running("mini"))
+        await stack.enter_async_context(f.running("work"))
+        assert f.row()["route"] == {"via": [], "unavailable": 0}
+        stream = await f.dispatcher.open_agent("work", "echo")
+        agent = f.agents[0]
+        command = {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "session/prompt",
+            "params": {"text": "once"},
+        }
+        await stream.send(command)
+        await eventually(lambda: agent.received == [command])
+
+        f.state.block = True
+        f.dispatcher.active["work"].connection.transport.abort()
+        await eventually(lambda: f.row()["parked_streams"] == 1)
+        agent.outgoing.put_nowait(note(1))
+        await eventually(lambda: f.row()["connected"] and f.row()["route"]["via"] == ["mini"], 12)
+        assert f.row()["route"]["unavailable"] == 1
+        assert (await asyncio.wait_for(stream.receive(), 4)) == note(1)
+
+        mini.cancel()
+        await asyncio.gather(mini, return_exceptions=True)
+        await eventually(lambda: f.row()["parked_streams"] == 1, 5)
+        agent.outgoing.put_nowait(note(2))
+        await eventually(
+            lambda: f.row()["connected"] and f.row()["route"]["via"] == ["entry", "exit"], 12
+        )
+        assert f.row()["route"]["unavailable"] == 2
+        assert (await asyncio.wait_for(stream.receive(), 4)) == note(2)
+
+        entry.cancel()
+        await asyncio.gather(entry, return_exceptions=True)
+        await eventually(lambda: not f.row()["connected"] and f.row()["parked_streams"] == 1, 5)
+        assert f.row()["route"]["via"] == ["entry", "exit"]
+        assert f.row()["disconnected_at"]
+        agent.outgoing.put_nowait(note(3))
+        await eventually(lambda: f.state.attempts.count(f.ports["entry"]) >= 3, 8)
+        f.state.block = False
+        await eventually(lambda: f.row()["connected"] and f.row()["route"]["via"] == [], 12)
+        assert (await asyncio.wait_for(stream.receive(), 4)) == note(3)
+        assert f.agents == [agent] and agent.received == [command]
+        assert f.row()["parked_streams"] == 0 and f.row()["active_streams"] == 1
+        await stream.close()
+
+
+async def test_disabled_credentials_and_tls_errors_never_try_another_path(fleet):
+    f = fleet
+    mesh = f.mesh("work")
+    for options in ({"fingerprint": "AB" * 32}, {"fingerprint": None}, {"credential": "wrong"}):
+        f.state.attempts.clear()
+        with pytest.raises(ConnectorAccessError):
+            await asyncio.wait_for(f.start("work", mesh, **options), 7)
+        assert set(f.state.attempts) == {f.state.port}
+        assert not f.row()["connected"]
+    for node, url in [("entry", f.url), ("work", f.url.replace("/connect", "/other"))]:
+        with pytest.raises(ConnectorAccessError):
+            await f.start(node, mesh, url=url)
+
+
+async def test_origin_distrusts_unknown_intermediate_and_refuses_policy_fallback(fleet):
+    f = fleet
+    # The neighbor is authentic but did not opt in to this path.
+    other = f.mesh("mini", endpoint=f.url.replace("/connect", "/other"))
+    async with other.forwarding():
+        f.state.block = True
+        with pytest.raises(ConnectorAccessError):
+            await asyncio.wait_for(f.start("work", f.mesh("work")), 10)
+        assert f.state.attempts == [f.state.port, f.ports["mini"]]
+
+
+async def test_revocation_drops_parked_stream_and_last_route(fleet):
+    f = fleet
+    async with f.running("mini"), f.running("work") as task:
+        stream = await f.dispatcher.open_agent("work", "echo")
+        f.state.block = True
+        f.dispatcher.active["work"].connection.transport.abort()
+        await eventually(lambda: f.row()["parked_streams"] == 1)
+        f.store.computers.revoke("work")
+        assert not f.row()["parked_streams"]
+        assert f.row()["route"] is None
+        await eventually(stream.closed.is_set)
+        result = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 8)
+        assert isinstance(result[0], ConnectorAccessError)
+
+
+async def test_ca_validated_wss_name_and_explicit_subpath_kept_end_to_end(fleet, monkeypatch):
+    f = fleet
+    trusted = ssl.create_default_context(cafile=f.cert)
+    monkeypatch.setattr(
+        "acp_gateway.connectors.control.ssl.create_default_context", lambda: trusted
+    )
+    url = f.url.replace("127.0.0.1", "desk.example.org")
+    client = f.mesh("work", endpoint=url)
+    relay = f.mesh("mini", endpoint=url)
+    f.state.block = True
+    async with relay.forwarding(), f.running("work", client, url=url, fingerprint=None):
+        assert f.row()["route"]["via"] == ["mini"]
+
+
+async def test_malformed_reports_never_displace_a_valid_registration(fleet):
+    f = fleet
+    from pathlib import Path
+
+    tls = pinned_context(ssl.PEM_cert_to_DER_cert(Path(f.cert).read_text()))
+    async with f.running("work"):
+        epoch = f.row()["epoch"]
+        for path in [
+            "1;other,mini",
+            "0;work,loop",
+            "1;work,work",
+            "7;work,mini",
+            "2;work,one,two,three,four",
+            "1;work,one,one",
+            "1;work,bad host",
+            "1;work,x" + "a" * 65,
+            "0;work,,",
+            "",
+            "0;work;",
+        ]:
+            with pytest.raises(InvalidStatus) as error:
+                await connect(
+                    f.url,
+                    proxy=None,
+                    ssl=tls,
+                    additional_headers={
+                        "X-ACP-Computer": "work",
+                        "Authorization": "Bearer " + f.credentials["work"],
+                        "X-ACP-Route": path,
+                    },
+                )
+            assert error.value.response.status_code == 401
+            assert f.row()["epoch"] == epoch
+
+
+async def test_certificate_change_blocked_before_http_credentials(fleet, monkeypatch):
+    from pathlib import Path
+
+    from acp_gateway.agents.tls import TlsPin
+
+    f = fleet
+    seen = []
+
+    async def probe(*args, **kwargs):
+        # Even if the TLS context accepts a different leaf, the exact fingerprint
+        # on the live socket must still match our earlier probe before any HTTP.
+        context = pinned_context(ssl.PEM_cert_to_DER_cert(Path(f.cert).read_text()))
+        return TlsPin("AA:" * 31 + "AA", context, "config")
+
+    def capture(*args):
+        seen.append(True)
+        return None
+
+    monkeypatch.setattr("acp_gateway.connectors.control.pin_certificate", probe)
+    monkeypatch.setattr(f.store.computers, "authorize", capture)
+    with pytest.raises(ConnectorAccessError):
+        await asyncio.wait_for(f.start("work", f.mesh("work")), 5)
+    assert not seen and f.state.attempts == [f.state.port]
+
+
+async def test_mesh_off_keeps_legacy_reports_compatible(fleet):
+    from pathlib import Path
+
+    from acp_gateway.connectors.protocol import Welcome, decode_frame, encode_frame
+
+    f = fleet
+    trust = pinned_context(ssl.PEM_cert_to_DER_cert(Path(f.cert).read_text()))
+    async with connect(
+        f.url,
+        proxy=None,
+        ssl=trust,
+        additional_headers={
+            "X-ACP-Computer": "work",
+            "Authorization": "Bearer " + f.credentials["work"],
+        },
+    ) as client:
+        await client.send(encode_frame(hello("work")))
+        assert isinstance(decode_frame(await client.recv()), Welcome)
+        assert f.row()["route"] is None
+    await eventually(lambda: "work" not in f.dispatcher.active)
+    task = asyncio.create_task(f.start("work", None))
+    try:
+        await eventually(lambda: f.row()["connected"])
+        assert f.row()["route"] == {"via": [], "unavailable": 0}
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
