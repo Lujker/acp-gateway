@@ -14,7 +14,7 @@ from acp_gateway.connectors.control import ConnectorAccessError, ControlDispatch
 from acp_gateway.connectors.protocol import AgentManifest, Hello
 from acp_gateway.storage import Store
 from fakes.certs import fingerprint, make_cert
-from fakes.mesh import Identities
+from fakes.mesh import Identities, relay_ports
 from integration.test_connector_resume import LocalAgent, eventually, note
 
 SHORT = ("work", "mini")
@@ -32,9 +32,8 @@ def hello(node):
 
 
 @pytest.fixture
-async def fleet(tmp_path, monkeypatch, identities, unused_tcp_port_factory):
+async def fleet(tmp_path, monkeypatch, identities):
     nodes = sorted(identities.stores)
-    ports = {n: unused_tcp_port_factory() for n in nodes}
     cert, key = make_cert(tmp_path, ca=True, hostname="desk.example.org")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert, key)
@@ -72,7 +71,10 @@ async def fleet(tmp_path, monkeypatch, identities, unused_tcp_port_factory):
     def row(node="work"):
         return next(r for r in dispatcher.status() if r["computer_id"] == node)
 
-    async with dispatcher.listen("127.0.0.1", 0, tls=ctx) as server:
+    async with (
+        dispatcher.listen("127.0.0.1", 0, tls=ctx) as server,
+        relay_ports(*(n for n in nodes if n != "work")) as ports,
+    ):
         state.port = server.sockets[0].getsockname()[1]
         url = f"wss://127.0.0.1:{state.port}/acp/connect"
         monkeypatch.setattr(loop, "create_connection", network)

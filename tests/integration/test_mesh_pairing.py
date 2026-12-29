@@ -15,13 +15,13 @@ from acp_gateway.connectors.pairing_client import PairingClient
 from acp_gateway.pairing import PairingService
 from acp_gateway.storage import Store
 from fakes.certs import make_cert
-from fakes.mesh import Identities
+from fakes.mesh import Identities, relay_ports
 from integration.test_connector_resume import eventually
 from integration.test_mesh_control import hello
 
 
 @pytest.fixture
-async def enrollment(tmp_path, monkeypatch, unused_tcp_port):
+async def enrollment(tmp_path, monkeypatch):
     route = ("work", "mini")
     ids = Identities(tmp_path, [route])
     cert, key = make_cert(tmp_path, ca=True, hostname="desk.example.org")
@@ -51,10 +51,13 @@ async def enrollment(tmp_path, monkeypatch, unused_tcp_port):
         return await dial(factory, host, port, **kwargs)
 
     try:
-        async with dispatcher.listen("127.0.0.1", 0, tls=tls) as server:
+        async with (
+            dispatcher.listen("127.0.0.1", 0, tls=tls) as server,
+            relay_ports("mini") as ports,
+        ):
             env.port = server.sockets[0].getsockname()[1]
             env.url = f"wss://desk.example.org:{env.port}/team/connect"
-            env.relay = unused_tcp_port
+            env.relay = ports["mini"]
             monkeypatch.setattr(loop, "create_connection", simulated)
             env.identity = ids.stores["work"]
             env.settings = Settings(
@@ -67,7 +70,7 @@ async def enrollment(tmp_path, monkeypatch, unused_tcp_port):
                     }
                 },
             )
-            async with ids.network("mini", [route], {"mini": env.relay}, env.url).forwarding():
+            async with ids.network("mini", [route], ports, env.url).forwarding():
                 env.client = PairingClient(
                     tmp_path / "applicant/pending.json", settings=env.settings
                 )

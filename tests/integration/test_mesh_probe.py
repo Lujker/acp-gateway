@@ -11,7 +11,7 @@ from acp_gateway.cli.main import main
 from acp_gateway.connectors.control import ControlDispatcher
 from acp_gateway.storage import Store
 from fakes.certs import fingerprint, make_cert
-from fakes.mesh import Identities
+from fakes.mesh import Identities, relay_ports
 
 SHORT = ("work", "mini")
 
@@ -22,7 +22,7 @@ def ids(tmp_path_factory):
 
 
 @pytest.fixture
-async def route(tmp_path, monkeypatch, unused_tcp_port, ids):
+async def route(tmp_path, monkeypatch, ids):
     cert, key = make_cert(tmp_path, ca=True, hostname="desk.example.org")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert, key)
@@ -48,9 +48,12 @@ async def route(tmp_path, monkeypatch, unused_tcp_port, ids):
 
     monkeypatch.setattr(dispatcher, "authenticate", observe)
     try:
-        async with dispatcher.listen("127.0.0.1", 0, tls=ctx) as server:
+        async with (
+            dispatcher.listen("127.0.0.1", 0, tls=ctx) as server,
+            relay_ports("mini") as ports,
+        ):
             url = f"wss://desk.example.org:{server.sockets[0].getsockname()[1]}/team/connect"
-            async with ids.path(SHORT, {"mini": unused_tcp_port}, url) as (mesh, _):
+            async with ids.path(SHORT, ports, url) as (mesh, _):
                 yield SimpleNamespace(
                     mesh=mesh,
                     cert=cert,

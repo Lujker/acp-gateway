@@ -1,13 +1,14 @@
 """No configured endpoint or path can be replaced by an incoming peer."""
 
 import asyncio
+import socket
 import ssl
 
 import pytest
 
 from acp_gateway.connectors.maintenance import ConnectorMaintenance, can_reserve
 from acp_gateway.connectors.mesh import MeshRefused, MeshUnavailable
-from fakes.mesh import Identities, tls_echo
+from fakes.mesh import Identities, relay_ports, tls_echo
 
 SHORT = ("work", "mini")
 LONG = ("work", "mini", "exit")
@@ -20,8 +21,16 @@ def ids(tmp_path_factory):
 
 
 @pytest.fixture
-def ports(unused_tcp_port_factory):
-    return {n: unused_tcp_port_factory() for n in MAXIMUM[1:]}
+async def ports():
+    async with relay_ports(*MAXIMUM[1:]) as reserved:
+        yield reserved
+
+
+async def test_mesh_ports_reserved_before_any_relay_starts(ports):
+    assert len(set(ports.values())) == len(MAXIMUM) - 1
+    for port in ports.values():
+        with socket.socket() as contender, pytest.raises(OSError):
+            contender.bind(("127.0.0.1", port))
 
 
 @pytest.mark.parametrize("path", [SHORT, LONG, MAXIMUM])

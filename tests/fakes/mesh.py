@@ -1,13 +1,57 @@
 """Temporary TLS machine identities and in-process neighbors on loopback."""
 
 import asyncio
+import os
+import socket
 import ssl
 from contextlib import AsyncExitStack, asynccontextmanager
+from unittest.mock import patch
 
 from acp_gateway.connectors.mesh import MeshNetwork
 from acp_gateway.connectors.mesh_config import MeshSettings
 from acp_gateway.connectors.mesh_identity import MeshIdentity
 from fakes.certs import make_cert
+
+
+@asynccontextmanager
+async def relay_ports(*nodes):
+    """Keep test ports bound across dispatcher, agent and relay startup.
+
+    Only intercept the first bind of each reserved address on this test loop.
+    The real asyncio server takes ownership of that socket. A relay restart
+    must rebind normally, and all TLS, accept and teardown paths stay real.
+    """
+    loop = asyncio.get_running_loop()
+    create = loop.create_server
+    pending = {}
+    ports = {}
+
+    async def create_server(protocol_factory, host=None, port=None, **options):
+        if host != "127.0.0.1" or port not in pending:
+            return await create(protocol_factory, host, port, **options)
+        sock = pending[port]
+        if os.name == "posix":
+            # Match asyncio's normal Unix listener behaviour across TIME_WAIT.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server = await create(protocol_factory, sock=sock, **options)
+        del pending[port]
+        return server
+
+    try:
+        for node in nodes:
+            sock = socket.socket()
+            try:
+                sock.bind(("127.0.0.1", 0))
+            except OSError:
+                sock.close()
+                raise
+            ports[node] = sock.getsockname()[1]
+            pending[ports[node]] = sock
+        with patch.object(loop, "create_server", create_server):
+            yield ports
+    finally:
+        for sock in pending.values():
+            sock.close()
 
 
 class Identities:
