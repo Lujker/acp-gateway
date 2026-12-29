@@ -1,4 +1,4 @@
-"""End-to-end WSS registrations. No model calls, RPC dispatch or broker processes."""
+"""End-to-end WSS and WebView recovery on loopback with synthetic agents only."""
 
 import asyncio
 import ssl
@@ -85,7 +85,7 @@ async def fleet(tmp_path, monkeypatch, identities, unused_tcp_port_factory):
                 kwargs.pop("url", url),
                 credential=kwargs.pop("credential", credentials[node]),
                 hello=hello(node),
-                local_factory=factory,
+                local_factory=kwargs.pop("local_factory", factory),
                 fingerprint=kwargs.pop("fingerprint", fingerprint(cert)),
                 mesh=mesh,
                 **kwargs,
@@ -435,3 +435,123 @@ async def test_mesh_relay_restart_while_negotiating_preserves_parked_job(fleet, 
             assert (await asyncio.wait_for(stream.receive(), 3)) == note(11)
             assert agent.received == [command] and f.agents == [agent]
             await stream.close()
+
+
+async def test_webview_approval_during_second_outage_resumes_one_turn(fleet, tmp_path):
+    """The owner decides while offline. Retrieving the receipt cannot rerun the turn."""
+    import json
+
+    import httpx
+    from pydantic import SecretStr
+
+    from acp_gateway.agents import AgentClient
+    from acp_gateway.api.app import create_app
+    from acp_gateway.channels.cli import CliChannel
+    from acp_gateway.config import AgentProfile, PolicySettings, WebSettings
+    from acp_gateway.connectors.policy import LocalAgentPolicy, PolicyTransport
+    from acp_gateway.core import GatewayCore
+    from fakes.fake_goose import FakeGooseServer
+    from integration.test_web_actions import (
+        HEADERS,
+        SITE,
+        TASKS,
+        authorize,
+        launch,
+        op,
+        wait_approval,
+    )
+
+    f = fleet
+    with FakeGooseServer("local-fixture") as goose:
+        profile = AgentProfile(alias="echo", kind="goose", url=goose.url("ws"), default_cwd="/work")
+        local = AgentClient(profile, SecretStr("local-fixture"), pin_dir=tmp_path / "local")
+        opens = []
+
+        async def open_agent(alias):
+            transport, _ = await local.open_transport()
+            opens.append(alias)
+            return PolicyTransport(transport, LocalAgentPolicy.from_profile(profile))
+
+        client = AgentClient(
+            profile.model_copy(update={"backend": "connector", "computer_id": "work", "url": None}),
+            pin_dir=tmp_path / "remote",
+            transport_factory=lambda: f.dispatcher.open_agent("work", "echo"),
+            reconnect_delays=(),
+            request_timeout=8,
+        )
+        core = GatewayCore(
+            Store.open(":memory:"),
+            {"work/echo": client},
+            computer_aliases={"desk.example.org": "work"},
+            policy=PolicySettings(approver_channels=["web"]),
+        )
+        cli = CliChannel()
+        core.add_channel(cli)
+        app = create_app(core, cli, SecretStr("local"), web=WebSettings(enabled=True, origin=SITE))
+        app.state.dispatcher = f.dispatcher
+        await core.start()
+        try:
+            async with (
+                f.running("exit"),
+                f.running("entry"),
+                f.running("mini") as mini,
+                f.running("work", local_factory=open_agent),
+                httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app),
+                    base_url="http://127.0.0.1",
+                    headers={"Authorization": "Bearer local"},
+                ) as owner,
+                httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app.state.web_app), base_url=SITE, headers=HEADERS
+                ) as phone,
+            ):
+                c = SimpleNamespace(phone=phone, owner=owner, core=core)
+                device = await authorize(c, permissions=["nodes", "results", "control", "approve"])
+
+                async def link():
+                    inventory = await phone.get("/api/v1/nodes")
+                    assert inventory.status_code == 200
+                    (node,) = inventory.json()["nodes"]
+                    assert node["id"] == "work"
+                    return node["link"]
+
+                assert (await link())["via"] == []
+                prompt = "run exactly: echo recovered ."
+                receipt = await launch(c, prompt, agent="work/echo")
+                assert receipt.status_code == 200
+                job = receipt.json()["job_id"]
+                approval = await wait_approval(c, job)
+                assert json.loads(approval["input_text"])["command"] == "echo recovered"
+
+                f.state.block = True
+                f.dispatcher.active["work"].connection.transport.abort()
+                await eventually(lambda: f.row()["parked_streams"] == 1)
+                assert (await link())["recovering"]
+                await eventually(
+                    lambda: f.row()["connected"] and f.row()["route"]["via"] == ["mini"], 12
+                )
+                assert (await link())["via"] == [None]
+
+                mini.cancel()
+                await asyncio.gather(mini, return_exceptions=True)
+                await eventually(lambda: f.row()["parked_streams"] == 1)
+                payload = op(2, approval_id=approval["id"], decision="allow_once")
+                assert (await phone.post(f"{TASKS}/{job}/decide", json=payload)).status_code == 200
+                await eventually(
+                    lambda: f.row()["connected"] and f.row()["route"]["via"] == ["entry", "exit"],
+                    12,
+                )
+                assert (await core.wait(job, 6)).answer == "recovered"
+                assert (await link())["via"] == [None, None]
+                result = await phone.get(f"/api/v1/tasks/{job}/result")
+                assert result.json()["answer"] == "recovered"
+                assert (await launch(c, prompt, agent="work/echo")).json() == receipt.json()
+                (audit,) = core.store.approval_audit(job)
+                assert audit.actor == "web:" + device
+                (session,) = goose.sessions.values()
+                assert session.history.count(("user", prompt)) == 1 and opens == ["echo"]
+                assert (await owner.delete("/client-sessions/" + device)).status_code == 204
+                assert (await phone.get("/api/v1/nodes")).status_code == 401
+        finally:
+            await local.close()
+            await core.close()
