@@ -2,6 +2,25 @@
 
 [Documentation](README.md) · [Roadmap and current queue](../road-map.md)
 
+## Reliability branch · under review
+
+The [implementation and fault checks](../road-notes.md#p422) cover seven
+steps after the WebView and mesh merge. No release number has been assigned.
+The published 0.3.0 packages and the owner's installation are unchanged.
+
+| What the owner needs to know | Where to look |
+| --- | --- |
+| What happened during a disconnect? | [Task timeline](setup/client-hub.md#follow-one-task-through-a-disconnect) and [verified answers from the original PC](setup/result-recovery.md) |
+| Which routes can reach my PC? | [Dedicated relay](setup/mesh.md#dedicated-vps), [diagnostics](setup/mesh.md#mesh-diagnostics) and [measured fallback order](setup/mesh.md#choosing-fallbacks-by-link-quality) |
+| Can I decide on another device? | [Send a task link or explicitly transfer one approval](setup/webview.md#open-one-task-on-another-device) |
+| What survives a dispatcher crash? | [Local standby, recovery and rollback](setup/standby.md) on one native Linux or Windows host |
+
+Back up the existing database before the first normal start. This branch
+upgrades schema 12 from 0.3.0 to **16**, even with the new options disabled.
+An observed PC answer may complete the history of an interrupted turn.
+An unknown outcome requires checking the original computer. Neither a route
+change nor a standby promotion authorizes another execution.
+
 ## Merged into main · 0.4.0 and 0.5.0
 
 The [personal WebView](setup/webview.md) has its own optional HTTPS ingress,
@@ -89,10 +108,10 @@ No new deployed model/drop/resume scenarios were run during this documentation u
 
 ## Next development
 
-The current working branch follows **P4.22**. [Task history](setup/client-hub.md#follow-one-task-through-a-disconnect),
-[opt-in result recovery](setup/result-recovery.md), [dedicated relays](setup/mesh.md#dedicated-vps)
-and [mesh diagnostics](setup/mesh.md#mesh-diagnostics) have local fault coverage.
-Installation, live acceptance and release are separate.
+All seven **P4.22** steps have local fault coverage. Owner acceptance,
+merge, installation and publication are separate decisions. Replacing a
+failed host would require a separate design for ownership and replicated
+history. Local standby provides no cross-host takeover.
 
 Earlier work still on the backlog includes the following items.
 

@@ -77,6 +77,7 @@ def create_app(
 ) -> FastAPI:
     if not token.get_secret_value():
         raise ValueError("the owner API token is required")
+    run = core.dispatcher_run
 
     @asynccontextmanager
     async def lifespan(app):
@@ -96,6 +97,9 @@ def create_app(
                     # Never delay health or owner control on provisioning: the
                     # selected updater may still be finishing an application update.
                     background = asyncio.create_task(startup())
+                if run:
+                    stack.callback(run.stop)
+                    run.ready()
                 yield
         finally:
             app.state.client_devices.close()
@@ -108,6 +112,7 @@ def create_app(
     lifecycle = startup_hold.lifespan(lifespan, core) if startup_hold else lifespan
     app = FastAPI(lifespan=lifecycle, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.core = core
+    app.state.dispatcher_run = run
     app.state.cli = cli
     client_app = install_clients(app, core, pairing, allowed_telegram)
     app.state.web_app = None
@@ -121,6 +126,7 @@ def create_app(
         max_body_bytes=body_limit(core.policy.settings.max_prompt_length),
         mcp_app=mcp.app if mcp is not None else None,
         client_app=client_app,
+        dispatcher_run=run,
         startup_hold=startup_hold,
     )
 
@@ -220,6 +226,7 @@ def create_app(
             "gateway": {
                 "version": __version__,
                 "status": ("checking" if startup_hold and not startup_hold.ready else "running"),
+                **({"standby": {"role": run.role, "phase": run.phase}} if run else {}),
             },
             "database": {"schema_version": core.store.schema_version},
             "agents": [

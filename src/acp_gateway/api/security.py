@@ -3,7 +3,7 @@
 import secrets
 from urllib.parse import urlsplit
 
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from acp_gateway.config import is_loopback_host
 
@@ -39,6 +39,7 @@ class OwnerAccess:
         mcp_app=None,
         startup_hold=None,
         client_app=None,
+        dispatcher_run=None,
     ) -> None:
         self.app = app
         self._token = f"Bearer {token}".encode()
@@ -46,6 +47,7 @@ class OwnerAccess:
         self._mcp_app = mcp_app
         self._client_app = client_app
         self._startup_hold = startup_hold
+        self._dispatcher_run = dispatcher_run
 
     async def __call__(self, scope, receive, send) -> None:
         pending = self._startup_hold is not None and not self._startup_hold.ready
@@ -88,6 +90,22 @@ class OwnerAccess:
         client = self._client_app is not None and (path == "/api/v1" or path.startswith("/api/v1/"))
         delegation = path == "/client-sessions" or path.startswith("/client-sessions/")
         authorization = headers.get(b"authorization", b"")
+        # A standby proof can only obtain a signed reply. Never delegate it
+        # to an owner, device, MCP, WebView or other application route.
+        if self._dispatcher_run and path == "/standby/check":
+            if not _direct_local_request(scope, parts):
+                await self._reject(scope, receive, send, 403, "direct local connection required")
+            elif scope["method"] != "POST" or scope.get("query_string", b""):
+                await self._reject(scope, receive, send, 400, "invalid standby request")
+            elif headers.get(b"content-length", b"0") != b"0" or b"transfer-encoding" in headers:
+                await self._reject(scope, receive, send, 413, "no request body allowed")
+            elif answer := self._dispatcher_run.confirm(authorization):
+                await Response(
+                    status_code=204, headers={"Cache-Control": "no-store", "ACP-Standby": answer}
+                )(scope, receive, send)
+            else:
+                await self._reject(scope, receive, send, 401, "standby enrollment declined")
+            return
         target = self.app
         if client:
             # Switch the entire ASGI target. A client grant can never authorize

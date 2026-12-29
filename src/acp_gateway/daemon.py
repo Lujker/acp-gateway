@@ -5,7 +5,7 @@ import contextlib
 import secrets
 import sqlite3
 import ssl
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 
 import uvicorn
 from filelock import FileLock, Timeout
@@ -19,6 +19,8 @@ from acp_gateway.connectors.control import ControlDispatcher
 from acp_gateway.core import GatewayCore
 from acp_gateway.docker_startup import startup_hold
 from acp_gateway.log import configure_logging, get_logger
+from acp_gateway.standby import DispatcherRun, Ticket, verify_location
+from acp_gateway.standby_storage import GUARD, process_guard
 from acp_gateway.storage import Store
 
 
@@ -50,7 +52,7 @@ def owner_token(config: AppConfig):
 
 
 @contextmanager
-def configured_app(config: AppConfig):
+def configured_app(config: AppConfig, *, takeover: Ticket | None = None):
     token = owner_token(config)
     mcp_token = config.secrets.get(config.settings.gateway.mcp_token_env)
     if mcp_token is not None:
@@ -64,17 +66,34 @@ def configured_app(config: AppConfig):
     if missing:
         raise ValueError("missing agent secrets: " + ", ".join(missing))
     data_dir = config.settings.resolved_data_dir()
-    data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    lock = FileLock(data_dir / "daemon.lock", timeout=0, mode=0o600)
-    try:
-        lock.acquire()
-    except Timeout as exc:
-        raise ValueError("another gateway daemon already owns this data directory") from exc
-    store = None
-    update_journal = None
-    try:
+    standby = config.settings.gateway.local_standby
+    with ExitStack() as stack:
+        if standby or takeover is not None:
+            verify_location(config, takeover)
+        else:
+            data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if standby or (data_dir / GUARD).exists():
+            guard = stack.enter_context(process_guard(data_dir))
+        lock = FileLock(data_dir / "daemon.lock", timeout=0, mode=0o600)
+        try:
+            lock.acquire()
+        except Timeout as exc:
+            raise ValueError("another gateway daemon already owns this data directory") from exc
+        stack.callback(lock.release)
         hold = startup_hold(config)
-        store = Store.open_in(data_dir)
+        if takeover is not None:
+            verify_location(config, takeover)
+            store = Store.reopen_for_takeover(data_dir)
+        else:
+            store = Store.open_in(data_dir)
+        stack.callback(store.close)
+        run = None
+        if standby:
+            verify_location(config, takeover)
+            run = DispatcherRun(config, store, guard, takeover)
+            stack.callback(run.stop)
+        else:
+            store.clear_dispatcher()
         from acp_gateway.pairing import PairingService
 
         pairing = (
@@ -112,6 +131,7 @@ def configured_app(config: AppConfig):
         core = GatewayCore(
             store,
             agents,
+            dispatcher_run=run,
             policy=config.settings.policy,
             computer_aliases=config.settings.connector.aliases,
             retention=config.settings.retention,
@@ -158,6 +178,7 @@ def configured_app(config: AppConfig):
                 image_lookup=local_updates.version_allowed,
             )
             update_journal = Journal(data_dir / "update-control.db")
+            stack.callback(update_journal.close)
             core.add_channel(
                 TelegramChannel(
                     config.settings.telegram,
@@ -220,16 +241,12 @@ def configured_app(config: AppConfig):
         )
         app.state.dispatcher = dispatcher
         yield app
-    finally:
-        if update_journal is not None:
-            update_journal.close()
-        if store is not None:
-            store.close()
-        lock.release()
 
 
-def serve(config: AppConfig) -> None:
+def serve(config: AppConfig, *, takeover: Ticket | None = None) -> None:
     settings = config.settings
+    if takeover is not None:
+        verify_location(config, takeover)
     configure_logging(
         settings.logging.level,
         settings.logging.format,
@@ -237,7 +254,7 @@ def serve(config: AppConfig) -> None:
         max_bytes=settings.logging.max_bytes,
         backup_count=settings.logging.backup_count,
     )
-    with configured_app(config) as app:
+    with configured_app(config, takeover=takeover) as app:
         uvicorn.run(
             app,
             host=settings.gateway.host.strip("[]"),

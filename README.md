@@ -118,6 +118,19 @@ or press `m` in `acpgw inbox -i`. Mesh is off by default.
 
 ![Example connection from the dispatcher through two relays to the home PC](docs/setup/images/mesh.png)
 
+### If a connection drops
+
+The reliability branch adds a [timeline for each task](docs/setup/client-hub.md#follow-one-task-through-a-disconnect).
+You can see where a connection failed, who can answer a pending approval
+and whether the PC [saved a final answer](docs/setup/result-recovery.md).
+An uncertain operation stays interrupted. Check the original PC before repeating it.
+
+For a lost network path, see [relay diagnostics](docs/setup/mesh.md#mesh-diagnostics).
+For a dispatcher process crash on a working host, see
+[local standby and backup requirements](docs/setup/standby.md).
+These features are under review. The first normal start upgrades the database
+to schema 16, including when standby is off.
+
 ## Versions and support
 
 [What's new in 0.3.0](docs/releases/0.3.0.md) · [Upgrade and rollback](docs/setup/update-0.3.0.ru.md)

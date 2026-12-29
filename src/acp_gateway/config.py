@@ -58,6 +58,7 @@ class _Section(BaseModel):
 class GatewaySettings(_Section):
     host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1, le=65535)
+    local_standby: bool = Field(default=False, strict=True)
     api_token_env: str = "ACPGW_API_TOKEN"  # noqa: S105 (variable name, not a secret)
     mcp_token_env: str = "ACPGW_MCP_TOKEN"  # noqa: S105 (variable name, not a secret)
 

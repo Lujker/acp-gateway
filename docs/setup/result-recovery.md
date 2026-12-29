@@ -15,7 +15,8 @@ secrets. It cannot recognize every private fact a model might include. The
 database relies on local account permissions. It has no application-level
 encryption. Scope local backups accordingly.
 
-Back up the dispatcher database consistently before upgrading to schema 14.
+Back up the dispatcher database consistently before upgrading to schema 16.
+This also applies when [local process standby](standby.md) is off.
 A rollback needs the matching pre-upgrade database and binary. Reconcile
 pending deliveries before resuming the sender.
 

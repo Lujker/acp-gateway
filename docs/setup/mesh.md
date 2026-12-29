@@ -2,8 +2,9 @@
 
 [Русский](mesh.ru.md) · [Pairing](connector-pairing.md) · [WebView](webview.md) · [Documentation](../README.md)
 
-> Development branch 0.5.0. The published 0.3.0 packages do not include
-> these commands. Mesh is disabled by default. Use it only on computers you control.
+> Mesh first appeared in 0.5.0 development. Dedicated relays, health reports
+> and route quality require the reliability branch. The published 0.3.0
+> packages lack these commands. Mesh is off by default. Use only your own computers.
 
 Suppose your home computer `home` can reach a small server `mini` but cannot
 open a connection to your dispatcher. The PC opens a protected link to `mini`
@@ -28,7 +29,7 @@ or last known path for the selected PC. No network discovery takes place.
 | A neighbor is busy or cannot reach its next hop | Try the next permitted path. |
 | Certificate error, wrong fingerprint, access denial or path refusal | Stop the current selection. Check trust, the exact URL and access rights. |
 | Direct service returns | Keep the working connection. Try direct first on the next reconnect. |
-| The dispatcher itself stops | New work and management are unavailable. There is no automatic standby dispatcher. |
+| The dispatcher itself stops | Mesh cannot replace it. [Local standby](standby.md) can take over after a process crash on the same host. [Verify PC results](result-recovery.md) before repeating work. |
 
 If a neighbor disconnects between requesting a path and receiving a reply,
 the connector retries that same hop once before sending any WSS data. An

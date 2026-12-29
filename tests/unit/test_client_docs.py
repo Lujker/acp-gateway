@@ -77,3 +77,28 @@ def test_opt_in_result_recovery_instructions_use_the_real_settings(suffix):
     assert not Settings().connector.result_recovery
     for word in ("4096", "8192", "24", "WSS", "recovered_at", "result_recovered", "interrupted"):
         assert word in guide
+
+
+@pytest.mark.parametrize("suffix", ["", ".ru"])
+def test_standby_guide_has_parseable_settings_commands_and_schema(suffix):
+    from acp_gateway.storage.db import _migrations
+
+    file = ROOT / "docs" / "setup" / f"standby{suffix}.md"
+    guide = file.read_text(encoding="utf-8")
+    (example,) = re.findall(r"\x60{3}yaml\n(.*?)\x60{3}", guide, re.S)
+    assert Settings.model_validate(yaml.safe_load(example)).gateway.local_standby
+    assert not Settings().gateway.local_standby
+    version = str(_migrations()[-1][0])
+    for name in ("standby", "result-recovery", "client-hub"):
+        text = (file.parent / f"{name}{suffix}.md").read_text(encoding="utf-8")
+        assert ("схемы " if suffix else "schema ") + version in text or "схему " + version in text
+    parser = _build_parser()
+    commands = [
+        parser.parse_args(shlex.split(line)) for line in re.findall(r"^acpgw (.+)$", guide, re.M)
+    ]
+    assert [cmd.standby for cmd in commands if cmd.command == "serve"] == [False, True]
+    assert [cmd.timeline for cmd in commands if cmd.command == "inbox"] == [False, True]
+    for line in re.findall(r"\x60acpgw (maintenance [^\x60]+)\x60", guide):
+        assert parser.parse_args(shlex.split(line)).command == "maintenance"
+    for target in re.findall(r"\]\(([^)]+)\)", guide):
+        assert (file.parent / target).is_file()

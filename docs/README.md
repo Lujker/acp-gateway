@@ -21,6 +21,8 @@ Historical documents are not current installation instructions.
 | Upgrade to 0.3.0 | [Release notes](releases/0.3.0.md), [published files and checksums](releases/0.3.0-publication.md), [database backup and rollback (Russian)](setup/update-0.3.0.ru.md) |
 | Pair a personal browser on the development branch | [WebView](setup/webview.md), [по-русски](setup/webview.ru.md) |
 | Connect through trusted neighbors on the development branch | [Connector mesh](setup/mesh.md), [по-русски](setup/mesh.ru.md), [0.5.0 notes](releases/0.5.0.md) |
+| Recover after an interruption on the reliability branch | [Verify the PC result](setup/result-recovery.md), [по-русски](setup/result-recovery.ru.md) |
+| Prepare for a local process crash or roll back schema 16 | [Dispatcher standby](setup/standby.md), [по-русски](setup/standby.ru.md) |
 | Browse tasks, grant local readers and use domain names | [Personal inbox](setup/client-hub.md), [по-русски](setup/client-hub.ru.md), [OpenAPI](client-v1.openapi.json) |
 | Previous release 0.2.8 | [Release notes](releases/0.2.8.md), [publication and deployment](releases/0.2.8-publication.md) |
 | Connector fixes in 0.2.6 | [Release notes](releases/0.2.6.md), [publication](releases/0.2.6-publication.md) |

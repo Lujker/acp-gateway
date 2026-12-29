@@ -95,9 +95,14 @@ policy still controls approver eligibility, options and deadlines.
 
 ## Owner HTTP API
 
-Every endpoint requires `Authorization: Bearer <ACPGW_API_TOKEN>` and a
+Each owner command requires `Authorization: Bearer <ACPGW_API_TOKEN>` and a
 loopback `Host` header. API responses are not cached. The API does not
 accept agent or MCP credentials. Interactive docs are disabled.
+
+On the reliability branch, [local standby](standby.md) adds an internal
+loopback check at `POST /standby/check`. It authenticates a fresh challenge
+for one run and cannot authorize owner commands or client access.
+When enabled, `acpgw status` includes the role and phase in `gateway.standby`.
 
 | Method and path | Behavior |
 |---|---|

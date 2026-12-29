@@ -18,11 +18,13 @@ import asyncio
 import contextlib
 import json
 import secrets
+import sqlite3
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import timedelta
 from functools import partial
+from typing import TYPE_CHECKING
 
 from acp_gateway.agents import (
     AgentClient,
@@ -56,6 +58,9 @@ from acp_gateway.core.rate_limits import WorkRateLimiter
 from acp_gateway.log import get_logger, redact_text
 from acp_gateway.storage import Conversation, Job, JobStatus, SessionRecord, Store
 from acp_gateway.storage.records import utcnow
+
+if TYPE_CHECKING:
+    from acp_gateway.standby import DispatcherRun
 
 DEFAULT_JOB_RETENTION = timedelta(days=7)
 DEFAULT_CANCEL_GRACE = 10.0
@@ -123,6 +128,7 @@ class GatewayCore:
         agents: Mapping[str, AgentClient],
         *,
         bus: EventBus | None = None,
+        dispatcher_run: DispatcherRun | None = None,
         computer_aliases: Mapping[str, str] | None = None,
         job_retention: timedelta | None = None,
         retention: RetentionSettings | None = None,
@@ -131,6 +137,7 @@ class GatewayCore:
         policy: PolicySettings | None = None,
     ) -> None:
         self.store = store
+        self.dispatcher_run = dispatcher_run
         self.bus = bus or EventBus()
         self.addresses = AddressBook(computer_aliases)
         self._agents = dict(agents)
@@ -258,6 +265,8 @@ class GatewayCore:
         """Stop channels, interrupt running jobs, close agent connections and the store."""
         if self._closed:
             return
+        if self.dispatcher_run:
+            self.dispatcher_run.stop()
         self._closed = True
         if self._retention_task is not None:
             self._retention_task.cancel()
@@ -323,6 +332,16 @@ class GatewayCore:
                 "before maintenance."
             )
         self._maintenance_token = secrets.token_hex(16)
+        if self.dispatcher_run:
+            try:
+                self.dispatcher_run.maintenance()
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                # Partial shutdown intent must block admissions until the
+                # operator checks storage and explicitly resumes the core.
+                raise MaintenanceBlocked(
+                    "Storage unavailable. Dispatcher reserved. Check maintenance status "
+                    "and use maintenance resume --force after recovery."
+                ) from exc
         return self._maintenance_token
 
     @contextlib.contextmanager
@@ -343,6 +362,13 @@ class GatewayCore:
             or not secrets.compare_digest(self._maintenance_token, token)
         ):
             raise MaintenanceBlocked("The maintenance reservation does not match this process.")
+        if self._maintenance_token and self.dispatcher_run:
+            try:
+                self.dispatcher_run.ready()
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                raise MaintenanceBlocked(
+                    "Dispatcher still reserved. Check storage before resume."
+                ) from exc
         self._maintenance_token = None
 
     def _check_admission(self) -> None:

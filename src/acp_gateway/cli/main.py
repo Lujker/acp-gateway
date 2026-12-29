@@ -164,7 +164,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     commands.add_parser("paths", help="show platform directories used by the gateway")
-    commands.add_parser("serve", help="run the gateway daemon on loopback")
+    serve = commands.add_parser("serve", help="run the gateway daemon on loopback")
+    serve.add_argument(
+        "--standby",
+        action="store_true",
+        help="wait for a verified local dispatcher crash before serving",
+    )
     commands.add_parser("start", help="run the role saved by interactive setup")
     updater = commands.add_parser("updater", help="run an independent, locally configured updater")
     updater.add_argument("--policy", type=Path, required=True)
@@ -610,6 +615,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         except errors as exc:
             _print_error(exc)
             return 1
+    if args.command == "serve" and args.standby:
+        # A waiting observer must not hold an installation lease across maintenance.
+        return _run_configured(args)
     if args.command in {"serve", "connector", "dispatcher"} or (
         args.command == "agents" and args.agent_command == "serve"
     ):
@@ -855,6 +863,17 @@ def _run_configured(args) -> int:
         if args.command == "serve":
             from acp_gateway.daemon import serve
 
+            if args.standby:
+                from acp_gateway.installation import runtime_lease
+                from acp_gateway.standby import wait_for_owner
+
+                ticket = wait_for_owner(cfg)
+                if ticket is None:
+                    print("Standby disarmed. The primary stopped, entered maintenance or changed.")
+                    return 0
+                with runtime_lease():
+                    serve(load_config(args.config, args.env_file), takeover=ticket)
+                return 0
             serve(cfg)
             return 0
         from acp_gateway.cli.client import run

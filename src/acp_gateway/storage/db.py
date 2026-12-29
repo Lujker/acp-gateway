@@ -129,6 +129,63 @@ class Store:
     def open_in(cls, data_dir: Path) -> Store:
         return cls.open(data_dir / DB_FILENAME)
 
+    @classmethod
+    def reopen_for_takeover(cls, data_dir: Path) -> Store:
+        """Recover the current WAL, refusing creation, migration or repair."""
+        conn = None
+        try:
+            path = (data_dir / DB_FILENAME).resolve(strict=True)
+            conn = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+            store = cls(conn)
+            if (
+                store.schema_version != _migrations()[-1][0]
+                or conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal"
+                or conn.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok"
+                or conn.execute("PRAGMA foreign_key_check").fetchone() is not None
+            ):
+                raise ValueError("standby requires an intact current WAL database")
+            return store
+        except BaseException as exc:
+            if conn is not None:
+                conn.close()
+            if isinstance(exc, (sqlite3.Error, OSError)):
+                raise ValueError("standby database unavailable") from None
+            raise
+
+    def claim_dispatcher(self, generation: str, pid: int, previous=None) -> None:
+        """Called only by the holder of both local process locks."""
+        if previous is None:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO dispatcher_run(slot,generation,pid,phase) "
+                "VALUES(1,?,?,'starting')",
+                (generation, pid),
+            )
+        elif (
+            self._conn.execute(
+                "UPDATE dispatcher_run SET generation=?,pid=?,phase='starting' "
+                "WHERE slot=1 AND generation=? AND pid=? AND phase='ready'",
+                (generation, pid, previous.generation, previous.pid),
+            ).rowcount
+            != 1
+        ):
+            raise ValueError("standby generation is no longer available")
+
+    def clear_dispatcher(self) -> None:
+        self._conn.execute("DELETE FROM dispatcher_run WHERE slot=1")
+
+    def dispatcher_phase(self, generation: str, phase: str) -> None:
+        if (
+            self._conn.execute(
+                "UPDATE dispatcher_run SET phase=? WHERE slot=1 AND generation=?",
+                (phase, generation),
+            ).rowcount
+            != 1
+        ):
+            raise ValueError("dispatcher generation changed")
+
     @cached_property
     def computers(self):
         from acp_gateway.storage.computers import ComputerRegistry
