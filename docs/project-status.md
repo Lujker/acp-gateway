@@ -23,10 +23,12 @@ the open share holds the question. Use the same ID to check the outcome.
 A separate [agent check](setup/offline-agent.md) can ask an already
 running Goose or Hermes endpoint on the original PC for a protocol response.
 The grant covers one locally selected profile and check ID. The other
-computer only sees the status. Model access remains unverified.
+computer sees the status and the source computer's update time. An agent
+that answered earlier may have disconnected. Model access remains unverified.
 
 [Optional delivery](setup/offline-delivery.md) lets the PC owner select one
-terminal outcome for the dispatcher over WSS. The receiving listener must
+test report outcome for the dispatcher over WSS. Agent checks stay local
+or within the approved direct session. The receiving listener must
 also use TLS, including behind a reverse proxy. The dispatcher confirms
 storage before the PC marks a delivery complete. The dynamic mesh branch
 requires a [consistent backup before migrating to schema 17](setup/standby.md),
