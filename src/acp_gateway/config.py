@@ -101,6 +101,7 @@ class WebSettings(_Section):
 class ConnectorSettings(_Section):
     mesh: MeshSettings | None = None
     result_recovery: bool = False
+    offline_worker: bool = Field(default=False, strict=True)
     enabled: bool = False
     remote_profiles: bool = False
     profile_operation: str | None = None
@@ -631,11 +632,13 @@ class Settings(BaseSettings):
                 self.agents
                 or self.connector.remote_profiles
                 or self.connector.result_recovery
+                or self.connector.offline_worker
                 or self.connector.enabled
             )
         ):
             raise ValueError(
-                "relay_only cannot host agents, remote profiles, result recovery or ingress"
+                "relay_only cannot host agents, remote profiles, result recovery, "
+                "offline tasks or ingress"
             )
         if self.web.enabled and self.web.port in {self.gateway.port, self.connector.port}:
             raise ValueError("the web listener needs its own loopback port")

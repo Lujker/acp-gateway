@@ -221,6 +221,12 @@ def run(config, args):
                     return
                 background.append(asyncio.create_task(watch_idle(managers)))
                 background.append(asyncio.create_task(ensure_updater()))
+                if config.settings.connector.offline_worker:
+                    from acp_gateway.connectors.offline_worker import OfflineWorker
+
+                    offline = OfflineWorker(config, launch, credential, maintenance)
+                    maintenance.services.append(offline)
+                    background.append(asyncio.create_task(offline.watch()))
                 if config.settings.connector.result_recovery:
                     from acp_gateway.connectors.receipts import ReceiptJournal
 
