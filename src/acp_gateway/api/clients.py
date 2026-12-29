@@ -14,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from acp_gateway.connectors.addresses import AGENT_REF, COMPUTER_REF
+from acp_gateway.connectors.mesh_config import MAX_RELAYS, MAX_ROUTES
 from acp_gateway.core.bus import (
     ApprovalRequested,
     ApprovalResolved,
@@ -121,12 +122,23 @@ class Result(BaseModel):
     answer: str | None
 
 
+class NodeLink(BaseModel):
+    """Last connector report, in outbound order. A null hop hides its identity."""
+
+    via: list[str | None] | None = Field(max_length=MAX_RELAYS)
+    unavailable: int | None = Field(ge=0, le=MAX_ROUTES)
+    since: datetime | None
+    latency_ms: int | None
+    recovering: bool
+
+
 class Node(BaseModel):
     id: str
     name: str
     status: Literal["online", "offline", "disabled"]
     agents: list[str]
     aliases: list[str]
+    link: NodeLink | None = None
 
 
 class Nodes(BaseModel):
@@ -254,19 +266,15 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
             raise HTTPException(409, "task still running")
         return row
 
-    @router.get("/nodes", response_model=Nodes)
+    @router.get("/nodes", response_model=Nodes, response_model_exclude_unset=True)
     async def nodes(request: Request):
         device = request.state.device
         _require(device, "nodes")
         dispatcher = getattr(owner_app.state, "dispatcher", None)
         rows = dispatcher.status() if dispatcher is not None else []
-        return {
-            "nodes": [
-                _node(row, core.addresses)
-                for row in rows
-                if device.scope.computer in {None, row["computer_id"]}
-            ]
-        }
+        visible = [row for row in rows if device.scope.computer in {None, row["computer_id"]}]
+        names = {row["computer_id"] for row in visible if row["enabled"]}
+        return {"nodes": [_node(row, core.addresses, names) for row in visible]}
 
     @router.get(
         "/events",
@@ -316,16 +324,27 @@ def _require(device: Device, permission: Permission):
         raise HTTPException(403, "device permission required")
 
 
-def _node(row, addresses):
+def _node(row, addresses, visible):
     enabled = row["enabled"]
     online = enabled and row["connected"]
-    return {
+    result = {
         "id": row["computer_id"],
         "name": redact_text(row["display_name"] or row["computer_id"]),
         "status": ("disabled" if not enabled else "online" if online else "offline"),
         "agents": row["advertised_agents"] if online else [],
         "aliases": addresses.names(row["computer_id"]),
     }
+    if enabled:
+        # A path is diagnostic, never a way to discover IDs outside this grant.
+        report = row.get("route")
+        result["link"] = {
+            "via": [n if n in visible else None for n in report["via"]] if report else None,
+            "unavailable": report["unavailable"] if report else None,
+            "since": row.get("connected_at" if online else "disconnected_at"),
+            "latency_ms": row.get("latency_ms") if online else None,
+            "recovering": bool(row.get("parked_streams")),
+        }
+    return result
 
 
 async def _events(bus, devices: ClientDevices, device: Device):

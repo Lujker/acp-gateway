@@ -157,3 +157,37 @@ def test_watch_is_limited_to_the_first_page(args):
     opts = _build_parser().parse_args(["inbox", "--watch", *args])
     with pytest.raises(ValueError):
         _validate(opts)
+
+
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_terminal_route_shapes_do_not_leak_or_reorder(language, monkeypatch, capsys):
+    monkeypatch.setenv("COLUMNS", "110")
+    monkeypatch.setenv("NO_COLOR", "1")
+    view = InboxView(language, False)
+    data = {"id": "pc", "name": "Рабочий", "status": "online", "agents": ["echo"], "aliases": []}
+    link = {
+        "via": ["office", "edge"],
+        "latency_ms": 42,
+        "unavailable": 2,
+        "recovering": False,
+        "since": "2026-12-28T15:00:00Z",
+    }
+    view.nodes({"nodes": [dict(data, link=link)]})
+    txt = capsys.readouterr().out
+    assert "edge → office → pc" in txt and "42" in txt
+    view.nodes(
+        {
+            "nodes": [
+                dict(
+                    data,
+                    status="offline",
+                    link=dict(link, via=[None], latency_ms=None, recovering=True),
+                )
+            ]
+        }
+    )
+    txt = capsys.readouterr().out
+    assert "None" not in txt
+    assert "повтор" in txt if language == "ru" else "resend" in txt
+    view.nodes({"nodes": [dict(data, link=dict(link, via=["\x1b]8;;\x07"]))]})
+    assert "\x1b" not in capsys.readouterr().out

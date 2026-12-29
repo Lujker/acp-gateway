@@ -132,13 +132,16 @@ def _devices(owner, gateway, args, view):
 
 @contextmanager
 def _temporary_reader(owner, url, args):
+    permissions = []
+    if args.job_id or args.interactive:
+        permissions.append("results")
+    if args.nodes or args.interactive:
+        permissions.append("nodes")
     grant = {
         "name": "acpgw inbox",
         "channels": [args.channel] if args.channel else list(CHANNELS),
         "computer": args.computer,
-        "permissions": (
-            ["results"] if args.job_id or args.interactive else ["nodes"] if args.nodes else []
-        ),
+        "permissions": permissions,
         "ttl_minutes": 15 if args.interactive or args.watch else 1,
     }
     issued = _call(owner, "POST", _SESSIONS, json=grant)
@@ -237,10 +240,16 @@ def _inbox(client, args, view):
             if key == "p" and len(pages) > 1:
                 pages.pop()
                 break
-            if key in {"v", "i"}:
+            if key in {"v", "i", "m"}:
                 device = _call(client, "GET", _ROUTES + "/me")
-                if key == "i":
-                    view.devices(device)
+                if key in {"i", "m"}:
+                    if key == "m":
+                        if "nodes" not in device["permissions"]:
+                            view.notice("no_nodes")
+                            continue
+                        view.nodes(_call(client, "GET", _ROUTES + "/nodes"))
+                    else:
+                        view.devices(device)
                     view.back()
                     view.filter_bar(options)
                     view.page(page, number=len(pages))

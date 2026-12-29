@@ -524,3 +524,52 @@ async def test_two_watches_leave_headroom_for_other_reads_under_continuous_chang
         for stream in watchers:
             await stream.aclose()
     assert not device.streams
+
+
+async def test_routes_hide_non_visible_relays_epochs_and_disabled_scopes(api):
+    client, app, _ = api
+    home, work = app.state.dispatcher.status()
+    home.update(
+        route={"via": ["mini", "not_visible"], "unavailable": 2},
+        connected_at="2026-12-29T04:12:00+00:00",
+        latency_ms=19,
+        parked_streams=0,
+    )
+    work.update(
+        route={"via": ["mini"], "unavailable": 1},
+        disconnected_at="2026-12-29T03:12:00+00:00",
+        latency_ms=12,
+        parked_streams=1,
+    )
+    mini = dict(
+        home, computer_id="mini", display_name="Private Mini", route={"via": [], "unavailable": 0}
+    )
+    app.state.dispatcher.status = lambda: [home, work, mini]
+    _, limited = await grant(client, computer="home", permissions=["nodes"])
+    r = await client.get(ROOT + "/nodes", headers=limited)
+    assert r.status_code == 200
+    assert "mini" not in r.text and "not_visible" not in r.text and "private-epoch" not in r.text
+    (item,) = r.json()["nodes"]
+    assert item["link"] == {
+        "via": [None, None],
+        "unavailable": 2,
+        "latency_ms": 19,
+        "recovering": False,
+        "since": "2026-12-29T04:12:00Z",
+    }
+    _, all_nodes = await grant(client, permissions=["nodes"])
+    r = await client.get(ROOT + "/nodes", headers=all_nodes)
+    assert "not_visible" not in r.text
+    one, two, three = r.json()["nodes"]
+    assert one["link"]["via"] == ["mini", None]
+    assert two.get("link") is None
+    assert three["link"]["via"] == []
+    home.update(connected=False, disconnected_at="2026-12-29T05:10:22+00:00", parked_streams=1)
+    previous = (await client.get(ROOT + "/nodes", headers=limited)).json()["nodes"][0]
+    assert previous["status"] == "offline" and previous["link"]["recovering"]
+    assert previous["link"]["since"] == "2026-12-29T05:10:22Z"
+    assert previous["link"]["latency_ms"] is None
+    assert previous["agents"] == []
+    home["route"] = None
+    legacy = (await client.get(ROOT + "/nodes", headers=limited)).json()["nodes"][0]
+    assert legacy["link"]["via"] is None and legacy["link"]["unavailable"] is None

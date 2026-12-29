@@ -111,6 +111,16 @@
             "title": "Id",
             "type": "string"
           },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -133,6 +143,82 @@
           "aliases"
         ],
         "title": "Node",
+        "type": "object"
+      },
+      "NodeLink": {
+        "description": "Last connector report, in outbound order. A null hop hides its identity.",
+        "properties": {
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "recovering": {
+            "title": "Recovering",
+            "type": "boolean"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "maximum": 6.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          }
+        },
+        "required": [
+          "via",
+          "unavailable",
+          "since",
+          "latency_ms",
+          "recovering"
+        ],
+        "title": "NodeLink",
         "type": "object"
       },
       "Nodes": {

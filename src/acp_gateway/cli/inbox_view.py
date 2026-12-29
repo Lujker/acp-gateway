@@ -27,6 +27,7 @@ _WORDS = {
     "online": ("online", "в сети"),
     "offline": ("offline", "не в сети"),
     "disabled": ("disabled", "отключён"),
+    "no_nodes": ("No computer inventory permission.", "Нет права на просмотр компьютеров."),
     "invalid": ("Choose an available action.", "Выберите действие из списка."),
     "missing": ("Task no longer visible.", "Задача больше недоступна."),
     "denied": ("This client can only read the list.", "Клиенту доступен только список."),
@@ -201,10 +202,51 @@ class InboxView:
             print_line(
                 f"{self._status(node['status'], 11)}  {_safe(node['id'])}  {_safe(node['name'])}"
             )
+            if node.get("link"):
+                self._link(node)
             if node.get("aliases"):
                 print_line("    " + _safe(", ".join(node["aliases"])))
             if node["agents"]:
                 print_line("    " + _safe(", ".join(node["agents"])))
+
+    def _link(self, node):
+        link = node["link"]
+        current = node["status"] == "online"
+        path = link["via"]
+        if path is not None:
+            label = self._t("Dispatcher", "Диспетчер")
+            stops = [label] + [n or self._t("relay", "узел") for n in reversed(path)] + [node["id"]]
+            caption = "" if current else self._t("Last path · ", "Последний путь · ")
+            print_line(
+                "    " + self._style(_safe(caption + " → ".join(stops)), "36" if current else "2")
+            )
+        facts = []
+        if link.get("since"):
+            title = (
+                self._t("Online since ", "Подключён · ")
+                if current
+                else self._t("Lost ", "Связь потеряна · ")
+            )
+            facts.append(title + _local(link["since"]))
+        if current and link.get("latency_ms"):
+            facts.append(f"RTT {link['latency_ms']}" + self._t(" ms", " мс"))
+        if link.get("unavailable"):
+            facts.append(
+                self._t("Paths unavailable ", "Недоступно путей ") + str(link["unavailable"])
+            )
+        if facts:
+            print_line("    " + _safe("  ·  ".join(facts)))
+        if link.get("recovering"):
+            print_line(
+                self._style(
+                    "    "
+                    + self._t(
+                        "Waiting for stream recovery. Do not resend.",
+                        "Ждём восстановления потока без повторной отправки.",
+                    ),
+                    "33",
+                )
+            )
 
     def pair(self, url, grant, *, link):
         import re
@@ -285,8 +327,8 @@ class InboxView:
         print_line(
             self._style(
                 self._t(
-                    "a attention  ·  w running  ·  v previews  ·  i device",
-                    "a внимание  ·  w выполняются  ·  v заголовки  ·  i доступ",
+                    "a attention  ·  w running  ·  v previews  ·  m map  ·  i device",
+                    "a внимание  ·  w выполняются  ·  v заголовки  ·  m карта  ·  i доступ",
                 ),
                 "2",
             )

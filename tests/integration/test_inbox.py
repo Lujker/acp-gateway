@@ -212,3 +212,21 @@ async def test_reader_cannot_enable_previews_without_permission(terminal, monkey
     out = capsys.readouterr().out
     assert "only read the list" in out and "Saved question" not in out
     assert ("GET", "/api/v1/me") in t.calls
+
+
+async def test_m_key_scoped_map_and_declined_grant(terminal, monkeypatch, capsys):
+    t = terminal
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    answers = iter(["m", "", "q"])
+    monkeypatch.setattr("builtins.input", lambda label: next(answers))
+    assert await t.run("inbox", "-i", "--lang", "ru") == 0
+    assert "Компьютеры" in capsys.readouterr().out
+    assert ("GET", "/api/v1/nodes") in t.calls
+    assert not t.sessions.list_active()
+    assert await t.run("devices", "issue", "Viewer", "--out", t.file) == 0
+    t.calls.clear()
+    answers = iter(["m", "q"])
+    assert await t.run("inbox", "-i", "--device-file", t.file, "--lang", "ru") == 0
+    assert ("GET", "/api/v1/nodes") not in t.calls
+    assert "права" in capsys.readouterr().out.lower()
