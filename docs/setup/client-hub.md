@@ -2,10 +2,9 @@
 
 [Русский](client-hub.ru.md) · [Documentation](../README.md) · [OpenAPI](../client-v1.openapi.json)
 
-> **Development preview on `feature/client-hub`.** These examples require
-> matching client and dispatcher builds from this branch. Stable 0.2.8 and the
-> `release/p419-030` candidate predate this feature. Review the
-> [database upgrade and rollback](update-0.3.0.ru.md) before switching builds.
+> **Available in 0.3.0.** Use matching client and dispatcher versions.
+> Before upgrading an existing dispatcher, read the
+> [database backup and rollback guide](update-0.3.0.ru.md).
 
 Find a task that finished while Telegram was disconnected, read the saved answer
 and leave the delivery record untouched. The inbox runs locally on the dispatcher.

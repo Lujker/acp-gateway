@@ -40,12 +40,16 @@ out of chats and leave the owner API on localhost.
 
 ## Quick start
 
+> **Upgrading from 0.2.8?** [Back up the dispatcher first](docs/setup/update-0.3.0.ru.md).
+> On first startup, 0.3.0 upgrades the database from schema 10 to 12.
+> To roll back, restore the previous program and its matching backup.
+
 This example uses an Ubuntu dispatcher, a Windows PC running Hermes Desktop
 and a private Telegram bot. Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
 and run the following in a terminal on **both machines** for a fresh installation.
 
 ```sh
-uv tool install --python 3.12 "acp-gateway==0.2.8"
+uv tool install --python 3.12 "acp-gateway==0.3.0"
 uv tool update-shell
 ```
 
@@ -81,23 +85,28 @@ Open a new terminal and verify the installation with `acpgw version --json`.
 | Read a saved answer | `/result JOB_ID` |
 | Return to a dialogue | `/switch ID` |
 
-[All commands in 0.2.8](https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram.md) ·
-[Recovery guide](docs/setup/telegram-recovery.md)
+[All Telegram commands](docs/setup/telegram.md) · [Recovery guide](docs/setup/telegram-recovery.md)
 
-## Development preview
+## One inbox for Telegram, CLI and MCP
 
-The [personal task inbox](docs/setup/client-hub.md) in `feature/client-hub`
-brings CLI, Telegram and MCP history into one terminal view. Filter for failed
-delivery or pending human decisions and open a saved answer by ID. The preview
-also includes [OpenAPI for local readers](docs/client-v1.openapi.json) and
-domain names for the dispatcher and enrolled computers.
+On the dispatcher, open the [task inbox](docs/setup/client-hub.md) to read
+a saved answer, find pending approvals or check which replies may have been
+lost. Opening a task leaves its delivery status alone and never repeats a run.
+
+```sh
+acpgw inbox -i
+acpgw inbox --attention
+acpgw inbox --watch --json
+```
+
+Use [temporary read-only access](docs/setup/client-hub.md) for a local
+client. [OpenAPI](docs/client-v1.openapi.json) describes the available
+requests and events. Run `acpgw addresses` to check the advertised WSS
+address and computer aliases offline.
 
 ## Versions and support
 
-[Stable 0.2.8](docs/releases/0.2.8.md) improves recovery after a short
-disconnect and interrupted Claude Code turns. [Upgrade both ends](docs/setup/update-0.2.8.ru.md)
-to enable stream recovery. Back up your data before switching to a development
-build. The source branch includes unreleased features.
+[What's new in 0.3.0](docs/releases/0.3.0.md) · [Upgrade and rollback](docs/setup/update-0.3.0.ru.md)
 
 Hermes Desktop is the recommended starting point. Managed [Codex](docs/setup/codex-managed.md)
 and [Claude Code](docs/setup/claude-code-managed.md) are experimental.

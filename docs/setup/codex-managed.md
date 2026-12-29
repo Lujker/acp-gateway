@@ -99,7 +99,7 @@ The profile can run in a local gateway or on an outgoing connector. Existing
 connector enrollment and `computer/agent` addressing are reused; the local Codex
 profile and credentials stay on the agent computer. Dispatcher and connector
 must both run source that accepts `kind: codex`; an older dispatcher does not
-acquire that support from a new connector alone. For current upgrade instructions see [0.2.8](update-0.2.8.ru.md).
+acquire that support from a new connector alone. For current upgrade instructions see [0.3.0](update-0.3.0.ru.md).
 
 Use the existing session/new and prompt workflows in [the CLI](gateway.md) or
 [Telegram](telegram.md). A new dedicated dialogue must be created explicitly;

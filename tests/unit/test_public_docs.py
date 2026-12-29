@@ -41,6 +41,9 @@ class Page(HTMLParser):
                 values.add(attrs[attr])
         for attr in ("aria-labelledby", "aria-describedby", "aria-controls"):
             self.references.update(attrs.get(attr, "").split())
+        if localized := attrs.get("data-guide-ru"):
+            assert tag == "a" and attrs.get("href") and attrs.get("data-ru")
+            self.links.add(localized)
         if href := attrs.get("href"):
             if href.startswith("#"):
                 self.references.add(href[1:])
@@ -62,6 +65,12 @@ def test_stable_installation_instructions_agree():
     for source in (read("README.ru.md"), guide, distribution, page):
         assert re.findall(pins, source) == [version]
     assert f"v{version}<" in page
+    assert f'/releases/tag/v{version}"' in page
+    assert f"/blob/v{version}/docs/setup/update-{version}.ru.md" in page
+    assert f"/blob/v{version}/docs/setup/self-install-pypi.ru.md" in page
+    for language in ("", ".ru"):
+        assert f"/blob/v{version}/docs/setup/client-hub{language}.md" in page
+    assert "acpgw inbox --attention" in page
     assert f"update-{version}.ru.md" in guide
     assert (ROOT / f"docs/releases/{version}.md").is_file()
     assert (ROOT / f"docs/setup/update-{version}.ru.md").is_file()

@@ -37,10 +37,12 @@ that an update exists or succeeded. Source, file and binary installs normally us
 their original package manager. Managed Windows dispatchers and macOS remain
 unsupported.
 
-### Editable Git connector (P4.19 development builds)
+<a id="editable-git-connector-p419-development-builds"></a>
 
-Stable 0.2.8 cannot bootstrap this path. Install a build containing the Git
-updater locally first. This is an optional way to maintain **one dedicated
+### Editable Git connector
+
+Install 0.3.0 locally before enabling Git updates. Version 0.2.8 cannot
+bootstrap the updater. This is an optional way to maintain **one dedicated
 connector checkout** on Windows or Linux. A developer checkout stays manual
 unless its owner creates and enables a policy on that PC.
 

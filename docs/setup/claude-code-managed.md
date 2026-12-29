@@ -7,7 +7,7 @@ Safe/work profiles, cancellation and scoped persisted resume are implemented in
 stable releases since 0.2.3. Scoped checks and independent review are recorded
 in the [evidence journal](../items/connector-harness-adapters.ru.md). The owner confirmed basic Windows→WSL use and provisionally closed remaining
 shipped-function acceptance on 2026-10-27; reopen only on reported problems. Synthetic peers do not establish live model or Desktop
-support. Use dispatcher and connector **0.2.8** for all answer and recovery fixes below.
+support. Use dispatcher and connector **0.2.8 or later** for all answer and recovery fixes below.
 
 The adapter launches a dedicated native Claude Code `stream-json` child per
 conversation and uses the existing AgentClient, connector relay and human approval

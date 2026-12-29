@@ -48,6 +48,9 @@ review permission requests on your phone and return to the saved answer later.
 
 [Interactive demo](https://lujker.github.io/acp-gateway/?lang=en) · [Русский](https://github.com/Lujker/acp-gateway/blob/main/README.ru.md) · [Documentation](https://github.com/Lujker/acp-gateway/tree/main/docs)
 
+**Upgrading from 0.2.8?** [Back up your dispatcher before starting 0.3.0](https://github.com/Lujker/acp-gateway/blob/v0.3.0/docs/setup/update-0.3.0.ru.md).
+The database upgrade requires a matching backup if you roll back.
+
 ## First installation
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run
@@ -70,6 +73,13 @@ In a private bot chat, select an agent with `/computers` and start a dialogue
 with `/new`. Review the requested action and file path before granting access.
 If you missed a reply, find the task in `/jobs`. Check `/delivery JOB_ID` or
 read the saved answer with `/result JOB_ID` without starting another run.
+
+## On the dispatcher
+
+Run `acpgw inbox -i` to browse Telegram, CLI and MCP tasks in one place.
+Use `acpgw inbox --attention` to find missing replies or pending decisions.
+[Read the inbox guide](https://github.com/Lujker/acp-gateway/blob/v0.3.0/docs/setup/client-hub.md)
+for local read-only access, WSS addresses and computer aliases.
 
 [Release notes](https://github.com/Lujker/acp-gateway/releases) · [Report an issue](https://github.com/Lujker/acp-gateway/issues) · [Support development via Tribute](https://web.tribute.tg/d/WsB)
 '''

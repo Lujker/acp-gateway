@@ -42,13 +42,17 @@
 
 ## Установка
 
+> **Переходите с 0.2.8?** [Сначала сохраните резервную копию диспетчера](docs/setup/update-0.3.0.ru.md).
+> При первом запуске 0.3.0 меняет схему базы с 10 на 12. Для возврата
+> понадобятся предыдущая версия программы и соответствующая ей копия данных.
+
 Для первого запуска возьмём сервер Ubuntu, компьютер с Windows и Hermes
 Desktop, а также личного бота Telegram. Для новой установки подготовьте
 [uv](https://docs.astral.sh/uv/getting-started/installation/) и выполните
 команды в терминале **на обеих машинах**.
 
 ```sh
-uv tool install --python 3.12 "acp-gateway==0.2.8"
+uv tool install --python 3.12 "acp-gateway==0.3.0"
 uv tool update-shell
 ```
 
@@ -85,24 +89,29 @@ uv tool update-shell
 | Открыть сохранённый результат | `/result JOB_ID` |
 | Вернуться к диалогу | `/switch ID` |
 
-[Все команды версии 0.2.8](https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram.md) ·
-[Восстановление ответов](docs/setup/telegram-recovery.md)
+[Все команды Telegram](docs/setup/telegram.md) · [Восстановление ответов](docs/setup/telegram-recovery.md)
 
-## В разработке
+## Единый центр задач для Telegram, CLI и MCP
 
-[Единый центр задач](docs/setup/client-hub.ru.md) в ветке `feature/client-hub`
-объединяет историю CLI, Telegram и MCP. В терминале можно найти задачи,
-ожидающие решения, проверить доставку и открыть сохранённый ответ. Там же
-доступны [OpenAPI для локальных клиентов](docs/client-v1.openapi.json)
-и доменные имена для диспетчера и привязанных компьютеров.
+Откройте [центр задач](docs/setup/client-hub.ru.md) на диспетчере.
+Здесь можно прочитать сохранённый ответ, найти запросы на подтверждение
+и проверить, какие сообщения могли потеряться. Просмотр сохраняет статус
+доставки и не запускает задание повторно.
+
+```sh
+acpgw inbox -i --lang ru
+acpgw inbox --attention
+acpgw inbox --watch --json
+```
+
+Локальному приложению можно [выдать временный доступ на чтение](docs/setup/client-hub.ru.md).
+Запросы и события описаны в [OpenAPI](docs/client-v1.openapi.json).
+Команда `acpgw addresses` покажет внешний адрес WSS и имена компьютеров без
+обращения к сети.
 
 ## Версии и поддержка
 
-[Стабильная версия 0.2.8](docs/releases/0.2.8.md) улучшает восстановление
-связи после краткого обрыва и продолжение прерванных диалогов Claude Code.
-Для восстановления потоков [обновите диспетчер и коннекторы](docs/setup/update-0.2.8.ru.md).
-В исходниках есть ещё не выпущенные функции. Перед переходом на сборку
-из исходников сохраните резервную копию данных.
+[Что нового в 0.3.0](docs/releases/0.3.0.md) · [Обновление и откат](docs/setup/update-0.3.0.ru.md)
 
 Начать проще всего с Hermes Desktop. Управляемые профили
 [Codex](docs/setup/codex-managed.md) и [Claude Code](docs/setup/claude-code-managed.md)

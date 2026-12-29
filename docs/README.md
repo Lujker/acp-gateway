@@ -18,10 +18,9 @@ Historical documents are not current installation instructions.
 | Use Docker for a dispatcher and Linux/WSL connectors | [VPS runbook](setup/vps-acceptance.md), [Russian](setup/vps-acceptance.ru.md) |
 | Run the dispatcher in Docker behind the host's reverse proxy, or move a native dispatcher into Docker | [Docker dispatcher (Russian)](setup/vps-docker.ru.md) |
 | Configure autostart | [Services](setup/service.md) |
-| Upgrade dispatcher and connectors to 0.2.8 | [Upgrade instructions (Russian)](setup/update-0.2.8.ru.md) |
-| Browse tasks, grant local readers and use domain names (development branch) | [Personal inbox](setup/client-hub.md), [по-русски](setup/client-hub.ru.md), [OpenAPI](client-v1.openapi.json) |
-| Preview 0.3.0 (unpublished) | [Changes](releases/0.3.0.md), [database backup and rollback (Russian)](setup/update-0.3.0.ru.md) |
-| Current release 0.2.8 | [Release notes](releases/0.2.8.md), [publication and deployment](releases/0.2.8-publication.md) |
+| Upgrade to 0.3.0 | [Release notes](releases/0.3.0.md), [database backup and rollback (Russian)](setup/update-0.3.0.ru.md) |
+| Browse tasks, grant local readers and use domain names | [Personal inbox](setup/client-hub.md), [по-русски](setup/client-hub.ru.md), [OpenAPI](client-v1.openapi.json) |
+| Previous release 0.2.8 | [Release notes](releases/0.2.8.md), [publication and deployment](releases/0.2.8-publication.md) |
 | Connector fixes in 0.2.6 | [Release notes](releases/0.2.6.md), [publication](releases/0.2.6-publication.md) |
 | Historical upgrade to 0.2.3 / 0.2.2 | [0.2.3](setup/update-0.2.3.ru.md), [0.2.2](setup/update-0.2.2.ru.md) |
 | Updates out of the box (since 0.2.2) | [Normal setup and first start](setup/updates-out-of-box.md) |
@@ -32,7 +31,7 @@ Historical documents are not current installation instructions.
 
 | Task | Guide |
 | --- | --- |
-| Telegram bot, commands and approval controls | [Telegram](setup/telegram.md), [памятка для версии в разработке](setup/telegram-operations.ru.md) |
+| Telegram bot, commands and approval controls | [Telegram](setup/telegram.md), [памятка на русском](setup/telegram-operations.ru.md) |
 | Telegram delivery and status recovery | [Delivery and recovery](setup/telegram-recovery.md) |
 | CLI and local HTTP/SSE API | [Gateway](setup/gateway.md) |
 | Expose agents to Hermes through MCP | [Hermes MCP](setup/hermes.md) |

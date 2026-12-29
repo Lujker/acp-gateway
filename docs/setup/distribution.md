@@ -13,7 +13,7 @@ For a fresh installation on the dispatcher or PC, install
 [uv](https://docs.astral.sh/uv/getting-started/installation/) first.
 
 ```bash
-uv tool install --python 3.12 "acp-gateway==0.2.8"
+uv tool install --python 3.12 "acp-gateway==0.3.0"
 uv tool update-shell
 ```
 
@@ -25,7 +25,7 @@ configure the local agent and select its startup mode.
 [Ubuntu and Windows walkthrough](self-install-pypi.ru.md).
 
 For an existing installation, back up data and check active work before
-following the [upgrade instructions](update-0.2.8.ru.md). Update the
+following the [upgrade instructions](update-0.3.0.ru.md). Update the
 dispatcher first and the connectors one at a time. Keep the same configuration
 and data paths. A direct reinstall can bypass the service lifecycle checks.
 
@@ -42,17 +42,17 @@ Until then, the same bundle can be transferred from a local build over SSH/SCP.
 
 ```bash
 # With the bundle and SHA256SUMS in the current directory; use the actual version:
-grep '  acpgw-0\.2\.8-bundle\.tar\.gz$' SHA256SUMS | sha256sum -c - || exit 1
-tar -xzf acpgw-0.2.8-bundle.tar.gz
-cd acpgw-0.2.8
+grep '  acpgw-0\.3\.0-bundle\.tar\.gz$' SHA256SUMS | sha256sum -c - || exit 1
+tar -xzf acpgw-0.3.0-bundle.tar.gz
+cd acpgw-0.3.0
 sh install.sh
 uv tool update-shell
 acpgw version
 acpgw config check
 ```
 
-On Windows, extract with `tar -xzf acpgw-0.2.8-bundle.tar.gz`, enter the
-`acpgw-0.2.8` directory and run `powershell -NoProfile -File .\install.ps1`.
+On Windows, extract with `tar -xzf acpgw-0.3.0-bundle.tar.gz`, enter the
+`acpgw-0.3.0` directory and run `powershell -NoProfile -File .\install.ps1`.
 Use `-ConfigDir C:\path\to\config` for a custom configuration directory.
 The installer does not change the machine's PowerShell execution policy.
 
@@ -66,23 +66,23 @@ the extracted bundle is not needed for day-to-day operation.
 Direct installation of a reviewed wheel also works:
 
 ```bash
-uv tool install --python 3.12 ./acp_gateway-0.2.8-py3-none-any.whl
+uv tool install --python 3.12 ./acp_gateway-0.3.0-py3-none-any.whl
 acpgw setup
 ```
 
 This direct command uses wheel dependency ranges. Use the bundle installer or
 `--constraints requirements.lock.txt` for the release's tested dependency set.
 
-See [PyPI](https://pypi.org/project/acp-gateway/0.2.8/) and the
-[GitHub Release](https://github.com/Lujker/acp-gateway/releases/tag/v0.2.8)
+See [PyPI](https://pypi.org/project/acp-gateway/0.3.0/) and the
+[GitHub Release](https://github.com/Lujker/acp-gateway/releases/tag/v0.3.0)
 for the published files. The corresponding Linux x86_64 image is
-`ghcr.io/lujker/acp-gateway:0.2.8`.
-[Immutable image and upgrade steps](update-0.2.8.ru.md#docker-диспетчер).
+`ghcr.io/lujker/acp-gateway:0.3.0`.
+[Back up your data and review the upgrade steps](update-0.3.0.ru.md#установка).
 
 Use a dedicated virtual environment for pip. For routine registry updates
 use a managed uv tool installation. Editable Git connectors have a
 [separate opt-in path](updates-out-of-box.md#editable-git-connector-p419-development-builds)
-in development builds.
+in 0.3.0.
 
 ## Internal commands
 
@@ -115,13 +115,15 @@ Before updating, stop both services if installed and any foreground Gateway,
 connector or dispatcher from this installation. First complete/cancel active
 jobs; an update does not recover an interrupted tool action.
 
-Current development sources provide [admission reservation](maintenance.md)
+The dispatcher provides [admission reservation](maintenance.md)
 through `maintenance prepare/resume/status`. Linux systemd installations can
 use the opt-in managed cycle below. Plain `update` retains its stopped-process
-precondition. Current Windows connector sources also support a managed Task
+precondition. Windows connectors also support a managed Task
 Scheduler cycle; fresh installed-package Windows acceptance remains open.
 
-### Linux systemd update with service restoration (development)
+<a id="linux-systemd-update-with-service-restoration-development"></a>
+
+### Linux systemd update with service restoration
 
 ```bash
 acpgw --config /absolute/path/config.yaml --env-file /absolute/path/.env \
@@ -164,7 +166,9 @@ database with the same service lifecycle; the database consequences below apply.
 Linux uses a synchronous coordinator; Windows has the handoff below. It does not reboot
 hosts, configure lingering, or prove remote Hermes/VPS connectivity.
 
-### Windows connector update with task restoration (development)
+<a id="windows-connector-update-with-task-restoration-development"></a>
+
+### Windows connector update with task restoration
 
 ```powershell
 acpgw --config C:\private\acpgw\config.yaml --env-file C:\private\acpgw\.env update --with-services --from C:\reviewed\acp-gateway
@@ -203,9 +207,9 @@ acpgw service --role connector stop
 # For a registry installation:
 acpgw update
 # To change a registry version constraint intentionally:
-acpgw update --version 0.2.8
+acpgw update --version 0.3.0
 # For a downloaded/extracted release:
-acpgw update --from /absolute/path/acp_gateway-0.2.8-py3-none-any.whl --constraints /absolute/path/requirements.lock.txt
+acpgw update --from /absolute/path/acp_gateway-0.3.0-py3-none-any.whl --constraints /absolute/path/requirements.lock.txt
 ```
 
 Run only the stop commands for services you have installed. New versions hold

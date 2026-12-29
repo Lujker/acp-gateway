@@ -31,12 +31,15 @@ Telegram на хосте также нужны `uv`, работающий пол
 доступ владельца развёртывания к Docker. Запускайте подготовку от обычного
 пользователя, которому будут принадлежать файлы и служба.
 
-В примере используется [релиз 0.2.8](https://github.com/Lujker/acp-gateway/releases/tag/v0.2.8)
+Для существующей установки [сначала подготовьте резервную копию](update-0.3.0.ru.md).
+Версия 0.3.0 изменяет схему базы при первом запуске.
+
+В примере используется [релиз 0.3.0](https://github.com/Lujker/acp-gateway/releases/tag/v0.3.0)
 и сеть уже работающего прокси. Для другого варианта выберите его файл из
 таблицы. Имя в `--compose-file` задаётся относительно `deploy/docker/`.
 
 ```bash
-git clone --branch v0.2.8 https://github.com/Lujker/acp-gateway.git ~/projects/acp-gateway
+git clone --branch v0.3.0 https://github.com/Lujker/acp-gateway.git ~/projects/acp-gateway
 cd ~/projects/acp-gateway
 python3 deploy/docker/prepare.py --compose-file compose.proxy.yaml
 cd deploy/docker

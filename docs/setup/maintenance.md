@@ -1,11 +1,10 @@
-# Dispatcher admission during planned maintenance (development)
+# Dispatcher admission during planned maintenance
 
-The current source provides an owner-only reservation that pauses new dispatcher
+ACP Gateway provides an owner-only reservation that pauses new dispatcher
 turns and session creation across Telegram, CLI and the owner API. This is the
 first part of managed service updates. Linux/systemd now has an opt-in
 [`update --with-services` coordinator](distribution.md#linux-systemd-update-with-service-restoration-development).
-Plain `update` continues to require stopped processes. Current sources also
-provide a [Windows task coordinator](distribution.md#windows-connector-update-with-task-restoration-development);
+Plain `update` continues to require stopped processes. You can also use a [Windows task coordinator](distribution.md#windows-connector-update-with-task-restoration-development);
 fresh installed-package Windows acceptance remains open.
 
 Use the same global `--config` and `--env-file` as the running dispatcher:

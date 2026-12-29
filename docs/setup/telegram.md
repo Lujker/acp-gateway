@@ -5,9 +5,9 @@ Start with [installation](self-install-pypi.ru.md) and
 `/jobs`, then `/delivery JOB_ID` and `/result JOB_ID` before sending another prompt.
 See [recovery and status configuration](telegram-recovery.md).
 
-This guide covers the development branch. For the commands in stable 0.2.8,
-use the [versioned guide](https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram.md).
-P4.19 features require a newer build.
+This guide covers 0.3.0. For earlier installs, see the
+[0.2.8 guide](https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram.md).
+The [local inbox](client-hub.md) also works when Telegram is unreachable.
 
 Navigation buttons edit their panel; agent answers and approval cards remain
 separate messages. Job history and saved results belong to the requesting chat
@@ -184,7 +184,7 @@ to the original page, including after selection. Text commands `/dialogue ID [PA
 and `/switch ID [PAGE]` offer the same actions; the default return page is 1.
 Invalid pages and dialogues outside this chat/agent are rejected before selection.
 
-In the P4.19.2 source implementation, navigation panels include a destination
+Navigation panels include a destination
 footer with the selected dialogue, agent, observed provider/model when available,
 computer and cwd. Name/profile input replaces that footer with the purpose of
 the next text. Unknown models are labelled unknown; configured defaults are not
@@ -197,10 +197,9 @@ snapshot; use `/context` for the current selection.
 The compact `/sessions` list keeps long working paths in dialogue details so
 the list and pagination controls fit together. It covers dialogues known to the
 gateway for the selected agent, not every native chat on the computer. `/recent`
-still shows the ten most recent dialogues across routes. These source changes
-are not evidence of a released or deployed version.
+still shows the ten most recent dialogues across routes.
 
-P4.19 source development also adds **История**, **Статус** and **Папка** in
+Version 0.3.0 adds **История**, **Статус** and **Папка** in
 dialogue cards and recent-dialogue previews. History reads the dispatcher's
 saved turns without selecting a dialogue or calling a model. Older/newer
 buttons use exact job IDs; long prompts/answers have text-fragment buttons.
@@ -220,7 +219,7 @@ checks the selected route, and never retries an ambiguous creation automatically
 Managed/connector routes retain their configured local cwd policy and require
 another profile for another folder; the card links to PC profiles when available.
 
-P4.19 source development (schema 12) signs result fragments with the original
+Version 0.3.0 (schema 12) signs result fragments with the original
 dialogue, route/computer/cwd and saved model observation where available. A turn's
 source snapshot is captured when the job is admitted. The selected destination
 is labelled as a snapshot at send time. Automatic delivery pins its presentation
@@ -363,7 +362,7 @@ resubmitting. Diagnostics remain redacted. These controls are shipped.
 See [implementation evidence and remaining UX](../items/telegram-recovery.ru.md).
 
 
-### Return points, blocked dialogues and rejected text (P4.19 source)
+### Return points, blocked dialogues and rejected text
 
 - **📝 Завершить и сохранить** (dialogue card, running job card) asks the agent
   to wrap up without starting new changes and write a return point: goal, what
@@ -424,7 +423,7 @@ identity; selection itself does not create another process.
 
 Managed Claude keeps a dedicated child per open dialogue. Managed Codex uses an
 app-server process per transport, which may serve several dialogues. After an
-answer, these processes can wait in the background. Stable 0.2.8 has no idle timeout.
+answer, these processes can wait in the background. Version 0.2.8 had no idle timeout.
 With Windows→WSL profiles, the processes run inside the configured distribution.
 `running_sessions: 0` means no active turns, not zero resident agent processes.
 A waiting process alone is not evidence of a hung turn.
@@ -434,7 +433,7 @@ in this Telegram chat. Cancellation ends a turn; it does not promise process
 termination. Stopping the connector service invokes cleanup of its owned agent
 processes; the gateway does not shut down the entire WSL distribution.
 
-In [P4.19 development builds](../plans/p4.19-progress.ru.md), a connector
+In [0.3.0](../releases/0.3.0.md), a connector
 can close an entire idle managed transport after 1,800 seconds by default.
 An active dialogue keeps its shared transport alive. Use `idle_timeout: 0`
 in the agent settings to disable cleanup.
@@ -477,7 +476,7 @@ check route/selection revisions and cannot replace a newer choice. No fallback
 to a different route and no automatic prompt or session creation occurs.
 
 
-### Final stage/model hints and VPS preview
+### Final stage and model hints
 
 The initial work card acknowledges admission as **Принято диспетчером**; subsequent
 edits show real execution/approval/final states. Model intent, pending/deferred,
@@ -486,11 +485,9 @@ from confirmed application; an explicit reconciliation inspects the retained
 operation without replaying the model setter. Queue/other questions are not shown
 without real adapter capabilities.
 
-Use the [Docker preview instructions](telegram-preview-docker.ru.md) to try the
-unpublished branch on an existing VPS. Publication and live acceptance remain
-separate from source verification.
+[Docker installation](vps-docker.ru.md) · [Upgrade and rollback](update-0.3.0.ru.md)
 
-### Private help and computer health (P4.19 development builds)
+### Private help and computer health
 
 Open `/help` for five short guides to computers, dialogues, jobs, updates
 and local commands. Topic buttons edit the same message. Reading help does
@@ -515,7 +512,7 @@ from this private chat, up to 32 candidates among its 50 most recent dialogues.
 These counts cover processes owned by the connector. They exclude other
 desktop apps and independent agent sessions.
 
-### Direct shell (P4.19 source development)
+### Direct shell
 
 Select a dialogue backed by a connected computer and send `!command` to run
 directly through its connector, without a model request. The local profile must
@@ -565,7 +562,7 @@ See [the companion setup and recovery guide](remote-updates.md) for native uv se
 Windows paths, Docker-host policy, immutable images and rollback boundaries.
 For a new installation, start with [update setup](updates-out-of-box.md).
 
-In P4.19 development builds, long lists use **Назад** and **Далее** within
+Long lists use **Назад** and **Далее** within
 the original message. Update buttons refer only to visible targets. A failed
 release refresh clears the cached version and artifact checks. Check again
 before preparing a new update. History distinguishes failed, cancelled and

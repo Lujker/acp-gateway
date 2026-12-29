@@ -67,10 +67,9 @@ is activated, legacy credentials do not regain relay/update access through it.
 
 ## Connecting by domain name
 
-The [personal client preview](client-hub.md#dispatcher-address-and-computer-names)
-adds an offline `acpgw addresses` command, an optional advertised WSS address
-and local aliases for enrolled computers. The pairing flow below also works
-on the stable version.
+Run [`acpgw addresses`](client-hub.md#dispatcher-address-and-computer-names)
+on the dispatcher to check its advertised WSS address and aliases for paired
+computers. The command works offline. Verify DNS, TLS and proxy routes separately.
 
 The PC initiates the connection. In the **Server connection URL** field of
 `acpgw connect`, enter the dispatcher's address. Replace `gw.example.net`
