@@ -144,8 +144,18 @@ def _private(directory: Path, *files: Path, create=False):
             ensure_private_directory(directory)
         check_private_paths([directory, *files], directories=[directory.parent], purpose="Mesh")
         return
+    # The parent controls replacement of the entire trust directory. Reject
+    # writable shared data directories and redirects before creating any files.
     if create:
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        parent = directory.parent.lstat()
+    except OSError:
+        raise ValueError("missing mesh data directory") from None
+    if not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid() or parent.st_mode & 0o022:
+        raise ValueError("mesh requires a user-owned data directory without shared write access")
+    if create:
+        directory.mkdir(mode=0o700, exist_ok=True)
     for path in (directory, *files):
         try:
             info = path.lstat()

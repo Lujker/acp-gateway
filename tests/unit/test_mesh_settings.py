@@ -175,3 +175,61 @@ def test_mesh_cli_is_offline_and_never_prints_key(tmp_path, capsys):
     assert "PRIVATE" not in captured.out + captured.err
     assert cli("check", "--dispatcher-url", "ws://desk.example.org/connect") != 0
     assert Path(data, "mesh").is_dir()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX writable parent")
+def test_reject_unsafe_data_directory_before_writing_keys(tmp_path):
+    from acp_gateway.connectors.mesh_identity import MeshIdentity
+
+    directory = tmp_path / "shared"
+    directory.mkdir()
+    directory.chmod(0o777)
+    own = MeshIdentity(directory)
+    with pytest.raises(ValueError):
+        own.initialize("work")
+    assert not own.root.exists()
+    directory.chmod(0o700)
+    alias = tmp_path / "link"
+    alias.symlink_to(directory, target_is_directory=True)
+    with pytest.raises(ValueError):
+        MeshIdentity(alias).initialize("work")
+    own.initialize("work")
+    directory.chmod(0o770)
+    with pytest.raises(ValueError):
+        own.current()
+    directory.chmod(0o700)
+    own.current()
+
+
+def test_expired_peer_cannot_be_loaded_even_with_the_matching_digest(tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    import acp_gateway.connectors.mesh_identity as identity
+
+    left = identity.MeshIdentity(tmp_path / "left")
+    right = identity.MeshIdentity(tmp_path / "right")
+    peer = right.initialize("right")
+    left.initialize("left")
+    left.trust("right", right.public_path, peer.fingerprint)
+
+    class Future(datetime):
+        @classmethod
+        def now(cls, tz=UTC):
+            return datetime.now(tz) + timedelta(days=367)
+
+    monkeypatch.setattr(identity, "datetime", Future)
+    with pytest.raises(ValueError, match="expired"):
+        left.peer("right")
+    with pytest.raises(ValueError, match="expired"):
+        left.contexts("left", {"right"}, set())
+
+
+def test_identity_conflict_does_not_replace_an_existing_certificate(tmp_path):
+    from acp_gateway.connectors.mesh_identity import MeshIdentity
+
+    active = MeshIdentity(tmp_path / "store")
+    previous = active.initialize("work")
+    active.key_path.unlink()
+    with pytest.raises(ValueError):
+        active.initialize("other")
+    assert active.public_path.read_bytes() == previous.pem and not active.key_path.exists()
