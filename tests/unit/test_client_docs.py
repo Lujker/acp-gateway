@@ -102,3 +102,32 @@ def test_standby_guide_has_parseable_settings_commands_and_schema(suffix):
         assert parser.parse_args(shlex.split(line)).command == "maintenance"
     for target in re.findall(r"\]\(([^)]+)\)", guide):
         assert (file.parent / target).is_file()
+
+
+@pytest.mark.parametrize("suffix", ["", ".ru"])
+def test_offline_guide_matches_cli_and_default_policy(suffix):
+    guide_path = ROOT / "docs" / "setup" / f"offline{suffix}.md"
+    guide = guide_path.read_text(encoding="utf-8")
+    (example,) = re.findall(r"\x60{3}yaml\n(.*?)\x60{3}", guide, re.S)
+    assert Settings.model_validate(yaml.safe_load(example)).connector.offline_worker
+    assert not Settings().connector.offline_worker
+    parser = _build_parser()
+    commands = [
+        parser.parse_args(shlex.split(line)) for line in re.findall(r"^acpgw (.+)$", guide, re.M)
+    ]
+    assert {c.offline_action for c in commands if c.command == "offline"} == {
+        "status",
+        "enable",
+        "prepare",
+        "run",
+        "queue",
+        "show",
+        "list",
+        "cancel",
+        "results",
+        "disable",
+    }
+    for term in ("test-report.json", "512", "1024", "900", "unknown", "relay_only", "tasks.lock"):
+        assert term in guide
+    for target in re.findall(r"\]\(([^)]+)\)", guide):
+        assert (guide_path.parent / target).is_file()

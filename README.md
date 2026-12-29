@@ -131,6 +131,10 @@ For a dispatcher process crash on a working host, see
 These features are under review. The first normal start upgrades the database
 to schema 16, including when standby is off.
 
+On the dynamic mesh development branch, a paired PC can
+[save a test summary without the dispatcher](docs/setup/offline.md).
+This opt-in action runs locally and can return a saved result after a restart.
+
 ## Versions and support
 
 [What's new in 0.3.0](docs/releases/0.3.0.md) · [Upgrade and rollback](docs/setup/update-0.3.0.ru.md)

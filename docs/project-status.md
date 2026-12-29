@@ -2,6 +2,14 @@
 
 [Documentation](README.md) · [Roadmap and current queue](../road-map.md)
 
+## Dynamic mesh branch · under development
+
+The first [offline connector task](setup/offline.md) records three counters
+from a fixed report on a paired Windows or Linux PC. The owner can run it
+locally or explicitly queue it for the running connector. The grant and the
+worker are both off by default. This is separate from network delivery,
+remote agent control and the published packages.
+
 ## Reliability branch · under review
 
 The [implementation and fault checks](../road-notes.md#p422) cover seven
