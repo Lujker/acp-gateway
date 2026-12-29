@@ -327,3 +327,46 @@ async def test_mesh_off_keeps_legacy_reports_compatible(fleet):
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
+
+
+async def test_office_serves_itself_and_an_isolated_pc_through_one_exit(fleet):
+    """Only the exit can reach the dispatcher. Overlapping RPC IDs stay independent."""
+    f = fleet
+    exit_node = f.mesh("exit")
+    async with f.running("exit", exit_node):
+        f.state.block = True
+        async with f.running("entry"), f.running("work") as leaf:
+            assert f.row("entry")["route"] == {"via": ["exit"], "unavailable": 1}
+            assert f.row("work")["route"] == {"via": ["entry", "exit"], "unavailable": 2}
+            await eventually(lambda: exit_node.maintenance_status()["running_sessions"] == 2)
+            office = await f.dispatcher.open_agent("entry", "echo")
+            desk = await f.dispatcher.open_agent("work", "echo")
+            a, b = f.agents
+
+            def command(label):
+                # Multiple relay buffers per frame and the same JSON-RPC ID on both streams.
+                return {
+                    "jsonrpc": "2.0",
+                    "id": 7,
+                    "method": "session/prompt",
+                    "params": {"text": label * 16000},
+                }
+
+            first, second = command("office"), command("desk")
+            await asyncio.gather(office.send(first), desk.send(second))
+            await eventually(lambda: a.received == [first] and b.received == [second])
+            b.outgoing.put_nowait(note(2))
+            a.outgoing.put_nowait(note(1))
+            replies = await asyncio.wait_for(asyncio.gather(office.receive(), desk.receive()), 5)
+            assert replies == [note(1), note(2)]
+
+            f.store.computers.revoke("work")
+            (outcome,) = await asyncio.wait_for(asyncio.gather(leaf, return_exceptions=True), 8)
+            assert isinstance(outcome, ConnectorAccessError)
+            await eventually(lambda: exit_node.maintenance_status()["running_sessions"] == 1)
+            assert not f.row("work")["connected"] and f.row("entry")["connected"]
+            assert desk.closed.is_set()
+            a.outgoing.put_nowait(note(3))
+            assert await asyncio.wait_for(office.receive(), 3) == note(3)
+            assert a.received == [first] and b.received == [second]
+            await office.close()
