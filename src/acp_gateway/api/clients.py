@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from acp_gateway.connectors.addresses import AGENT_REF, COMPUTER_REF
 from acp_gateway.connectors.mesh_config import MAX_RELAYS, MAX_ROUTES
+from acp_gateway.connectors.mesh_selection import OrderReason
 from acp_gateway.connectors.protocol import ProbeResult
 from acp_gateway.core.bus import (
     ApprovalRequested,
@@ -206,6 +207,7 @@ class NodeLink(BaseModel):
 
     via: list[str | None] | None = Field(max_length=MAX_RELAYS)
     unavailable: int | None = Field(ge=0, le=MAX_ROUTES)
+    order_reason: OrderReason | None = None
     since: datetime | None
     latency_ms: int | None
     recovering: bool
@@ -443,6 +445,13 @@ def _node(row, addresses, visible):
             "recovering": bool(row.get("parked_streams")),
         }
         link = result["link"]
+        if (
+            report
+            and report.get("order_reason")
+            and report["via"]
+            and set(report["via"]) <= visible
+        ):
+            link["order_reason"] = report["order_reason"]
         if row.get("last_overflow_at"):
             link["last_overflow_at"] = row["last_overflow_at"]
         if health := row.get("health"):

@@ -403,10 +403,12 @@ body:has(dialog[open]) { overflow: hidden }
 
 /* Selected route. A diagnostic check never doubles as an agent-ready badge. */
 #mesh-health { border-top: 1px solid var(--line); font-variant-numeric: tabular-nums }
-#mesh-health summary, .mesh-warning, .mesh-empty {
+#mesh-health summary, .mesh-warning, .mesh-empty, .mesh-order {
   padding: 14px clamp(18px, 2.4vw, 32px); margin: 0; font-size: .9rem;
 }
 #mesh-health summary { cursor: pointer; color: var(--text) }
+.mesh-order { display: grid; gap: .25rem; color: var(--soft); background-color: #122339 }
+.mesh-order strong { font-weight: 560; color: var(--blue); line-height: 1.4 }
 #mesh-health summary::marker { color: var(--mint) }
 #mesh-health summary strong { margin-inline: .35rem 1rem }
 #mesh-health summary span, .mesh-empty { color: var(--soft); font-size: .84rem }

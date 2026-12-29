@@ -24,7 +24,7 @@ or last known path for the selected PC. No network discovery takes place.
 | Event | Connector behavior |
 | --- | --- |
 | Direct WSS works | Connect directly and leave the relays idle. |
-| An address is unreachable or the connection times out | Try shorter paths first. Preserve configuration order for equally long paths. |
+| An address is unreachable or the connection times out | Prefer shorter paths by default and configuration order for ties. [Measured ordering](#choosing-fallbacks-by-link-quality) is optional. |
 | A neighbor is busy or cannot reach its next hop | Try the next permitted path. |
 | Certificate error, wrong fingerprint, access denial or path refusal | Stop the current selection. Check trust, the exact URL and access rights. |
 | Direct service returns | Keep the working connection. Try direct first on the next reconnect. |
@@ -208,6 +208,7 @@ connector:
     # leaf_id: home
     # report_health: true
     # probe_interval_seconds: 120
+    # route_selection: quality
     paths:
       - [home, mini]
       - [home, office, edge]
@@ -266,7 +267,7 @@ cannot combine this option with `--dispatcher-url`.
 
 ### Mesh diagnostics
 
-Both settings in the example are off by default. Enable them per computer.
+Diagnostics are off by default. Enable them per computer.
 Reports require a dispatcher that confirms support. An older dispatcher
 continues normal operation without them.
 
@@ -293,6 +294,37 @@ RTT measures round trips on an established connection.
 | Exit offline | Check the dispatcher's reachability from the last relay. |
 | Cause unknown | Older relays may return a generic failure. Check each segment. |
 | Stream overflow | Inspect the task history and stored result. Other streams may still work. |
+
+### Choosing fallbacks by link quality
+
+On an originating PC with two or more fallback paths, uncomment
+`probe_interval_seconds: 120` and `route_selection: quality` in the example.
+Direct WSS stays first. The order is fixed for one connection attempt.
+Working streams stay open and the connector never resubmits commands.
+
+1. The connector uses its own last two checks of each fallback path.
+   Both must be less than 15 minutes old. Samples live only in memory.
+   Restart, missing data, inconsistent outcomes or unsupported checks leave
+   the configured order in place. Peer reports cannot influence selection.
+2. Paths that worked twice move ahead of paths that were unavailable twice.
+   To pass a reachable neighbor, even a candidate's slower time must beat
+   its neighbor's faster time by at least 100 ms and 25%. For example,
+   110 and 120 ms beat 700 and 730 ms. A single spike from 110 to 700 ms
+   is insufficient.
+3. Only locally approved paths, pins and addresses participate. A certificate,
+   access or path refusal during connection stops selection. Initial pairing
+   and path numbers in `mesh check` keep their original order.
+
+Checks rotate across standby paths. For two fallback paths try 120 seconds.
+For six start with 60 seconds. Two rounds must fit inside 15 minutes.
+Slow checks and interruptions may still leave insufficient data. WebView
+and `acpgw inbox --nodes` show the reason for the last fallback order when
+the whole current path is visible. The first choice may have failed.
+`unavailable` counts actual failed attempts, including direct WSS.
+Before the first relay attempt, the connector logs `order_reason` and
+`path_numbers`. Compare the numbers with `mesh check` if every path fails.
+To restore the original order, remove `route_selection` or set it to
+`configured`. Set the check interval to 0 as well to disable probes.
 
 ## 7. See how a task travels
 

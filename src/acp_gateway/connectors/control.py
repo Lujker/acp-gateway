@@ -31,6 +31,7 @@ from acp_gateway.connectors.addresses import mesh_endpoint
 from acp_gateway.connectors.mesh import MeshNetwork, MeshRefused
 from acp_gateway.connectors.mesh_health import ReceivedHealth, monitor
 from acp_gateway.connectors.mesh_report import ReportedRoute
+from acp_gateway.connectors.mesh_selection import OrderReason
 from acp_gateway.connectors.protocol import (
     MAX_DATA_BYTES,
     AgentManifest,
@@ -356,6 +357,7 @@ class ControlDispatcher:
             identity = request.headers.get("X-ACP-Computer", "")
             authorization = request.headers.get("Authorization", "")
             report = request.headers.get("X-ACP-Route")
+            order_reason = request.headers.get("ACP-Mesh-Order")
             # First-generation dedicated relays reserve all extra X-ACP-*
             # headers for worker-only capabilities. Negotiate outside that set.
             health = request.headers.get("ACP-Mesh-Health") == "1"
@@ -385,7 +387,7 @@ class ControlDispatcher:
                 return connection.respond(412, "migration-required; run acpgw connect\n")
             return connection.respond(401, "Unauthorized\n")
         try:
-            connection.reported_route = ReportedRoute.parse(identity, report)
+            connection.reported_route = ReportedRoute.parse(identity, report, order_reason)
         except ValueError:
             return connection.respond(401, "Unauthorized\n")
         connection.computer_grant = (identity, generation)
@@ -690,6 +692,7 @@ class _RelayDial:
     unavailable: int
     stack: contextlib.AsyncExitStack
     probe: bool = False
+    order_reason: OrderReason | None = None
 
     def socket(self):
         return (
@@ -782,6 +785,7 @@ async def connect_control(
                 "Authorization": f"Bearer {credential}",
                 "X-ACP-Computer": hello.computer_id,
                 "X-ACP-Route": route,
+                **({"ACP-Mesh-Order": _dial.order_reason} if _dial and _dial.order_reason else {}),
                 **({"ACP-Mesh-Health": "1"} if mesh_health else {}),
                 **({"X-ACP-Update-Inventory": "1"} if update_inventory else {}),
                 **({"X-ACP-Update-Operations": "1"} if update_operations else {}),
@@ -941,15 +945,27 @@ async def _run_connection(url, *, mesh=None, **options):
         or mesh_endpoint(url) != mesh.url
     ):
         raise ConnectorAccessError("mesh identity or dispatcher URL changed")
-    for index, path in enumerate(((mesh.node,), *mesh.routes)):
+    # One immutable attempt order, never changed while a stream is active.
+    # Count actual failures. Configured path numbers are still used by probes.
+    order = mesh.history.order(mesh)
+    for index, path in enumerate(((mesh.node,), *order.routes)):
+        if index == 1 and order.reason:
+            get_logger(__name__).info(
+                "selecting dispatcher fallback paths",
+                computer_id=mesh.computer_id,
+                order_reason=order.reason,
+                path_numbers=[mesh.routes.index(item) + 1 for item in order.routes],
+            )
         async with contextlib.AsyncExitStack() as stack:
-            dial = _RelayDial(mesh, path, index, stack) if index else None
+            dial = (
+                _RelayDial(mesh, path, index, stack, order_reason=order.reason) if index else None
+            )
             try:
                 return await _serve_connection(url, mesh=mesh, dial=dial, **options)
             except MeshRefused as exc:
                 raise ConnectorAccessError(str(exc)) from None
             except _EndpointUnreachable:
-                if index == len(mesh.routes):
+                if index == len(order.routes):
                     raise ConnectorUnavailable(
                         "all configured dispatcher paths unavailable"
                     ) from None
@@ -1007,6 +1023,7 @@ async def _serve_connection(
             computer_id=hello.computer_id,
             epoch=str(welcome.connection_id),
             via=dial.path[1:] if dial else (),
+            **({"order_reason": dial.order_reason} if dial and dial.order_reason else {}),
         )
         if local_factory is None:
 

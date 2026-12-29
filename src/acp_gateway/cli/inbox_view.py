@@ -68,6 +68,29 @@ _WORDS = {
 }
 
 
+_ORDER_HINTS = {
+    "faster": ("Lower latency in both checks", "Меньшая задержка в обеих проверках"),
+    "available": ("Reachable paths first", "Доступные пути проверены первыми"),
+    "mixed": ("Availability and latency", "Учтены доступность и задержка"),
+    "configured": ("Configured order kept", "Сохранён настроенный порядок"),
+    "pending": (
+        "Configured order while collecting samples",
+        "Пока мало замеров, сохранён настроенный порядок",
+    ),
+    "expired": (
+        "Configured order after samples expired",
+        "Замеры устарели, сохранён настроенный порядок",
+    ),
+    "unstable": (
+        "Configured order after inconsistent checks",
+        "Связь нестабильна, сохранён настроенный порядок",
+    ),
+    "unverified": (
+        "Configured order after an inconclusive trust or protocol check",
+        "Проверка доверия или протокола не дала ответа, сохранён настроенный порядок",
+    ),
+}
+
 _PROBE_HINTS = {
     "probe-unsupported": (
         "This relay only supports work traffic.",
@@ -412,6 +435,9 @@ class InboxView:
 
     def _health(self, link):
         t = self._t
+        if reason := _ORDER_HINTS.get(link.get("order_reason")):
+            title = t("Last fallback order", "Порядок путей при подключении")
+            print_line("    " + title + " · " + t(*reason))
         if at := link.get("last_overflow_at"):
             print_line(
                 "    "

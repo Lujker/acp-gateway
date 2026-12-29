@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -11,6 +11,7 @@ from acp_gateway.connectors.addresses import COMPUTER_ID, domain
 
 MAX_RELAYS = 3
 MAX_ROUTES = 6
+SAMPLE_LIFETIME = 900
 Node = Annotated[str, Field(pattern=f"^{COMPUTER_ID}$")]
 Route = Annotated[tuple[Node, ...], Field(min_length=2, max_length=MAX_RELAYS + 1)]
 
@@ -64,6 +65,7 @@ class MeshSettings(BaseModel):
     relay_only: bool = Field(default=False, strict=True)
     report_health: bool = Field(default=False, strict=True)
     probe_interval_seconds: int = Field(default=0, strict=True, ge=0, le=3600)
+    route_selection: Literal["configured", "quality"] = "configured"
     paths: tuple[Route, ...] = Field(min_length=1, max_length=32)
     peers: dict[Node, Neighbor] = Field(default_factory=dict, max_length=32)
     listen: Listener | None = None
@@ -72,6 +74,8 @@ class MeshSettings(BaseModel):
     def _simple_paths(self):
         if 0 < self.probe_interval_seconds < 60:
             raise ValueError("use zero or at least 60 seconds between mesh checks")
+        if self.route_selection == "quality" and not self.probe_interval_seconds:
+            raise ValueError("quality selection requires explicit mesh checks")
         if self.relay_only and not self.listen:
             raise ValueError("relay_only requires an explicit mesh listener")
         if len(set(self.paths)) != len(self.paths):
@@ -109,4 +113,9 @@ class MeshSettings(BaseModel):
         routes = [path for path in self.paths if path[0] == node]
         if len(routes) > MAX_ROUTES:
             raise ValueError(f"at most {MAX_ROUTES} fallback routes per computer")
+        if self.route_selection == "quality":
+            if len(routes) < 2:
+                raise ValueError("quality selection needs two or more local fallback routes")
+            if self.probe_interval_seconds * (2 * len(routes) - 1) >= SAMPLE_LIFETIME:
+                raise ValueError("reduce the check interval to fit two rounds in 15 minutes")
         return tuple(sorted(routes, key=len))

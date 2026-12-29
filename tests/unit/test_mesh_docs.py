@@ -34,6 +34,14 @@ def test_mesh_guide_routes_and_commands(suffix, first_pair):
         first_pair=first_pair,
     )[2]
     assert monitored.report_health and monitored.probe_interval_seconds == 120
+    measured = topology(
+        source.replace("# probe_interval_seconds:", "probe_interval_seconds:").replace(
+            "# route_selection:", "route_selection:"
+        ),
+        first_pair=first_pair,
+    )[2]
+    assert measured.route_selection == "quality" and monitored.route_selection == "configured"
+    assert measured.routes("home") == home.routes("home")
     assert not home.report_health and home.probe_interval_seconds == 0
     computer = "pc_generated" if first_pair else "home"
     for leaf in [initial, home]:
@@ -68,7 +76,13 @@ def test_mesh_guide_routes_and_commands(suffix, first_pair):
     assert home.routes("home")[probe.probe - 1] == ("home", "office", "edge")
     assert probe.dispatcher_url is None
     for url in re.findall(r"\]\(([^)]+)\)", source):
-        if not url.startswith("https:"):
+        if url.startswith("#"):
+            anchors = {
+                "-".join(title.casefold().split())
+                for title in re.findall(r"^#{1,6} (.+)$", source, re.M)
+            }
+            assert url[1:] in anchors, url
+        elif not url.startswith("https:"):
             target = GUIDES / url.split("#")[0]
             assert target.is_file(), url
             if target.suffix == ".png":

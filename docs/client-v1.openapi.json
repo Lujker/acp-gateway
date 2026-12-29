@@ -319,6 +319,27 @@
             ],
             "title": "Latency Ms"
           },
+          "order_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "faster",
+                  "available",
+                  "mixed",
+                  "configured",
+                  "pending",
+                  "expired",
+                  "unstable",
+                  "unverified"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Reason"
+          },
           "recovering": {
             "title": "Recovering",
             "type": "boolean"

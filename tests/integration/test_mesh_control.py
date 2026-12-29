@@ -929,3 +929,104 @@ async def test_receipt_write_error_is_not_a_stream_overflow(fleet, monkeypatch, 
             assert not f.row().get("last_overflow_at") and not f.agents[0].received
             assert stream.closed.is_set()
             assert f.dispatcher.active["work"].relay.failures["echo"]["code"] == "unavailable"
+
+
+def ranked_mesh(f):
+    from time import monotonic
+
+    mesh = f.mesh("work")
+    mesh.settings = type(mesh.settings).model_validate(
+        mesh.settings.model_dump()
+        | {
+            "probe_interval_seconds": 120,
+            "route_selection": "quality",
+        }
+    )
+    now = monotonic()
+    # Deterministic local samples, not timings of the test host.
+    for at in (now - 245, now - 5):
+        mesh.history.record(SHORT, at, "auth-required", 810, None)
+        mesh.history.record(LONG, at + 1, "auth-required", 115, None)
+    mesh.history._last = now
+    return mesh
+
+
+async def test_quality_reorders_only_a_new_connection_and_resumes_one_turn(fleet):
+    from time import monotonic
+
+    f = fleet
+    mesh = ranked_mesh(f)
+    async with (
+        f.running("mini"),
+        f.running("exit"),
+        f.running("entry"),
+        f.running("work", mesh),
+    ):
+        assert f.row()["route"] == {"via": [], "unavailable": 0}
+        stream = await f.dispatcher.open_agent("work", "echo")
+        agent = f.agents[0]
+        command = {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "session/prompt",
+            "params": {"text": "once"},
+        }
+        await stream.send(command)
+        await eventually(lambda: agent.received == [command])
+        f.state.block = True
+        f.state.attempts.clear()
+        f.dispatcher.active["work"].connection.transport.abort()
+        await eventually(lambda: f.row()["parked_streams"] == 1)
+        agent.outgoing.put_nowait(note(1))
+        await eventually(
+            lambda: f.row()["connected"] and f.row()["route"]["via"] == ["entry", "exit"], 12
+        )
+        assert f.ports["mini"] not in f.state.attempts
+        assert f.row()["route"] == {
+            "via": ["entry", "exit"],
+            "unavailable": 1,
+            "order_reason": "faster",
+        }
+        assert (await asyncio.wait_for(stream.receive(), 4)) == note(1)
+        current = f.dispatcher.active["work"]
+        f.state.block = False
+        for _ in range(2):
+            mesh.history.record(SHORT, monotonic(), "auth-required", 35, None)
+            mesh.history.record(LONG, monotonic(), "auth-required", 620, None)
+        assert mesh.history.order(mesh).routes == (SHORT, LONG)
+        agent.outgoing.put_nowait(note(2))
+        assert (await asyncio.wait_for(stream.receive(), 4)) == note(2)
+        assert f.dispatcher.active["work"] is current
+        current.connection.transport.abort()
+        await eventually(lambda: f.row()["parked_streams"] == 1)
+        await eventually(lambda: f.row()["connected"] and f.row()["route"]["via"] == [], 12)
+        agent.outgoing.put_nowait(note(3))
+        assert (await asyncio.wait_for(stream.receive(), 4)) == note(3)
+        assert f.agents == [agent] and agent.received == [command]
+        assert f.row()["route"] == {"via": [], "unavailable": 0}
+        await stream.close()
+
+
+async def test_quality_rejected_relay_never_falls_through_to_another_peer(fleet):
+    f = fleet
+    mesh = ranked_mesh(f)
+    other = f.mesh("entry", endpoint=f.url.replace("/connect", "/other"))
+    async with f.running("mini"), other.forwarding():
+        f.state.block = True
+        f.state.attempts.clear()
+        with pytest.raises(ConnectorAccessError):
+            await asyncio.wait_for(f.start("work", mesh), 10)
+        assert f.state.attempts == [f.state.port, f.ports["entry"]]
+        assert not f.row()["connected"] and not f.agents
+
+
+async def test_quality_falls_through_when_faster_route_becomes_unreachable(fleet):
+    f = fleet
+    mesh = ranked_mesh(f)
+    async with f.running("mini"):
+        f.state.block = True
+        f.state.attempts.clear()
+        async with f.running("work", mesh):
+            assert f.state.attempts[:3] == [f.state.port, f.ports["entry"], f.ports["mini"]]
+            assert f.row()["route"] == {"via": ["mini"], "unavailable": 2, "order_reason": "faster"}
+            assert not f.agents

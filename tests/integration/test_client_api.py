@@ -540,7 +540,7 @@ async def test_routes_hide_non_visible_relays_epochs_and_disabled_scopes(api):
     client, app, _ = api
     home, work = app.state.dispatcher.status()
     home.update(
-        route={"via": ["mini", "not_visible"], "unavailable": 2},
+        route={"via": ["mini", "not_visible"], "unavailable": 2, "order_reason": "faster"},
         connected_at="2026-12-29T04:12:00+00:00",
         latency_ms=19,
         parked_streams=0,
@@ -574,6 +574,11 @@ async def test_routes_hide_non_visible_relays_epochs_and_disabled_scopes(api):
     assert "not_visible" not in r.text
     one, two, three = r.json()["nodes"]
     assert one["link"]["via"] == ["mini", None]
+    assert "order_reason" not in one["link"]
+    home["route"] = {"via": ["mini"], "unavailable": 1, "order_reason": "available"}
+    assert "order_reason" not in (await client.get(ROOT + "/nodes", headers=limited)).text
+    r = await client.get(ROOT + "/nodes", headers=all_nodes)
+    assert r.json()["nodes"][0]["link"]["order_reason"] == "available"
     assert two.get("link") is None
     assert three["link"]["via"] == []
     assert three["role"] == "relay" and not three["agents"]

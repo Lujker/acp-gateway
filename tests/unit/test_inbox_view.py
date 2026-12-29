@@ -231,6 +231,7 @@ def test_mesh_hints_separate_anonymous_transport_from_registration_and_expiry(la
         "since": now,
         "recovering": False,
         "last_overflow_at": now,
+        "order_reason": "faster",
         "health": {
             "reported_at": now,
             "stale": True,
@@ -264,6 +265,7 @@ def test_mesh_hints_separate_anonymous_transport_from_registration_and_expiry(la
     ):
         assert word in text
     assert "2/2" in text and "19" in text and "mini" in text
+    assert ("задержк" if language == "ru" else "latency") in text
     link.pop("health")
     view.nodes({"nodes": [node]})
     assert ("нет отчёта" if language == "ru" else "no report") in capsys.readouterr().out.lower()

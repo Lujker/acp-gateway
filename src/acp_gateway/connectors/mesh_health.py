@@ -8,12 +8,13 @@ from datetime import UTC, datetime, timedelta
 from time import monotonic
 
 from acp_gateway.agents.errors import AgentUnavailable
+from acp_gateway.connectors.mesh_config import SAMPLE_LIFETIME
 from acp_gateway.connectors.mesh_probes import measure_route
+from acp_gateway.connectors.mesh_selection import Measurement, RouteOrder, choose
 from acp_gateway.connectors.protocol import HealthStatus, MeshHealth, ProbeSample
 from acp_gateway.log import get_logger
 
 REPORT_PERIOD = 30
-SAMPLE_LIFETIME = 900
 
 
 def _age(now, when):
@@ -28,9 +29,28 @@ class ProbeHistory:
     def __init__(self):
         self._next = 0
         self._last = None
-        self._observations = {}
+        self._observations: dict[tuple[str, ...], tuple[Measurement, ...]] = {}
         self.busy_at = None
         self.refused_at = None
+
+    def record(self, path, at, result, elapsed_ms, hop):
+        sample = Measurement(at, result, elapsed_ms, hop)
+        self._observations[path] = (*self._observations.get(path, ())[-1:], sample)
+
+    def order(self, mesh, *, now=None) -> RouteOrder:
+        if mesh.settings.route_selection != "quality":
+            return RouteOrder(mesh.routes)
+        return choose(mesh.routes, self._observations, monotonic() if now is None else now)
+
+    def next_delay(self, mesh) -> float:
+        # A check has its own start deadline. Rounding every 75 s interval up
+        # to three 30 s reports would age out the first sample on six routes.
+        if self._last is not None and mesh.settings.route_selection == "quality":
+            remaining = mesh.settings.probe_interval_seconds - (monotonic() - self._last)
+            if remaining > 0:
+                return min(REPORT_PERIOD, max(0.01, remaining))
+        # No tight loop when checks are off, in maintenance or refused.
+        return REPORT_PERIOD
 
     async def check_one(self, mesh, current, fingerprint):
         interval = mesh.settings.probe_interval_seconds
@@ -52,25 +72,29 @@ class ProbeHistory:
             index = (index + 1) % size
         self._next = (index + 1) % size
         self._last = now
+        path = mesh.routes[index - 1] if index else (mesh.node,)
         _, reason, hop = await measure_route(mesh, index, fingerprint)
         finished = monotonic()
         elapsed = min(60000, max(1, round((finished - now) * 1000)))
-        self._observations[index] = (finished, reason, elapsed, hop)
+        self.record(path, finished, reason, elapsed, hop)
         return True
 
     def samples(self, mesh):
         now = monotonic()
         result = []
-        for index, (at, reason, elapsed, hop) in sorted(self._observations.items()):
-            age = _age(now, at)
+        for path in ((mesh.node,), *mesh.routes):
+            if path not in self._observations:
+                continue
+            sample = self._observations[path][-1]
+            age = _age(now, sample.at)
             if age is not None:
                 result.append(
                     ProbeSample(
-                        via=list(mesh.routes[index - 1][1:]) if index else [],
+                        via=list(path[1:]),
                         age=age,
-                        result=reason,
-                        elapsed_ms=elapsed,
-                        hop=hop,
+                        result=sample.result,
+                        elapsed_ms=sample.elapsed_ms,
+                        hop=sample.hop,
                     )
                 )
         return result
@@ -107,15 +131,20 @@ async def publish(peer, status):
 async def monitor(mesh, peer, current, fingerprint):
     """Report only after negotiation. A check must never end the active connection."""
     await peer.ready.wait()
+    report_due = monotonic()
     while not peer.closed.is_set():
         try:
-            await publish(peer, mesh.history.status(mesh))
+            if monotonic() >= report_due:
+                await publish(peer, mesh.history.status(mesh))
+                report_due = monotonic() + REPORT_PERIOD
             if await mesh.history.check_one(mesh, current, fingerprint):
                 await publish(peer, mesh.history.status(mesh))
+                report_due = monotonic() + REPORT_PERIOD
         except Exception:
             # Do not log addresses, TLS exceptions or remote protocol text.
             get_logger(__name__).warning("mesh status unavailable")
-        await asyncio.sleep(REPORT_PERIOD)
+        if not peer.closed.is_set():
+            await asyncio.sleep(mesh.history.next_delay(mesh))
 
 
 @dataclass(frozen=True)

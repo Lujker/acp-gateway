@@ -89,6 +89,15 @@
     dispatcher: ["Dispatcher", "Диспетчер"], sourcePoint: ["Task source", "Источник задач"],
     direct: ["Direct", "Напрямую"],
     health: ["Mesh diagnostics","Диагностика mesh"],
+    orderTitle: ["Last fallback order","Порядок путей при подключении"],
+    "order-faster": ["Lower latency in both checks","Меньшая задержка в обеих проверках"],
+    "order-available": ["Reachable paths first","Доступные пути проверены первыми"],
+    "order-mixed": ["Availability and latency","Учтены доступность и задержка"],
+    "order-configured": ["Configured order kept","Сохранён настроенный порядок"],
+    "order-pending": ["Configured order while collecting samples","Пока мало замеров, сохранён настроенный порядок"],
+    "order-expired": ["Configured order after samples expired","Замеры устарели, сохранён настроенный порядок"],
+    "order-unstable": ["Configured order after inconsistent checks","Связь нестабильна, сохранён настроенный порядок"],
+    "order-unverified": ["Configured order after an inconclusive trust or protocol check","Проверка доверия или протокола не дала ответа, сохранён настроенный порядок"],
     noReport: ["No mesh report","Нет отчёта mesh"],
     staleReport: ["Stale","Устарело"],
     "probe-unsupported": ["This relay only supports work traffic.", "Посредник не поддерживает проверку."],
@@ -892,7 +901,7 @@
 
   function drawHealth(node, live) {
     const box = $("mesh-health"), link = node.link, data = link?.health;
-    const key = JSON.stringify([node.id, ru, live, data, link?.last_overflow_at]);
+    const key = JSON.stringify([node.id, ru, live, data, link?.last_overflow_at, link?.order_reason]);
     if (box.dataset.last === key) return;
     box.dataset.last = key;
     const refocus = box.contains(document.activeElement);
@@ -901,6 +910,11 @@
     box.replaceChildren();
     box.hidden = !link;
     if (!link) return;
+    if (link.order_reason && Object.hasOwn(messages, "order-"+link.order_reason)) {
+      const order = el("div","mesh-order");
+      order.append(el("span","",t("orderTitle")),el("strong","",t("order-"+link.order_reason)));
+      box.append(order);
+    }
     if (link.last_overflow_at) {
       box.append(el("p","mesh-warning",t("overflow")+" · "+date(link.last_overflow_at,true)));
     }

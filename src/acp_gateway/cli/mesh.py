@@ -67,6 +67,8 @@ def run(cfg, args):
     if config.relay_only:
         print_line("Role: relay only · no agent, shell, or remote management")
     print_line(f"[0] Direct WSS {mesh.url}")
+    if config.route_selection == "quality":
+        print_line("Fallbacks use recent local checks at reconnect. Probe numbers stay fixed.")
     for number, path in enumerate(mesh.routes, 1):
         print_line(f"[{number}] Fallback " + " -> ".join(path))
     for path in config.paths:
