@@ -1,4 +1,4 @@
-"""Offline local setup for connector neighbors. No dispatcher or peer access."""
+"""Manage trusted neighbors offline. Only --probe opens network connections."""
 
 from pathlib import Path
 
@@ -6,7 +6,7 @@ from acp_gateway.cli.console import print_line
 
 
 def add_commands(commands):
-    mesh = commands.add_parser("mesh", help="manage trusted connector routes offline")
+    mesh = commands.add_parser("mesh", help="manage trusted connector routes")
     actions = mesh.add_subparsers(dest="mesh_action", required=True)
     init = actions.add_parser("init", help="create a private key and a public mesh certificate")
     init.add_argument(
@@ -17,12 +17,18 @@ def add_commands(commands):
     trust.add_argument("computer_id", help="neighbor's enrolled ID or configured leaf_id")
     trust.add_argument("certificate", type=Path, help="copy of the neighbor's identity.crt")
     trust.add_argument("--fingerprint", required=True, help="SHA-256 verified out of band")
-    check = actions.add_parser("check", help="validate local mesh settings and identities offline")
-    check.add_argument("--dispatcher-url", help="override the saved WSS location for this check")
+    check = actions.add_parser("check", help="validate mesh settings and identities locally")
+    check.add_argument("--dispatcher-url", help="override the WSS location for the offline check")
+    check.add_argument(
+        "--probe",
+        type=int,
+        metavar="N",
+        help="check one saved route over the network without logging in (0 direct)",
+    )
 
 
 def run(cfg, args):
-    from acp_gateway.connectors.addresses import public_endpoint
+    from acp_gateway.connectors.mesh import MeshNetwork
     from acp_gateway.connectors.mesh_identity import MeshIdentity
 
     store = MeshIdentity(cfg.settings.resolved_data_dir())
@@ -42,6 +48,9 @@ def run(cfg, args):
         raise ValueError("configure connector.mesh first")
     node = current.computer
     url = args.dispatcher_url
+    launch = None
+    if url is not None and args.probe is not None:
+        raise ValueError("use --probe with the saved connection only")
     if url is None:
         from acp_gateway.connectors.launch import ConnectorLaunch
 
@@ -51,20 +60,22 @@ def run(cfg, args):
         url = launch.dispatcher_url
         if launch.computer_id != node:
             print_line(f"Registered computer {launch.computer_id} · local leaf {node}")
-    endpoint = public_endpoint(url, "/connect")
     if config.leaf_id and config.leaf_id != node:
         raise ValueError("leaf_id differs from the local mesh certificate")
     inbound, outbound = config.neighbors(node)
-    routes = config.routes(node)
-    store.contexts(node, inbound, outbound)
-    print_line(f"Direct WSS {endpoint}")
-    for path in routes:
-        print_line("Fallback " + " -> ".join(path))
+    mesh = MeshNetwork(config, store, launch.computer_id if launch else node, url)
+    print_line(f"[0] Direct WSS {mesh.url}")
+    for number, path in enumerate(mesh.routes, 1):
+        print_line(f"[{number}] Fallback " + " -> ".join(path))
     for path in config.paths:
         if path[0] != node:
             print_line("Relay " + " -> ".join(path))
     for peer in sorted(inbound | outbound):
         public = store.peer(peer)
         print_line(f"Peer {peer} · SHA-256 {public.fingerprint} · {public.expires.date()}")
+    if args.probe is not None:
+        from acp_gateway.cli.network_check import check_route
+
+        return check_route(mesh, args.probe, launch.tls_fingerprint)
     print_line("Local settings OK. Network reachability was not tested.")
     return 0

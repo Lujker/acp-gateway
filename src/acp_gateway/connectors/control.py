@@ -586,6 +586,35 @@ class _RelayDial:
         return self.mesh.socket(self.path)
 
 
+async def _transport_options(parts, fingerprint, _dial):
+    """Use identical inner TLS and pin checks for registration and an anonymous path check."""
+    if fingerprint is not None and parts.scheme != "wss":
+        raise ValueError("a TLS fingerprint requires a wss:// dispatcher URL")
+    fingerprint = normalize_pin(fingerprint) if fingerprint is not None else None
+    pin = None
+    tls = None
+    if parts.scheme == "wss":
+        if fingerprint is not None:
+            async with _dial.socket() if _dial else contextlib.nullcontext() as probe:
+                pin = await pin_certificate(
+                    parts.hostname,
+                    parts.port or 443,
+                    configured=fingerprint,
+                    pin_file=Path("unused-pin"),
+                    sock=probe,
+                )
+            tls = pin.context
+        else:
+            tls = ssl.create_default_context()
+    options = {}
+    if _dial:
+        options["sock"] = await _dial.stack.enter_async_context(_dial.socket())
+        options["server_hostname"] = parts.hostname
+    if pin:
+        options["create_connection"] = _pinned_client(pin.fingerprint)
+    return {"ssl": tls, **options}
+
+
 async def connect_control(
     url: str,
     *,
@@ -610,31 +639,8 @@ async def connect_control(
         if _dial
         else f"0;{hello.computer_id}"
     )
-    if fingerprint is not None and parts.scheme != "wss":
-        raise ValueError("a TLS fingerprint requires a wss:// dispatcher URL")
-    fingerprint = normalize_pin(fingerprint) if fingerprint is not None else None
-    pin = None
-    tls = None
     try:
-        if parts.scheme == "wss":
-            if fingerprint is not None:
-                async with _dial.socket() if _dial else contextlib.nullcontext() as probe:
-                    pin = await pin_certificate(
-                        parts.hostname,
-                        parts.port or 443,
-                        configured=fingerprint,
-                        pin_file=Path("unused-pin"),
-                        sock=probe,
-                    )
-                tls = pin.context
-            else:
-                tls = ssl.create_default_context()
-        options = {}
-        if _dial:
-            options["sock"] = await _dial.stack.enter_async_context(_dial.socket())
-            options["server_hostname"] = parts.hostname
-        if pin:
-            options["create_connection"] = _pinned_client(pin.fingerprint)
+        options = await _transport_options(parts, fingerprint, _dial)
         connection = await _NoRedirectConnect(
             url,
             **options,
@@ -651,7 +657,6 @@ async def connect_control(
                 **({"X-ACP-Runtime-Inventory": "1"} if runtime_inventory else {}),
                 **({"X-ACP-Diagnostics": "1"} if runtime_diagnostics else {}),
             },
-            ssl=tls,
             proxy=None,
             max_size=MAX_DATA_BYTES,
             max_queue=4,
