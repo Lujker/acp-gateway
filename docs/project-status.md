@@ -4,6 +4,10 @@
 
 ## ACP Gateway 0.3.0
 
+Published on **2026-12-29** to [GitHub](https://github.com/Lujker/acp-gateway/releases/tag/v0.3.0),
+[PyPI](https://pypi.org/project/acp-gateway/0.3.0/) and GHCR.
+[Checksums, image digest and verification](releases/0.3.0-publication.md).
+
 Start with the [release notes](releases/0.3.0.md). **Back up the dispatcher
 before starting the new version.** The first database open upgrades the
 schema from 10 to 12. [Plan the backup and rollback](setup/update-0.3.0.ru.md).

@@ -77,7 +77,7 @@ See [PyPI](https://pypi.org/project/acp-gateway/0.3.0/) and the
 [GitHub Release](https://github.com/Lujker/acp-gateway/releases/tag/v0.3.0)
 for the published files. The corresponding Linux x86_64 image is
 `ghcr.io/lujker/acp-gateway:0.3.0`.
-[Back up your data and review the upgrade steps](update-0.3.0.ru.md#установка).
+[Image digest](../releases/0.3.0-publication.md) · [Backup and upgrade](update-0.3.0.ru.md#установка).
 
 Use a dedicated virtual environment for pip. For routine registry updates
 use a managed uv tool installation. Editable Git connectors have a
