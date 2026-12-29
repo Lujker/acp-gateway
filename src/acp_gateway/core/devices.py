@@ -72,9 +72,23 @@ class ClientDevices:
         computer: str | None,
         ttl_minutes: int,
     ) -> tuple[Device, str]:
+        return self._issue(
+            name=name,
+            channels=channels,
+            permissions=permissions,
+            computer=computer,
+            ttl_minutes=ttl_minutes,
+            web=False,
+        )
+
+    def issue_web(self, **grant) -> Device:
+        # A browser must never acquire a reusable local bearer.
+        return self._issue(**grant, web=True)[0]
+
+    def _issue(self, *, name, channels, permissions, computer, ttl_minutes, web):
         if not (
             1 <= ttl_minutes <= 60
-            and set(channels) <= {"cli", "mcp", "telegram"}
+            and set(channels) <= {"cli", "mcp", "telegram", "web"}
             and set(permissions) <= {"results", "nodes"}
         ):
             raise PolicyDenied("invalid client grant")
@@ -86,7 +100,7 @@ class ClientDevices:
         if not sources:
             raise PolicyDenied("no authorized channels for this device")
         device_id = secrets.token_hex(12)
-        token = f"acpgw_d1_{device_id}_{secrets.token_urlsafe(32)}"
+        token = "" if web else f"acpgw_d1_{device_id}_{secrets.token_urlsafe(32)}"
         device = Device(
             device_id,
             name,
@@ -94,7 +108,7 @@ class ClientDevices:
             frozenset(permissions),
             datetime.now(UTC) + timedelta(minutes=ttl_minutes),
             self.clock() + 60 * ttl_minutes,
-            hashlib.sha256(token.encode("ascii")).digest(),
+            b"" if web else hashlib.sha256(token.encode("ascii")).digest(),
         )
         self._active[device_id] = device
         return device, token

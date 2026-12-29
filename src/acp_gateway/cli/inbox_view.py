@@ -200,10 +200,41 @@ class InboxView:
             if node["agents"]:
                 print_line("    " + _safe(", ".join(node["agents"])))
 
+    def pair(self, url, grant, *, link):
+        import re
+
+        if not isinstance(url, str) or not re.fullmatch(
+            r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/#pair=[A-Za-z0-9_-]{43}", url
+        ):
+            raise ValueError("invalid HTTPS invitation")
+        self._title(self._t("Pair a device", "Подключить устройство"))
+        print_line(_safe(grant["name"]) + "  ·  " + url.split("/#")[0])
+        scope = grant["computer"] or self._t("all computers", "все компьютеры")
+        permissions = ", ".join(grant["permissions"]) or self._t("list only", "только список")
+        print_line(_safe(f"{scope}  ·  {', '.join(grant['channels'])}  ·  {permissions}"))
+        print_line(
+            self._t(
+                "Open privately on your device within 2 minutes.",
+                "Откройте на своём устройстве в течение 2 минут.",
+            )
+        )
+        if link:
+            print_line(url)
+        else:
+            import segno
+
+            segno.make_qr(url).terminal(out=sys.stdout, compact=True)
+        return input(
+            self._t(
+                "Enter the 6 digits shown on your device or Enter to cancel > ",
+                "Введите показанные на устройстве 6 цифр или нажмите Enter для отмены > ",
+            )
+        ).strip()
+
     def devices(self, data):
         if self._json(data):
             return
-        self._title(self._t("Local clients", "Локальные клиенты"))
+        self._title(self._t("Devices", "Устройства"))
         devices = data.get("devices", [data])
         if not devices:
             print_line(self._t("No active sessions.", "Активных сеансов нет."))

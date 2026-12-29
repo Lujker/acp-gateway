@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-CHANNELS = ("cli", "telegram", "mcp")
+CHANNELS = ("cli", "telegram", "mcp", "web")
 
 
 def add_commands(commands):
@@ -37,7 +37,7 @@ def add_commands(commands):
     mode.add_argument("--json", action="store_true")
     mode.add_argument("-i", "--interactive", action="store_true", help="browse pages in a terminal")
 
-    devices = commands.add_parser("devices", help="manage short-lived local reader sessions")
+    devices = commands.add_parser("devices", help="manage personal device sessions")
     actions = devices.add_subparsers(dest="device_action", required=True)
     issue = actions.add_parser("issue", help="save a credential to a new private file")
     issue.add_argument("name", help="label for this device")
@@ -50,6 +50,15 @@ def add_commands(commands):
     issue.add_argument("--results", action="store_true", help="allow reading prompts and answers")
     issue.add_argument("--nodes", action="store_true", help="allow reading computer inventory")
     issue.add_argument("--json", action="store_true")
+    pair = actions.add_parser("pair", help="pair a browser at the configured HTTPS origin")
+    pair.add_argument("name", help="device label")
+    pair.add_argument("--ttl-minutes", type=int, default=15, help="1-60, default 15")
+    pair.add_argument("--channel", choices=CHANNELS, action="append", help="repeat, default web")
+    pair.add_argument("--computer", help="restrict to a computer ID or domain")
+    pair.add_argument("--results", action="store_true", help="allow reading prompts and answers")
+    pair.add_argument("--nodes", action="store_true", help="allow reading computer inventory")
+    pair.add_argument("--link", action="store_true", help="print a one-use link instead of a QR")
+    pair.add_argument("--lang", choices=("en", "ru"))
     active = actions.add_parser("list", help="list active devices without credentials")
     active.add_argument("--json", action="store_true")
     revoke = actions.add_parser("revoke", help="terminate a session and its event streams")

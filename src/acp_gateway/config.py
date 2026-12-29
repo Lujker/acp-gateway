@@ -74,6 +74,28 @@ class GatewaySettings(_Section):
         return _validate_env_name(name)
 
 
+class WebSettings(_Section):
+    """One dedicated HTTPS origin. A local proxy terminates TLS on this host."""
+
+    enabled: bool = False
+    origin: str | None = None
+    port: int = Field(default=8767, ge=1, le=65535)
+
+    @model_validator(mode="after")
+    def _origin(self):
+        from acp_gateway.connectors.addresses import domain
+
+        if self.origin is None and not self.enabled:
+            return self
+        value = self.origin or ""
+        match = re.fullmatch(r"https://([a-zA-Z0-9.-]+)(?::([1-9][0-9]{0,4}))?", value)
+        if not match or int(match[2] or 443) > 65535:
+            raise ValueError("use a dedicated https://domain[:port] without a path")
+        host = domain(match[1])
+        self.origin = "https://" + host + (f":{match[2]}" if match[2] not in {None, "443"} else "")
+        return self
+
+
 class ConnectorSettings(_Section):
     enabled: bool = False
     remote_profiles: bool = False
@@ -584,6 +606,7 @@ class Settings(BaseSettings):
     )
 
     gateway: GatewaySettings = Field(default_factory=GatewaySettings)
+    web: WebSettings = Field(default_factory=WebSettings)
     connector: ConnectorSettings = Field(default_factory=ConnectorSettings)
     pairing: PairingSettings = Field(default_factory=PairingSettings)
     updates: UpdateSettings = Field(default_factory=UpdateSettings)
@@ -597,6 +620,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _unique_aliases(self) -> Settings:
+        if self.web.enabled and self.web.port in {self.gateway.port, self.connector.port}:
+            raise ValueError("the web listener needs its own loopback port")
         aliases = [a.address for a in self.agents]
         duplicates = sorted({a for a in aliases if aliases.count(a) > 1})
         if duplicates:

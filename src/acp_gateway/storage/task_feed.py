@@ -33,14 +33,14 @@ class TaskScope:
         if self.computer is not None and not conversation.agent.startswith(self.computer + "/"):
             return False
         return channel in self.channels and (
-            channel in {"cli", "mcp"}
+            channel in {"cli", "mcp", "web"}
             or (channel == "telegram" and conversation.key in self.telegram_keys)
         )
 
     def where(self) -> tuple[str, list[str]]:
         clauses = []
         values = []
-        for channel in ("cli", "mcp"):
+        for channel in ("cli", "mcp", "web"):
             if channel in self.channels:
                 clauses.append("s.channel=?")
                 values.append(channel)

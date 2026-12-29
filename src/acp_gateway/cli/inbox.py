@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 import httpx
 
@@ -65,6 +65,34 @@ def _revoke(owner, device_id, *, cleanup=False):
             raise
 
 
+def _pair(owner, args, view, grant):
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise ValueError("pairing requires a private interactive terminal")
+    base = _SESSIONS + "/pair"
+    try:
+        invite = _call(owner, "POST", base, json=grant)
+    except RequestError as exc:
+        if exc.status in {404, 405}:
+            raise ValueError(
+                "enable web.enabled and configure web.origin on the dispatcher"
+            ) from None
+        raise
+    key = invite["id"]
+    if not re.fullmatch(r"[a-f0-9]{24}", key):
+        raise ValueError("invalid invitation ID")
+    try:
+        code = view.pair(invite["url"], grant, link=args.link)
+        if not re.fullmatch(r"[0-9]{6}", code):
+            raise ValueError("pairing cancelled")
+        device = _call(owner, "POST", f"{base}/{key}/confirm", json={"code": code})
+    except BaseException:
+        # The single-use invitation expires even if the owner disconnects.
+        with suppress(ValueError, httpx.HTTPError):
+            _call(owner, "DELETE", f"{base}/{key}")
+        raise
+    view.devices(device)
+
+
 def _devices(owner, gateway, args, view):
     if args.device_action == "revoke":
         _revoke(owner, args.device_id)
@@ -80,6 +108,9 @@ def _devices(owner, gateway, args, view):
         "permissions": [k for k in ("results", "nodes") if getattr(args, k)],
         "ttl_minutes": args.ttl_minutes,
     }
+    if args.device_action == "pair":
+        grant["channels"] = args.channel or ["web"]
+        return _pair(owner, args, view, grant)
     issued = _call(owner, "POST", _SESSIONS, json=grant)
     device = issued["device"]
     try:

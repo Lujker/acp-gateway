@@ -21,7 +21,8 @@
               "enum": [
                 "cli",
                 "telegram",
-                "mcp"
+                "mcp",
+                "web"
               ],
               "type": "string"
             },
@@ -199,7 +200,8 @@
             "enum": [
               "cli",
               "telegram",
-              "mcp"
+              "mcp",
+              "web"
             ],
             "title": "Channel",
             "type": "string"
@@ -633,7 +635,8 @@
                   "enum": [
                     "cli",
                     "telegram",
-                    "mcp"
+                    "mcp",
+                    "web"
                   ],
                   "type": "string"
                 },

@@ -26,7 +26,7 @@ from acp_gateway.core.errors import RateLimited
 from acp_gateway.log import redact_text
 from acp_gateway.storage import JobStatus
 
-Source = Literal["cli", "telegram", "mcp"]
+Source = Literal["cli", "telegram", "mcp", "web"]
 Permission = Literal["results", "nodes"]
 Delivery = Literal["waiting", "pending", "sending", "delivered", "failed", "unknown"]
 Computer = Annotated[str, Field(max_length=253, pattern=rf"^{COMPUTER_REF}$")]
@@ -38,7 +38,7 @@ Agent = Annotated[str, Field(max_length=286, pattern=rf"^{AGENT_REF}$")]
 class GrantRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     name: str = Field(min_length=1, max_length=64)
-    channels: list[Source] = Field(default_factory=lambda: ["cli"], min_length=1, max_length=3)
+    channels: list[Source] = Field(default_factory=lambda: ["cli"], min_length=1, max_length=4)
     computer: Computer | None = None
     permissions: list[Permission] = Field(default_factory=list, max_length=2)
     ttl_minutes: int = Field(default=15, ge=1, le=60)
@@ -283,11 +283,13 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
     return app
 
 
-_device_auth = HTTPBearer(scheme_name="DeviceBearer", description="Local device credential only")
+_device_auth = HTTPBearer(
+    scheme_name="DeviceBearer", description="Local device credential only", auto_error=False
+)
 
 
 async def _check_request(
-    request: Request, _header: Annotated[HTTPAuthorizationCredentials, Depends(_device_auth)]
+    request: Request, _header: Annotated[HTTPAuthorizationCredentials | None, Depends(_device_auth)]
 ):
     # The outer guard validates the credential before reading the bounded body.
     # Recheck after awaits so expiry and revocation also cover slow requests.

@@ -73,6 +73,7 @@ def create_app(
     startup_hold=None,
     pairing=None,
     allowed_telegram=(),
+    web=None,
 ) -> FastAPI:
     if not token.get_secret_value():
         raise ValueError("the owner API token is required")
@@ -87,6 +88,10 @@ def create_app(
                 await core.start()
                 if ingress is not None:
                     await stack.enter_async_context(ingress())
+                if app.state.web_app is not None:
+                    from .web import listen_web
+
+                    await stack.enter_async_context(listen_web(app.state.web_app, web.port))
                 if startup is not None:
                     # Never delay health or owner control on provisioning: the
                     # selected updater may still be finishing an application update.
@@ -105,6 +110,11 @@ def create_app(
     app.state.core = core
     app.state.cli = cli
     client_app = install_clients(app, core, pairing, allowed_telegram)
+    app.state.web_app = None
+    if web is not None and web.enabled:
+        from .web import install_web
+
+        app.state.web_app = install_web(app, client_app, web.origin)
     app.add_middleware(
         OwnerAccess,
         token=token.get_secret_value(),

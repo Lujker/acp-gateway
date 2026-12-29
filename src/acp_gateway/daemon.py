@@ -204,6 +204,7 @@ def configured_app(config: AppConfig):
             ingress=ingress,
             startup=startup_updates,
             startup_hold=hold,
+            web=config.settings.web,
             pairing=pairing,
             allowed_telegram=(
                 config.settings.telegram.allowed_user_ids
