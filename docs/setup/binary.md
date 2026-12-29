@@ -16,6 +16,23 @@ uv run --frozen python scripts/smoke_binary.py dist/acpgw-linux-x86_64/acpgw
 uv run --frozen python scripts/smoke_binary.py dist/acpgw-linux-x86_64/acpgw --container-image ubuntu:22.04
 ```
 
+On Intel macOS the lock selects the source distribution of `cryptography`.
+Use Xcode command line tools, Rust and Homebrew `openssl@3`. Follow the
+[static build instructions](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos)
+so the extension can coexist with Python's own OpenSSL inside the executable.
+The first command below [bypasses previously cached builds](https://docs.astral.sh/uv/concepts/cache/#cache-directory)
+for this invocation. Run the following from the project checkout.
+
+```bash
+OPENSSL_STATIC=1 uv sync --frozen --group build --no-cache --reinstall-package cryptography
+uv build --wheel --out-dir dist/native
+uv run --frozen --group build python scripts/build_binary.py
+uv run --frozen python scripts/smoke_platform.py --wheel-dir dist/native --built-binary
+```
+
+The last step exercises the packaged mesh commands with temporary identities and
+checks the installed wheel and rollback in an isolated tool directory.
+
 For a local Windows x86_64 build, run the first two commands in PowerShell,
 then check the executable with this command.
 
