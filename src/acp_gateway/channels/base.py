@@ -47,6 +47,10 @@ class Channel(ABC):
     async def stop(self) -> None:
         """Stop serving and release resources; must not raise for an unstarted channel."""
 
+    def accepts_approval(self, conversation) -> bool:
+        """A delegated channel can further restrict the human's scope."""
+        return True
+
     @property
     def connected(self) -> bool:
         """Whether a human or a client is reachable through this channel right now."""

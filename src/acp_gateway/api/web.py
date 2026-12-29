@@ -12,10 +12,11 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.datastructures import Headers
 
-from acp_gateway.api.clients import DeviceInfo, GrantRequest
+from acp_gateway.api.clients import DeviceInfo, GrantRequest, Source, WebPermission
+from acp_gateway.api.web_actions import install_actions
 from acp_gateway.core.errors import PolicyDenied
 from acp_gateway.core.web_access import PAIR_SECONDS, WebPairings
 
@@ -39,6 +40,19 @@ _SECURITY = {
 }
 
 
+class WebGrant(GrantRequest):
+    channels: list[Source] = Field(default_factory=lambda: ["web"], min_length=1, max_length=4)
+    permissions: list[WebPermission] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="after")
+    def _rights(self):
+        if "control" in self.permissions and ("web" not in self.channels or self.computer is None):
+            raise ValueError("web control requires one computer and the web channel")
+        if "approve" in self.permissions and not {"results", "control"} <= set(self.permissions):
+            raise ValueError("review requires control and results")
+        return self
+
+
 class Claim(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     ticket: str = Field(pattern=rf"^{_CREDENTIAL_RE}$")
@@ -51,7 +65,12 @@ class Confirmation(BaseModel):
 
 def _owner_routes(owner, pairings, origin):
     @owner.post(_PAIR, status_code=201)
-    async def invite(body: GrantRequest):
+    async def invite(body: WebGrant):
+        policy = owner.state.core.policy.settings
+        if "approve" in body.permissions and (
+            not policy.allow_approvals or "web" not in policy.approver_channels
+        ):
+            raise HTTPException(403, "web approvals must be explicitly enabled by policy")
         grant = body.model_dump()
         if body.computer is not None:
             try:
@@ -127,6 +146,7 @@ def install_web(owner, reader, origin: str):
         response.delete_cookie(_CLAIM, **_COOKIE_FLAGS)
         return response
 
+    install_actions(web, owner, pairings.devices)
     return WebBoundary(origin, pairings, web, reader)
 
 
@@ -198,6 +218,7 @@ class WebBoundary:
                 return await reject(401)
             scope = {**scope, "state": {**scope.get("state", {}), "device": device}}
 
+        limit = 32768 if path.startswith("/control/v1/") else 8192
         body = bytearray()
         try:
             async with asyncio.timeout(10):
@@ -206,7 +227,7 @@ class WebBoundary:
                     if message["type"] == "http.disconnect":
                         return
                     body.extend(message.get("body", b""))
-                    if len(body) > 8192 or (method == "GET" and body):
+                    if len(body) > limit or (method == "GET" and body):
                         return await reject(413)
                     if not message.get("more_body", False):
                         break

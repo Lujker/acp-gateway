@@ -28,6 +28,7 @@ from acp_gateway.storage import JobStatus
 
 Source = Literal["cli", "telegram", "mcp", "web"]
 Permission = Literal["results", "nodes"]
+WebPermission = Literal["results", "nodes", "control", "approve"]
 Delivery = Literal["waiting", "pending", "sending", "delivered", "failed", "unknown"]
 Computer = Annotated[str, Field(max_length=253, pattern=rf"^{COMPUTER_REF}$")]
 _IDENTIFIER = r"^[A-Za-z0-9_-]{1,64}$"
@@ -66,7 +67,7 @@ class DeviceInfo(BaseModel):
     id: str
     name: str
     channels: list[Source]
-    permissions: list[Permission]
+    permissions: list[WebPermission]
     computer: Computer | None
     expires_at: datetime
 

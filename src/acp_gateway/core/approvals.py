@@ -106,7 +106,11 @@ class ApprovalManager:
         channels = (
             ()
             if automatic is not None
-            else tuple(name for name in self._channels() if self._eligible(name))
+            else tuple(
+                name
+                for name, channel in self._channels().items()
+                if self._eligible(name) and channel.accepts_approval(conversation)
+            )
         )
         approval = Approval(
             secrets.token_hex(12),

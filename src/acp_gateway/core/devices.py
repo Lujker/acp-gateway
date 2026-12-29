@@ -86,10 +86,14 @@ class ClientDevices:
         return self._issue(**grant, web=True)[0]
 
     def _issue(self, *, name, channels, permissions, computer, ttl_minutes, web):
+        rights = set(permissions)
         if not (
             1 <= ttl_minutes <= 60
             and set(channels) <= {"cli", "mcp", "telegram", "web"}
-            and set(permissions) <= {"results", "nodes"}
+            and rights
+            <= ({"results", "nodes", "control", "approve"} if web else {"results", "nodes"})
+            and ("control" not in rights or ("web" in channels and computer is not None))
+            and ("approve" not in rights or {"control", "results"} <= rights)
         ):
             raise PolicyDenied("invalid client grant")
         self.list_active()

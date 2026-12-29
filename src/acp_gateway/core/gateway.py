@@ -919,6 +919,7 @@ class GatewayCore:
         create_session: bool = True,
         delivery_namespace: str | None = None,
         admission=None,
+        before_prompt=None,
     ) -> Job:
         """Start a turn in the active or explicitly selected owned session.
 
@@ -978,6 +979,9 @@ class GatewayCore:
                     "This Hermes dialogue remains recorded but cannot safely be restored; "
                     "create a new session with /new. The previous prompt will not be replayed."
                 )
+            if before_prompt is not None:
+                # A scoped client can expire while the agent is creating a session.
+                before_prompt()
             evidence = self.observed_model(session) or {}
             job = self.store.add_job(
                 _new_job_id(),

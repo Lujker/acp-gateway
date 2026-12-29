@@ -58,6 +58,14 @@ def add_commands(commands):
     pair.add_argument("--results", action="store_true", help="allow reading prompts and answers")
     pair.add_argument("--nodes", action="store_true", help="allow reading computer inventory")
     pair.add_argument("--link", action="store_true", help="print a one-use link instead of a QR")
+    pair.add_argument(
+        "--control", action="store_true", help="manage this device's own tasks on --computer"
+    )
+    pair.add_argument(
+        "--approve",
+        action="store_true",
+        help="one-time decisions (requires --control --results and web policy)",
+    )
     pair.add_argument("--lang", choices=("en", "ru"))
     active = actions.add_parser("list", help="list active devices without credentials")
     active.add_argument("--json", action="store_true")

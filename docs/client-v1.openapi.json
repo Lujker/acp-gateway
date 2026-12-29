@@ -59,7 +59,9 @@
             "items": {
               "enum": [
                 "results",
-                "nodes"
+                "nodes",
+                "control",
+                "approve"
               ],
               "type": "string"
             },
