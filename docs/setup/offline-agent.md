@@ -1,6 +1,6 @@
 # Check one agent on your other PC without the dispatcher
 
-[По-русски](offline-agent.ru.md) · [Local tasks](offline.md) · [Pair setup](offline-share.md)
+[По-русски](offline-agent.ru.md) · [Local tasks](offline.md) · [Pair setup](offline-share.md) · [Confirm on the PC](offline-confirm.md)
 
 **Development branch `feature/dynamic-mesh` for Windows and Linux.**
 Your mini PC, `mini`, runs Goose or Hermes. The internet goes down.

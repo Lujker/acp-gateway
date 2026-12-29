@@ -313,3 +313,37 @@ def test_offline_access_table_documents_settings_that_default_to_off(suffix):
             assert any(line.startswith("|") and f"`{name}`" in line for line in guide.splitlines())
     assert f"(mesh-lan{suffix}.md)" in guide
     assert "`offline disable`" in guide
+
+
+@pytest.mark.parametrize("suffix", ["", ".ru"])
+def test_one_time_local_decision_examples_match_the_roles(suffix):
+    from acp_gateway.connectors.offline_grant import CONFIRM_SECONDS
+
+    folder = ROOT / "docs" / "setup"
+    path = folder / f"offline-confirm{suffix}.md"
+    guide = path.read_text(encoding="utf-8")
+    commands = re.findall(r"^acpgw (.+)$", guide, re.M)
+    assert commands == re.findall(
+        r"^acpgw (.+)$", (folder / "offline-confirm.md").read_text(encoding="utf-8"), re.M
+    )
+    parser = _build_parser()
+    args = [parser.parse_args(shlex.split(line)) for line in commands]
+    assert len(args) == 6
+    for i, task_id in enumerate(("TASK_ID", "CHECK_ID")):
+        share, request, show = args[3 * i : 3 * i + 3]
+        assert share.confirm_run and not share.allow_run and not share.allow_cancel
+        assert share.peer == "home" and share.fingerprint == "HOME_PIN"
+        assert request.operation == "request" and show.operation == "show"
+        assert request.peer == show.peer == "mini"
+        assert request.json and show.json
+        for cmd in (share, request, show):
+            assert cmd.task_id == task_id and cmd.port == 8769
+            assert (cmd.offline_action == "agent") == bool(i)
+    for term in (str(CONFIRM_SECONDS), "unknown", "requested", "prepared", "unverified", "Ctrl+C"):
+        assert term in guide
+    for ref in re.findall(r"\]\(([^)]+)\)", guide):
+        assert (folder / ref).is_file()
+    for name in ("share", "agent"):
+        assert f"({path.name})" in (folder / f"offline-{name}{suffix}.md").read_text(
+            encoding="utf-8"
+        )

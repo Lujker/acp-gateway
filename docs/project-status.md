@@ -15,6 +15,11 @@ read and cancelling it are separate opt-ins. The owner checks both devices
 and their fingerprints. No shell, model call, dispatcher history sync or
 third-party forwarding is available in this mode.
 
+With [local confirmation](setup/offline-confirm.md) the second PC
+can ask once. The owner has up to 30 seconds to decide on the original
+PC. The network request ends before the owner needs to answer. Only
+the open share holds the question. Use the same ID to check the outcome.
+
 A separate [agent check](setup/offline-agent.md) can ask an already
 running Goose or Hermes endpoint on the original PC for a protocol response.
 The grant covers one locally selected profile and check ID. The other

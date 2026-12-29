@@ -37,7 +37,7 @@ def test_old_request_bytes_are_stable_and_never_request_an_agent_check():
             wire.response(old, observation("succeeded", "reachable"))
         with pytest.raises(ValueError):
             wire.response(new, observation("prepared") | {"action": "test-report"})
-    for code in set(range(256)) - {0, 1, 2, 16, 17, 18}:
+    for code in set(range(256)) - {0, 1, 2, 3, 16, 17, 18, 19}:
         with pytest.raises(ValueError):
             wire.parse(NONCE, NONCE + bytes.fromhex(TASK) + bytes([code]))
 
@@ -89,3 +89,36 @@ def test_closed_agent_result_set():
     ):
         with pytest.raises(ValueError):
             wire.response(packet, invalid)
+
+
+@pytest.mark.parametrize(
+    ("op", "code", "kind"), [("request", 3, "test-report"), ("agent-request", 19, "agent-check")]
+)
+def test_local_confirmation_request_is_one_specific_prepared_id(op, code, kind):
+    packet = wire.request(NONCE, op, TASK)
+    assert packet == NONCE + bytes.fromhex(TASK) + bytes([code])
+    assert wire.parse(NONCE, packet) == (op, TASK)
+    task = observation("prepared") | {
+        "action": kind,
+        "confirmation": "requested",
+        "updated_at": 100,
+    }
+    reply = wire.response(packet, task)
+    assert len(reply) == wire.RESPONSE_SIZE == 70
+    assert wire.unpack(packet, reply, "home") == task
+    for extra in (
+        {"state": "cancelled"},
+        {"confirmation": "approved"},
+        {"result": {"endpoint": "reachable", "model": "unverified"}},
+    ):
+        with pytest.raises(ValueError):
+            wire.response(packet, task | extra)
+    with pytest.raises(ValueError):
+        wire.unpack(packet, packet + b"\x04" + reply[34:], "home")
+    with pytest.raises(ValueError):
+        wire.request(NONCE, "approve", TASK)
+    show = wire.request(NONCE, "agent-show" if code == 19 else "show", TASK)
+    with pytest.raises(ValueError):
+        wire.response(show, task)
+    with pytest.raises(ValueError):
+        wire.unpack(show, reply, "home")

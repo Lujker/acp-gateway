@@ -197,6 +197,20 @@ class _Listener:
                 async with self.serial:
                     await asyncio.to_thread(self.grant.refresh)
 
+    async def _work(self, action):
+        # Do not release the session while a thread still owns the journal.
+        async with self.serial:
+            worker = asyncio.create_task(asyncio.to_thread(action))
+            try:
+                return await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                self.grant.close()
+                await asyncio.gather(worker, return_exceptions=True)
+                raise
+
+    async def decide(self, question, *, approve: bool):
+        return await self._work(partial(self.grant.decide, question, approve=approve))
+
     async def incoming(self, conn, remote):
         writer = None
         try:
@@ -219,19 +233,9 @@ class _Listener:
             enqueue = partial(
                 _enqueue, asyncio.get_running_loop(), self.grant, writer, packet, until
             )
-            # Do not release the session while a thread still owns the journal.
-            async with self.serial:
-                worker = asyncio.create_task(
-                    asyncio.to_thread(
-                        self.grant.perform, peer, command, task_id, until=until, enqueue=enqueue
-                    )
-                )
-                try:
-                    await asyncio.shield(worker)
-                except asyncio.CancelledError:
-                    self.grant.close()
-                    await asyncio.gather(worker, return_exceptions=True)
-                    raise
+            await self._work(
+                partial(self.grant.perform, peer, command, task_id, until=until, enqueue=enqueue)
+            )
             async with asyncio.timeout(1):
                 await writer.drain()
         except (OSError, ValueError, asyncio.IncompleteReadError):

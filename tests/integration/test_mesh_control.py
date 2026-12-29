@@ -1181,8 +1181,63 @@ async def test_two_discovered_hops_and_address_change_preserve_one_agent_call(
     assert all(s.fileno() < 0 for s in listeners)
 
 
+async def _confirm_local_report(folder, cfg, key, monkeypatch):
+    """Two previously paired PCs on loopback. The upstream server is unreachable."""
+    from contextlib import ExitStack
+
+    from acp_gateway.connectors import mesh_lan
+    from acp_gateway.connectors.mesh_identity import MeshIdentity
+    from acp_gateway.connectors.mesh_lan_keys import install
+    from acp_gateway.connectors.offline_contact import Contact, interfaces
+    from acp_gateway.connectors.offline_grant import Grant
+    from acp_gateway.connectors.offline_share import exchange, share
+    from fakes.mesh import local_island
+    from fakes.offline import SAMPLE, enrolled
+
+    folder.mkdir(mode=0o700)
+    laptop = enrolled(folder)
+    local = MeshIdentity(cfg.settings.resolved_data_dir())
+    remote = MeshIdentity(laptop.settings.resolved_data_dir())
+    desk_pin = local.initialize("work").fingerprint
+    laptop_pin = remote.initialize("home").fingerprint
+    local.trust("home", remote.public_path, laptop_pin)
+    remote.trust("work", local.public_path, desk_pin)
+    install(local, "home", source=install(remote, "work"))
+    target = Contact.open(cfg, "home", server=True)
+    caller = Contact.open(laptop, "work", server=False)
+    desk_link = interfaces([("work", "192.168.10.0/24")])
+    laptop_link = interfaces([("home", "192.168.10.0/24")])
+    with monkeypatch.context() as lan, ExitStack() as stack:
+        island = local_island(lan)
+        island.responder = "127.0.0.6"
+        island.client = "127.0.0.7"
+        port, reserved = _reserve_links(stack, (island.responder,), set())
+        tcp, udp = reserved[island.responder, port]
+
+        def listen(links, requested):
+            assert requested == port and {item.host for item in links} == {island.responder}
+            udp.setblocking(False)
+            return udp, set(links)
+
+        lan.setattr(mesh_lan, "_listen", listen)
+        grant = Grant.issue(cfg, target, key, fingerprint=laptop_pin, confirm_run=True)
+        tcp.close()
+        async with share(grant, desk_link, port) as owner:
+            receipt = await exchange(caller, laptop_link, port, "request", key)
+            assert receipt["state"] == "prepared" and receipt["confirmation"] == "requested"
+            request = grant.pending
+            island.client = "127.0.0.8"
+            saved = await owner.decide(request, approve=True)
+            assert saved["result"] == SAMPLE
+            assert await exchange(caller, laptop_link, port, "show", key) == saved
+        with pytest.raises(ValueError):
+            grant.decide(request, approve=True)
+        assert not grant.live() and len(island.sent) >= 2
+
+
+@pytest.mark.parametrize("confirmation", [False, True], ids=["local", "confirmed"])
 async def test_selected_result_crosses_two_discovered_hops_and_survives_lost_ack(
-    fleet, tmp_path, monkeypatch, discovered_chain
+    fleet, tmp_path, monkeypatch, discovered_chain, confirmation
 ):
     """Reuse the synthetic LAN and dispatcher. No traffic on physical interfaces."""
     import json
@@ -1213,12 +1268,30 @@ async def test_selected_result_crosses_two_discovered_hops_and_survives_lost_ack
     cfg = load_config(cfg.config_path)
     launch = ConnectorLaunch.from_saved(cfg)
     assert launch.dispatcher_url == f.url
-    clock = [offline.now()]
-    monkeypatch.setattr(offline, "now", lambda: clock[0])
     offline.execute(cfg, "enable")
     report(origin)
     key = offline.execute(cfg, "prepare")["task_id"]
-    assert offline.execute(cfg, "run", task_id=key)["result"] == SAMPLE
+    if confirmation:
+        f.state.block = True
+        real_read = offline.read_report
+        reads = []
+
+        def once(directory):
+            reads.append(1)
+            return real_read(directory)
+
+        monkeypatch.setattr(offline, "read_report", once)
+        await _confirm_local_report(tmp_path / "laptop", cfg, key, monkeypatch)
+        # Restore the relays' uplink before cutting only the origin's direct path.
+        f.state.block = False
+        assert reads == [1] and not f.state.attempts and not f.store.offline_reports.recent("work")
+        cfg = load_config(cfg.config_path)
+        assert offline.execute(cfg, "show", task_id=key)["result"] == SAMPLE
+        assert delivery(cfg, "delivery", key)["delivery"] == "not_published"
+    else:
+        assert offline.execute(cfg, "run", task_id=key)["result"] == SAMPLE
+    clock = [offline.now()]
+    monkeypatch.setattr(offline, "now", lambda: clock[0])
     delivery(cfg, "publish", key)
     monkeypatch.setattr(offline, "read_report", lambda *_: pytest.fail("re-read"))
     publisher = offline_upload.OfflinePublisher(

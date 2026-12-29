@@ -1,6 +1,6 @@
 # Проверить агента на втором ПК без диспетчера
 
-[English](offline-agent.md) · [Локальные задания](offline.ru.md) · [Подготовка пары](offline-share.ru.md)
+[English](offline-agent.md) · [Локальные задания](offline.ru.md) · [Подготовка пары](offline-share.ru.md) · [Подтвердить запуск на ПК](offline-confirm.ru.md)
 
 **Ветка разработки `feature/dynamic-mesh` для Windows и Linux.**
 На мини-ПК `mini` работает Goose или Hermes. Интернет пропал. С ноутбука

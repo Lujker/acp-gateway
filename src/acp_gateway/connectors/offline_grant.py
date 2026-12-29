@@ -21,6 +21,9 @@ if TYPE_CHECKING:
     from acp_gateway.connectors.offline_contact import Contact
 
 
+CONFIRM_SECONDS = 30
+
+
 def _replace(db):
     # Additive to journal v1. The trigger runs even for a disable performed
     # by an earlier CLI. A fast disable/enable can reuse the same expiry.
@@ -62,11 +65,23 @@ def _stamp(cfg):
     return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
 
 
+@dataclass(frozen=True, repr=False, eq=False)
+class Request:
+    computer: str
+    peer: str
+    task_id: str
+    alias: str | None
+    expires: int
+    window: offline_clock.Window
+
+
 @dataclass
 class _Observation:
     utc: int
     elapsed: float
     stamp: tuple
+    requested: bool = False
+    pending: Request | None = None
 
 
 @dataclass(frozen=True, repr=False)
@@ -94,6 +109,7 @@ class Grant:
         fingerprint,
         ttl=180,
         allow_run=False,
+        confirm_run=False,
         allow_cancel=False,
         agent=False,
     ):
@@ -107,9 +123,13 @@ class Grant:
             raise ValueError("confirm the exact fingerprint of your other device")
         if type(ttl) is not int or not 1 <= ttl <= 600:
             raise ValueError("share lifetime must be between 1 and 600 seconds")
-        if not all(type(flag) is bool for flag in (allow_run, allow_cancel, agent)):
+        if not all(type(flag) is bool for flag in (allow_run, confirm_run, allow_cancel, agent)):
             raise ValueError("expected explicit offline permissions")
+        if allow_run and confirm_run:
+            raise ValueError("choose immediate execution or local confirmation")
         rights = {"show"}
+        if confirm_run:
+            rights.add("request")
         if allow_run:
             rights.add("run")
         if allow_cancel:
@@ -125,7 +145,7 @@ class Grant:
                 rights = {"agent-" + op for op in rights}
             else:
                 offline._confirm(cfg, row, None)
-            if allow_run and row["state"] != "prepared":
+            if (allow_run or confirm_run) and row["state"] != "prepared":
                 raise ValueError("only a prepared task may be shared for execution")
             if not contact.pair.current():
                 raise ValueError("offline peer changed")
@@ -185,12 +205,93 @@ class Grant:
             if self._last.stamp != stamp:
                 with journal(self.cfg.settings.resolved_data_dir()) as (db, _):
                     self._check_generation(db)
+                    if question := self.pending:
+                        load = offline._load
+                        if question.alias is not None:
+                            from acp_gateway.connectors import offline_agent
+
+                            load = offline_agent.load
+                        row = load(db, self.contact.owner, self.task_id)
+                        if row["state"] != "prepared":
+                            with self._lock:
+                                self._last.pending = None
                 self._last.stamp = stamp
         except JournalBusy:
             # Keep the old stamp and check again after the other operation.
             return
         except (OSError, ValueError):
             self.close()
+
+    @property
+    def pending(self):
+        """One local question, never a permission the other computer can redeem."""
+        with self._lock:
+            return self._last.pending
+
+    def _request(self, command, verify, enqueue):
+        agent = command == "agent-request"
+        with journal(self.cfg.settings.resolved_data_dir()) as (db, _):
+            self._check_generation(db)
+            row, t, _ = _current(db, self.contact, self.task_id, agent=agent)
+            if row["state"] != "prepared":
+                raise ValueError("only a prepared task may request confirmation")
+            if agent:
+                from acp_gateway.connectors import offline_agent
+
+                offline_agent.confirm(self.cfg, row)
+                result = offline_agent._summary(row, self.contact.computer, local=False)
+            else:
+                offline._confirm(self.cfg, row, None)
+                result = offline._summary(row, self.contact.computer)
+            verify()
+            question = Request(
+                self.contact.computer,
+                self.contact.peer,
+                self.task_id,
+                row["alias"] if agent else None,
+                min(row["deadline"], self.expires, t + CONFIRM_SECONDS),
+                offline_clock.window(db, row).limit(CONFIRM_SECONDS),
+            )
+            if not self._in_time(question):
+                raise ValueError("no time left for local confirmation")
+            with self._lock:
+                if self._last.requested or self._closed.is_set():
+                    raise ValueError("this share already received a request")
+                self._last.requested = True
+                self._last.pending = question
+            # The request stays local even if the acknowledgement is lost.
+            # Nothing has been admitted and no network request can answer it.
+            result["confirmation"] = "requested"
+            if enqueue is not None:
+                enqueue(result)
+            return result
+
+    def decision_live(self, question):
+        return question is not None and self.pending is question and self._in_time(question)
+
+    def _in_time(self, question):
+        live = question.window.live()
+        if question.window.reset.is_set():
+            self._window.reset.set()
+            self.close()
+        return live and self.live() and offline.now() < question.expires
+
+    def decide(self, question, *, approve: bool):
+        """Local terminal only. Consume even a refusal or a failed admission."""
+        with self._lock:
+            if type(approve) is not bool or question is None or self._last.pending is not question:
+                raise ValueError("no matching confirmation request")
+            self._last.pending = None
+        if not approve:
+            return None
+
+        def verify():
+            if not self._in_time(question):
+                raise ValueError("local confirmation expired or revoked")
+
+        verify()
+        command = "agent-run" if question.alias is not None else "run"
+        return self._execute(command, verify, None)
 
     def perform(self, peer, command, task_id, *, until, enqueue=None):
         """Only after mutual TLS and the one-use challenge on this connection."""
@@ -202,6 +303,12 @@ class Grant:
                 raise ValueError("offline request no longer current")
 
         verify()
+        if command in {"request", "agent-request"}:
+            return self._request(command, verify, enqueue)
+        return self._execute(command, verify, enqueue)
+
+    def _execute(self, command, verify, enqueue):
+        task_id = self.task_id
         if command.startswith("agent-"):
             from acp_gateway.connectors import offline_agent
 

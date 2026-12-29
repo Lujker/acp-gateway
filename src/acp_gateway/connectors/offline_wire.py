@@ -12,7 +12,17 @@ import struct
 from acp_gateway.connectors.offline_storage import checked_counts
 
 # Indices are wire values in version 1. Never reorder.
-_OPS = {"show": 0, "run": 1, "cancel": 2, "agent-show": 16, "agent-run": 17, "agent-cancel": 18}
+_OPS = {
+    "show": 0,
+    "run": 1,
+    "cancel": 2,
+    "request": 3,
+    "agent-show": 16,
+    "agent-run": 17,
+    "agent-cancel": 18,
+    "agent-request": 19,
+}
+_REQUESTS = {_OPS["request"], _OPS["agent-request"]}
 _NAMES = {v: k for k, v in _OPS.items()}
 # A value outside the report counter range keeps the payload types disjoint.
 _AGENT_MARK = 0xFFFF0001
@@ -56,6 +66,15 @@ def _endpoint(state, index):
 
 def _fields(packet, task):
     if packet[-1] not in _NAMES:
+        raise ValueError(_INVALID)
+    if packet[-1] in _REQUESTS:
+        if (
+            task.get("confirmation") != "requested"
+            or task["state"] != "prepared"
+            or "result" in task
+        ):
+            raise ValueError(_INVALID)
+    elif "confirmation" in task:
         raise ValueError(_INVALID)
     if packet[-1] < 16:
         if task["action"] != "test-report":
@@ -119,4 +138,8 @@ def unpack(packet, reply, computer):
         task["result"] = checked_counts(list(zip(_COUNTERS, values, strict=True)))
     elif any(values):
         raise ValueError(_INVALID)
+    if packet[-1] in _REQUESTS:
+        if state != "prepared":
+            raise ValueError(_INVALID)
+        task["confirmation"] = "requested"
     return task

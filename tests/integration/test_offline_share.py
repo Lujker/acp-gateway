@@ -539,3 +539,139 @@ async def test_agent_share_cli_is_read_only_until_explicitly_granted(pcs, island
             assert "Test report only" not in out
     finally:
         pcs.mini.config_path.write_bytes(original)
+
+
+async def test_local_confirmation_outlives_one_request_but_not_its_session(
+    pcs, job, island, monkeypatch
+):
+    from acp_gateway.connectors.offline_share import share
+
+    grant = offer(pcs, job, confirm_run=True)
+    async with task_port() as port, share(grant, pcs.local, port) as active:
+        reply = await remote(pcs, port, "request", job)
+        assert reply["state"] == "prepared" and reply["confirmation"] == "requested"
+        req = grant.pending
+        assert req.task_id == job and req.computer == "mini" and req.peer == "home"
+        with pytest.raises(ValueError, match="verified"):
+            await remote(pcs, port, "run", job)
+        assert (await remote(pcs, port, "show", job))["state"] == "prepared"
+        original = offline.read_report
+        calls = []
+
+        def count(directory):
+            calls.append(1)
+            return original(directory)
+
+        monkeypatch.setattr(offline, "read_report", count)
+        assert (await active.decide(req, approve=True))["result"] == SAMPLE
+        assert (await remote(pcs, port, "show", job))["result"] == SAMPLE
+    async with task_port() as port, share(offer(pcs, job), pcs.local, port):
+        assert (await remote(pcs, port, "show", job))["result"] == SAMPLE
+    assert calls == [1]
+    other = offline.execute(pcs.mini, "prepare")["task_id"]
+    second = offer(pcs, other, confirm_run=True)
+    async with task_port() as port, share(second, pcs.local, port):
+        assert (await remote(pcs, port, "request", other))["confirmation"] == "requested"
+        waiting = second.pending
+    with pytest.raises(ValueError):
+        second.decide(waiting, approve=True)
+    assert offline.execute(pcs.mini, "show", task_id=other)["state"] == "prepared"
+
+
+@pytest.mark.parametrize("consent", [False, True])
+async def test_two_cli_owners_request_a_report_without_holding_the_channel(
+    pcs, job, island, capsys, monkeypatch, consent
+):
+    import re
+    import threading
+
+    from acp_gateway.cli import offline_confirm
+
+    # Only the local keyboard is simulated. Both CLIs and both TLS peers are real.
+    answer = threading.Event()
+    challenge = []
+    displayed = threading.Event()
+    original = offline_confirm.print_line
+
+    def observe(text):
+        original(text)
+        if match := re.search("type ([0-9a-f]{6}) and press", text):
+            challenge.append(match.group(1))
+            displayed.set()
+
+    def poll(_):
+        if answer.is_set():
+            return challenge[0] if consent else ""
+        return None
+
+    monkeypatch.setattr(offline_confirm, "require_terminal", lambda: None)
+    monkeypatch.setattr(offline_confirm, "print_line", observe)
+    monkeypatch.setattr(offline_confirm.Terminal, "poll", poll)
+    async with task_port() as port:
+        argv = [
+            "--config",
+            str(pcs.mini.config_path),
+            "offline",
+            "share",
+            job,
+            "--with",
+            "home",
+            "--link",
+            "mini",
+            NETWORK,
+            "--fingerprint",
+            pcs.pin,
+            "--confirm-run",
+            "--port",
+            str(port),
+            "--ttl",
+            "60",
+        ]
+        prefix = ["--config", str(pcs.home.config_path), "offline", "remote", "mini"]
+        suffix = [job, "--link", "home", NETWORK, "--port", str(port), "--json"]
+        server = asyncio.create_task(asyncio.to_thread(main, argv))
+        try:
+            async with asyncio.timeout(15):
+                while not island.servers and not server.done():
+                    await asyncio.sleep(0.05)
+            assert island.servers and not server.done()
+            assert await asyncio.to_thread(main, [*prefix, "request", *suffix]) == 0
+            assert await asyncio.to_thread(displayed.wait, 8)
+            header, err = capsys.readouterr()
+            rows = [json.loads(line) for line in header.splitlines() if line.startswith("{")]
+            assert not err and len(rows) == 1
+            ack = rows[0]
+            assert ack["confirmation"] == "requested" and ack["task_id"] == job
+            assert set(ack) == {
+                "action",
+                "computer",
+                "task_id",
+                "state",
+                "created_at",
+                "updated_at",
+                "expires_at",
+                "confirmation",
+            }
+            # The first exchange is already over. Even a new connection just sees the task.
+            assert (await remote(pcs, port, "show", job))["state"] == "prepared"
+            answer.set()
+            async with asyncio.timeout(15):
+                while True:
+                    line = capsys.readouterr()
+                    assert not line.err
+                    if ("succeeded" if consent else "Not approved") in line.out:
+                        break
+                    assert not server.done()
+                    await asyncio.sleep(0.05)
+            assert await asyncio.to_thread(main, [*prefix, "show", *suffix]) == 0
+            out, err = capsys.readouterr()
+            assert not err
+            observed = json.loads(out)
+            assert observed["state"] == ("succeeded" if consent else "prepared")
+            assert observed.get("result") == (SAMPLE if consent else None)
+            assert "confirmation" not in observed
+        finally:
+            answer.set()
+            await asyncio.to_thread(offline.execute, pcs.mini, "disable")
+            assert await asyncio.wait_for(server, 10) == 0
+        assert all(sock.fileno() < 0 for sock in island.servers)

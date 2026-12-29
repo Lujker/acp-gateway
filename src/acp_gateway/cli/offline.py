@@ -72,7 +72,13 @@ def _add_contact(sub, *, agent):
     local.add_argument(
         "--ttl", type=int, default=180, help="share lifetime, 1 to 600 seconds (default 180)"
     )
-    local.add_argument(
+    mode = local.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--confirm-run",
+        action="store_true",
+        help="allow one request that requires fresh confirmation in this terminal",
+    )
+    mode.add_argument(
         "--allow-run", action="store_true", help=f"also allow running the selected {kind} once"
     )
     local.add_argument(
@@ -85,7 +91,7 @@ def _add_contact(sub, *, agent):
         description="One request for one already shared task. No dispatcher or automatic retry.",
     )
     remote.add_argument("peer", help="pinned ID of the computer sharing the task")
-    remote.add_argument("operation", choices=["show", "run", "cancel"])
+    remote.add_argument("operation", choices=["show", "run", "cancel", "request"])
     remote.add_argument("task_id")
     remote.add_argument("--json", action="store_true", help="print machine-readable JSON")
     for action in (local, remote):
@@ -108,6 +114,10 @@ def _stamp(t):
 
 def _print_task(task, *, remote=False):
     state = task["state"]
+    if task.get("confirmation") == "requested":
+        print_line(f"{task['task_id']}  {task['computer']}  {task['action']}  {state}")
+        print_line("Local confirmation requested. Use show for this ID to check the outcome.")
+        return
     if task["action"] == "agent-check":
         label = f"  {task['agent']}" if "agent" in task else ""
         print_line(f"{task['task_id']}  {task['computer']}  agent-check{label}  {state}")
@@ -151,6 +161,10 @@ def _contact(cfg, args):
     validate_port(args.port)
     agent = args.offline_action == "agent"
     serving = (args.agent_action if agent else args.offline_action) == "share"
+    if serving and args.confirm_run:
+        from acp_gateway.cli import offline_confirm
+
+        offline_confirm.require_terminal()
     contact = Contact.open(cfg, args.peer, server=serving)
     if not serving:
         command = ("agent-" if agent else "") + args.operation
@@ -171,6 +185,7 @@ def _contact(cfg, args):
         fingerprint=args.fingerprint,
         ttl=args.ttl,
         allow_run=args.allow_run,
+        confirm_run=args.confirm_run,
         allow_cancel=args.allow_cancel,
         agent=agent,
     )
@@ -182,7 +197,11 @@ def _contact(cfg, args):
             label = "One agent check only" if agent else "Test report only"
             print_line(f"Allowed: {rights}. {label}. Models and shell unavailable.")
             print_line("Keep this window open. Press Ctrl+C to stop access.")
-            await active.wait_closed()
+            if args.confirm_run:
+                print_line("The peer can request one run. Only this terminal can approve it.")
+                await offline_confirm.serve(active)
+            else:
+                await active.wait_closed()
 
     asyncio.run(serve())
     print_line("Offline sharing ended.")

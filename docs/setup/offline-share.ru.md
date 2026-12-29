@@ -1,6 +1,6 @@
 # Получить результат со второго ПК без диспетчера
 
-[English](offline-share.md) · [Локальное задание](offline.ru.md) · [Подготовка пары](mesh-lan.ru.md)
+[English](offline-share.md) · [Локальное задание](offline.ru.md) · [Подготовка пары](mesh-lan.ru.md) · [Подтвердить запуск на ПК](offline-confirm.ru.md)
 
 **Ветка разработки `feature/dynamic-mesh` для Windows и Linux.**
 На `mini` завершились тесты. Интернет недоступен. Ваш второй компьютер
