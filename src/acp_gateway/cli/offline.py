@@ -1,4 +1,4 @@
-"""Owner CLI for a single offline connector. No gateway client or implicit retry."""
+"""Owner CLI. Local by default, direct LAN access only via share and remote."""
 
 import json
 from datetime import UTC, datetime
@@ -10,7 +10,7 @@ def add_commands(commands):
     app = commands.add_parser(
         "offline",
         help="authorize and read a local test summary on this PC",
-        description="Use a saved connector on this PC. No dispatcher or network required.",
+        description="Local by default. Only share and remote use an explicitly selected LAN.",
     )
     sub = app.add_subparsers(dest="offline_action", metavar="ACTION", required=True)
     for name, description in (
@@ -32,16 +32,58 @@ def add_commands(commands):
             info = "default 3600, maximum 86400" if name == "enable" else "default and maximum 900"
             opt.add_argument("--ttl", type=int, help=f"lifetime in seconds ({info})")
         opt.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    local = sub.add_parser(
+        "share",
+        allow_abbrev=False,
+        help="temporarily share one prepared report with your other pinned computer",
+        description="Foreground only. Read-only by default. No model or shell.",
+    )
+    local.add_argument("task_id", help="ID printed on this computer by offline prepare")
+    local.add_argument("--with", dest="peer", required=True, help="your other enrolled computer ID")
+    local.add_argument("--fingerprint", required=True, help="verify its SHA-256 out of band")
+    local.add_argument(
+        "--ttl", type=int, default=180, help="share lifetime, 1 to 600 seconds (default 180)"
+    )
+    local.add_argument(
+        "--allow-run", action="store_true", help="also allow reading the fixed test report once"
+    )
+    local.add_argument(
+        "--allow-cancel", action="store_true", help="also allow cancelling before start"
+    )
+    remote = sub.add_parser(
+        "remote",
+        allow_abbrev=False,
+        help="contact your own computer directly on a selected LAN",
+        description="One request for one already shared task. No dispatcher or automatic retry.",
+    )
+    remote.add_argument("peer", help="pinned ID of the computer sharing the task")
+    remote.add_argument("operation", choices=["show", "run", "cancel"])
+    remote.add_argument("task_id")
+    remote.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    for action in (local, remote):
+        action.add_argument(
+            "--link",
+            metavar=("ADAPTER", "SUBNET"),
+            nargs=2,
+            action="append",
+            required=True,
+            help="explicit adapter ID and private IPv4 subnet, repeat up to four times in order",
+        )
+        action.add_argument(
+            "--port", type=int, default=8769, help="direct UDP and TCP port (default 8769)"
+        )
 
 
 def _stamp(t):
     return datetime.fromtimestamp(t, UTC).isoformat(timespec="seconds")
 
 
-def _print_task(task):
+def _print_task(task, *, remote=False):
     state = task["state"]
     print_line(f"{task['task_id']}  {task['computer']}  test-report  {state}")
-    if state == "prepared":
+    if state == "prepared" and remote:
+        print_line(f"Prepared on the other computer. Start before {_stamp(task['expires_at'])}.")
+    elif state == "prepared":
         print_line(
             f"Start before {_stamp(task['expires_at'])} with acpgw offline run {task['task_id']}"
         )
@@ -56,10 +98,57 @@ def _print_task(task):
         print_line("Check test-report.json and its permissions. This ID cannot run again.")
 
 
+def _contact(cfg, args):
+    import asyncio
+
+    from acp_gateway.connectors.offline_contact import Contact, interfaces, validate_port
+    from acp_gateway.connectors.offline_grant import Grant
+    from acp_gateway.connectors.offline_share import exchange, share
+
+    links = interfaces(args.link)
+    validate_port(args.port)
+    serving = args.offline_action == "share"
+    contact = Contact.open(cfg, args.peer, server=serving)
+    if not serving:
+        result = asyncio.run(exchange(contact, links, args.port, args.operation, args.task_id))
+        if args.json:
+            print_line(json.dumps(result, sort_keys=True))
+        else:
+            _print_task(result, remote=True)
+        if args.operation == "run" and result["state"] != "succeeded":
+            return 2
+        if args.operation == "cancel" and result["state"] != "cancelled":
+            return 2
+        return 0
+    grant = Grant.issue(
+        cfg,
+        contact,
+        args.task_id,
+        fingerprint=args.fingerprint,
+        ttl=args.ttl,
+        allow_run=args.allow_run,
+        allow_cancel=args.allow_cancel,
+    )
+
+    async def serve():
+        async with share(grant, links, args.port) as active:
+            rights = ", ".join(sorted(grant.permissions))
+            print_line(f"Sharing {grant.task_id} with {contact.peer} until {_stamp(grant.expires)}")
+            print_line(f"Allowed: {rights}. Test report only. Models and shell unavailable.")
+            print_line("Keep this window open. Press Ctrl+C to stop access.")
+            await active.wait_closed()
+
+    asyncio.run(serve())
+    print_line("Offline sharing ended.")
+    return 0
+
+
 def run(cfg, args):
     from acp_gateway.connectors.offline import execute
 
     command = args.offline_action
+    if command in {"share", "remote"}:
+        return _contact(cfg, args)
     result = execute(
         cfg, command, task_id=getattr(args, "task_id", None), ttl=getattr(args, "ttl", None)
     )

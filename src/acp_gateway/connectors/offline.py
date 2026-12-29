@@ -137,8 +137,10 @@ def _confirm(cfg, row, stopping):
         raise ValueError("offline enrollment or local policy changed")
 
 
-def _run(cfg, db, directory, row, t, stopping=None):
+def _run(cfg, db, directory, row, t, stopping=None, *, verify=None):
     _confirm(cfg, row, stopping)
+    if verify is not None:
+        verify()
     # The exclusive local lease spans both commits. If the process disappears
     # after the first commit, the next reader must never try the action again.
     job = row["id"]
@@ -152,6 +154,8 @@ def _run(cfg, db, directory, row, t, stopping=None):
         raise ValueError("cannot reserve offline task")
     db.commit()
     _confirm(cfg, row, stopping)
+    if verify is not None:
+        verify()
     started = now()
     _check_clock(started, t)
     if started >= row["deadline"]:
@@ -245,18 +249,26 @@ def execute(cfg, command, *, task_id=None, ttl=None):
             )
             return {"tasks": [_summary(row, computer) for row in rows]}
         row = _load(db, owner, task_id)
-        if row["state"] in {"prepared", "queued"}:
-            if command == "cancel":
-                db.execute("UPDATE tasks SET state='cancelled',changed=? WHERE id=?", (t, task_id))
-            elif command == "queue" and row["state"] == "prepared":
-                if not cfg.settings.connector.offline_worker:
-                    raise ValueError("enable connector.offline_worker for background work")
-                db.execute("UPDATE tasks SET state='queued',changed=? WHERE id=?", (t, task_id))
-            elif command == "run" and row["state"] == "prepared":
-                if expiry <= t:
-                    raise ValueError("offline permission expired")
-                _run(cfg, db, directory, row, t)
-        return _summary(_load(db, owner, task_id), computer)
+        return _task(cfg, db, directory, row, computer, command, t, expiry)
+
+
+def _task(cfg, db, directory, row, computer, command, t, expiry, *, verify=None):
+    """A local operation and an explicitly authorized contact share one admission."""
+    task_id = row["id"]
+    if verify is not None:
+        verify()
+    if row["state"] in {"prepared", "queued"}:
+        if command == "cancel":
+            db.execute("UPDATE tasks SET state='cancelled',changed=? WHERE id=?", (t, task_id))
+        elif command == "queue" and row["state"] == "prepared":
+            if not cfg.settings.connector.offline_worker:
+                raise ValueError("enable connector.offline_worker for background work")
+            db.execute("UPDATE tasks SET state='queued',changed=? WHERE id=?", (t, task_id))
+        elif command == "run" and row["state"] == "prepared":
+            if expiry <= t:
+                raise ValueError("offline permission expired")
+            _run(cfg, db, directory, row, t, verify=verify)
+    return _summary(_load(db, row["owner"], task_id), computer)
 
 
 def drain_one(cfg, enrollment_at_launch, stopping):

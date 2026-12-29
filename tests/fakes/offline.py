@@ -9,7 +9,7 @@ TOKEN = "acpc_" + "Z" * 43
 SAMPLE = {"passed": 47, "failed": 1, "skipped": 2}
 
 
-def enrolled(tmp: Path, *, relay=False):
+def enrolled(tmp: Path, *, relay=False, computer="home"):
     data = tmp / "data"
     data.mkdir(mode=0o700, exist_ok=True)
     config = tmp / "config.yaml"
@@ -36,7 +36,7 @@ def enrolled(tmp: Path, *, relay=False):
                 "version": 1,
                 "role": "connector",
                 "connection": {
-                    "computer_id": "home",
+                    "computer_id": computer,
                     "dispatcher_url": "wss://desk.example.org/connect",
                     "token_file": str(key),
                 },

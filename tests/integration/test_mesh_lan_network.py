@@ -5,9 +5,7 @@ Never join a real group or bind a wildcard socket during these tests.
 """
 
 import asyncio
-import ipaddress
 import json
-import socket
 from types import SimpleNamespace
 
 import pytest
@@ -16,16 +14,11 @@ from acp_gateway.cli.main import main
 from acp_gateway.connectors.mesh import MeshNetwork, MeshRefused, MeshUnavailable
 from acp_gateway.connectors.mesh_config import MeshSettings
 from acp_gateway.connectors.mesh_lan_keys import install, revoke
-from acp_gateway.connectors.mesh_lan_links import Link
-from fakes.mesh import Identities, relay_ports, tls_echo
+from fakes.mesh import Identities, local_island, relay_ports, tls_echo
 
 PATH = ("home", "mini")
 LAN = {"discovery": "lan"}
 LOOP = {"lan_interfaces": [{"name": "test"}]}
-
-
-def loopback(host):
-    return Link("test", ipaddress.IPv4Interface(host + "/8"), 0)
 
 
 @pytest.fixture(scope="module")
@@ -38,34 +31,7 @@ def stores(tmp_path_factory):
 
 @pytest.fixture
 def island(monkeypatch):
-    from acp_gateway.connectors import mesh_lan
-
-    active = SimpleNamespace(
-        responder="127.0.0.1", client="127.0.0.2", drops=False, sent=[], servers=[]
-    )
-
-    def links(allowed):
-        assert len(allowed) == 1
-        ip = active.client if allowed[0].name == "home" else active.responder
-        return [loopback(ip)] if ip else []
-
-    def listen(links, port):
-        assert len(links) == 1 and links[0].host == active.responder
-        server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        server.bind((links[0].host, port))
-        server.setblocking(False)
-        active.servers.append(server)
-        return server, set(links)
-
-    def dest(port):
-        active.sent.append(port)
-        return ("127.0.0.9" if active.drops else active.responder, port)
-
-    monkeypatch.setattr(mesh_lan, "links", links)
-    monkeypatch.setattr(mesh_lan, "_listen", listen)
-    monkeypatch.setattr(mesh_lan, "_destination", dest)
-    monkeypatch.setattr(mesh_lan, "_REFRESH", 0.05)
-    return active
+    return local_island(monkeypatch)
 
 
 def network(stores, port, url, *, limits=3):

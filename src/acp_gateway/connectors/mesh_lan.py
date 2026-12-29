@@ -183,7 +183,7 @@ class Discovery:
 
 
 class Responder:
-    """One listener per approved local address, only while registered."""
+    """One listener per approved local address, gated by its owning service."""
 
     def __init__(self, discovery: Discovery, port, start_server, ready):
         self.discovery = discovery
@@ -200,9 +200,21 @@ class Responder:
         self._confirmed = False
         self._warned = False
 
+    @property
+    def listening(self):
+        return (
+            self._confirmed
+            and bool(self._members)
+            and self._reader is not None
+            and not self._reader.done()
+        )
+
     def admit(self, peer, writer):
         local = writer.get_extra_info("sockname")[0]
         remote = writer.get_extra_info("peername")[0]
+        return self.admit_from(peer, remote, local)
+
+    def admit_from(self, peer, remote, local):
         if not self._confirmed or not self.gate.allowed(peer, remote, local, monotonic()):
             return False
         for link in self._servers:

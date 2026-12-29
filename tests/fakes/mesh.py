@@ -112,3 +112,42 @@ async def tls_echo(directory):
     async with await asyncio.start_server(echo, "127.0.0.1", 0, ssl=tls) as srv:
         port = srv.sockets[0].getsockname()[1]
         yield f"wss://127.0.0.1:{port}/connect", client, seen
+
+
+def local_island(monkeypatch):
+    """Simulated inventory, actual loopback sockets. No multicast or wildcard bind."""
+    import ipaddress
+    from types import SimpleNamespace
+
+    from acp_gateway.connectors import mesh_lan
+    from acp_gateway.connectors.mesh_lan_links import Link
+
+    def loopback(host):
+        return Link("test", ipaddress.IPv4Interface(host + "/8"), 0)
+
+    active = SimpleNamespace(
+        responder="127.0.0.1", client="127.0.0.2", drops=False, sent=[], servers=[]
+    )
+
+    def links(allowed):
+        assert len(allowed) == 1
+        ip = active.client if allowed[0].name == "home" else active.responder
+        return [loopback(ip)] if ip else []
+
+    def listen(links, port):
+        assert len(links) == 1 and links[0].host == active.responder
+        server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        server.bind((links[0].host, port))
+        server.setblocking(False)
+        active.servers.append(server)
+        return server, set(links)
+
+    def dest(port):
+        active.sent.append(port)
+        return ("127.0.0.9" if active.drops else active.responder, port)
+
+    monkeypatch.setattr(mesh_lan, "links", links)
+    monkeypatch.setattr(mesh_lan, "_listen", listen)
+    monkeypatch.setattr(mesh_lan, "_destination", dest)
+    monkeypatch.setattr(mesh_lan, "_REFRESH", 0.05)
+    return active

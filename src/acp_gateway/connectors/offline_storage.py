@@ -49,6 +49,10 @@ COMMIT;
 """
 
 
+class JournalBusy(ValueError):
+    """Another local operation currently holds the nonblocking lease."""
+
+
 def _private(path: Path, *, directory=False, parent=False):
     info = path.lstat()
     safe = (
@@ -197,7 +201,7 @@ def _open_store(directory, *, fresh):
             try:
                 fd = stack.enter_context(lease(lock, exclusive=True))
             except ValueError:
-                raise ValueError("offline tasks busy, check the same task again") from None
+                raise JournalBusy("offline tasks busy, check the same task again") from None
             if not os.path.samestat(identity, os.fstat(fd)):
                 raise ValueError("offline task lock changed")
             files = [db]
