@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
-from acp_gateway.connectors.addresses import client_endpoint
+from acp_gateway.connectors.addresses import client_endpoint, mesh_endpoint
 from acp_gateway.connectors.control import normalize_pin, validate_url
 from acp_gateway.connectors.policy import LocalAgentPolicy
 from acp_gateway.connectors.protocol import AgentManifest, Hello
@@ -64,9 +64,7 @@ class ConnectorLaunch:
             raise ValueError("connector requires --dispatcher-url, --computer-id and --token-file")
         url = client_endpoint(args.dispatcher_url)
         if config.settings.connector.mesh is not None:
-            from acp_gateway.connectors.addresses import public_endpoint
-
-            url = public_endpoint(url, "/connect")
+            url = mesh_endpoint(url)
             mesh = config.settings.connector.mesh
             mesh.routes(mesh.local_node(args.computer_id))
         parts = validate_url(url)

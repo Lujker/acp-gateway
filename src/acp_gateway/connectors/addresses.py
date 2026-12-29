@@ -113,3 +113,12 @@ def client_endpoint(value: str) -> str:
         return public_endpoint(value, "/connect")
     validate_url(value)
     return value
+
+
+def mesh_endpoint(value: str) -> str:
+    """Preserve the exact registration path when opting in to mesh.
+
+    A bare domain is shorthand for /connect. An explicit wss://host always
+    meant the root resource, even before mesh was enabled.
+    """
+    return public_endpoint(client_endpoint(value), "/")

@@ -165,3 +165,56 @@ def test_mesh_requires_wss_and_exact_computer(ids, ports):
     for url in ("ws://127.0.0.1:8766/connect", "wss://tok@host.test/connect"):
         with pytest.raises(ValueError):
             ids.network("work", [SHORT], ports, url)
+
+
+@pytest.mark.parametrize(
+    ("lost", "expected", "count"),
+    [
+        (True, MeshUnavailable, 2),
+        (False, MeshRefused, 1),
+    ],
+)
+async def test_mesh_upstream_loss_bounded_and_denial_final(
+    ids, ports, monkeypatch, lost, expected, count
+):
+    url = "wss://desk.example.org/connect"
+    async with ids.path(SHORT, ports, url) as (client, relays):
+        requests = []
+
+        async def stopped(path):
+            requests.append(path)
+            if lost:
+                raise asyncio.CancelledError
+            raise MeshRefused("upstream refused this path")
+
+        monkeypatch.setattr(relays[0], "_upstream", stopped)
+        with pytest.raises(expected):
+            async with client.socket(SHORT):
+                pytest.fail("unavailable path opened")
+        assert requests == [SHORT] * count
+
+
+async def test_mesh_partial_or_unconfirmed_reply_does_not_authorize_another_path(ids, ports):
+    url = "wss://desk.example.org/connect"
+    client = ids.network("work", [SHORT], ports, url)
+    identity = ids.stores["mini"]
+    ctx = identity.contexts("mini", {"work"}, set()).server
+    attempts = []
+    answers = [b"OK\n", b"REF", b"", b""]
+
+    async def resetting(reader, writer):
+        try:
+            attempts.append(await reader.readline())
+            writer.write(answers.pop(0))
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async with await asyncio.start_server(resetting, "127.0.0.1", ports["mini"], ssl=ctx):
+        for count in (1, 2, 4):
+            with pytest.raises(MeshRefused):
+                async with client.socket(SHORT):
+                    pytest.fail("incomplete path admitted")
+            assert len(attempts) == count
+    assert len(set(attempts)) == 1

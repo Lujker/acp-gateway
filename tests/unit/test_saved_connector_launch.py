@@ -183,3 +183,25 @@ def test_saved_bare_dispatcher_domain_keeps_the_stable_enrollment(saved):
     assert launch.dispatcher_url == "wss://gw.example.org:8443/connect"
     assert launch.computer_id == "home"
     assert launch.tls_fingerprint == ":".join(["AB"] * 32)
+
+
+@pytest.mark.parametrize(
+    ("address", "path"),
+    [
+        ("wss://gw.example.org:8443", "/"),
+        ("wss://gw.example.org:8443/", "/"),
+        ("gw.example.org:8443", "/connect"),
+        ("wss://gw.example.org:8443/team/", "/team/"),
+    ],
+)
+def test_mesh_saved_endpoint_preserves_registration_path(saved, address, path):
+    config, state = saved
+    state["connection"]["dispatcher_url"] = address
+    (config.parent / STATE).write_text(json.dumps(state), encoding="utf-8")
+    raw = yaml.safe_load(config.read_text())
+    raw["connector"] = {
+        "mesh": {"paths": [["home", "mini"]], "peers": {"mini": {"host": "mini.example.org"}}}
+    }
+    config.write_text(yaml.safe_dump(raw))
+    launch = ConnectorLaunch.from_saved(load_config(config))
+    assert launch.dispatcher_url == "wss://gw.example.org:8443" + path

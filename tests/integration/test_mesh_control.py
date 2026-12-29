@@ -370,3 +370,68 @@ async def test_office_serves_itself_and_an_isolated_pc_through_one_exit(fleet):
             assert await asyncio.wait_for(office.receive(), 3) == note(3)
             assert a.received == [first] and b.received == [second]
             await office.close()
+
+
+async def test_mesh_root_path_matches_direct_relay_and_probe(fleet):
+    from acp_gateway.cli.network_check import probe_route
+
+    f = fleet
+    f.dispatcher.connect_path = "/"
+    url = f.url.removesuffix("/acp/connect")
+    leaf = f.mesh("work", endpoint=url)
+    relay = f.mesh("mini", endpoint=url + "/")
+    assert leaf.url == relay.url == url + "/"
+    async with relay.forwarding():
+        assert await probe_route(leaf, 0, fingerprint(f.cert)) == (401, "auth-required")
+        async with f.running("work", leaf, url=url):
+            assert f.row()["route"]["via"] == []
+            f.state.block = True
+            assert await probe_route(leaf, 1, fingerprint(f.cert)) == (401, "auth-required")
+            f.dispatcher.active["work"].connection.transport.abort()
+            await eventually(
+                lambda: f.row()["connected"] and f.row()["route"]["via"] == ["mini"], 8
+            )
+
+
+async def test_mesh_relay_restart_while_negotiating_preserves_parked_job(fleet, monkeypatch):
+    f = fleet
+    router = f.mesh("mini")
+    started = asyncio.Event()
+    real_upstream = router._upstream
+    calls = []
+
+    async def starting(path):
+        calls.append(path)
+        if len(calls) == 1:
+            started.set()
+            await asyncio.Event().wait()
+        return await real_upstream(path)
+
+    monkeypatch.setattr(router, "_upstream", starting)
+    async with f.running("work") as task:
+        stream = await f.dispatcher.open_agent("work", "echo")
+        (agent,) = f.agents
+        command = {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "session/prompt",
+            "params": {"text": "once"},
+        }
+        await stream.send(command)
+        await eventually(lambda: agent.received == [command])
+        async with router.forwarding():
+            f.state.block = True
+            f.dispatcher.active["work"].connection.transport.abort()
+            await asyncio.wait_for(started.wait(), 5)
+            assert f.row()["parked_streams"] == 1
+            agent.outgoing.put_nowait(note(11))
+        # Close only the listener that has read the path, before its upstream reply.
+        async with router.forwarding():
+            await eventually(lambda: task.done() or f.row()["connected"], 10)
+            if task.done():
+                await task
+            assert f.row()["route"]["via"] == ["mini"]
+            assert f.ports["entry"] not in f.state.attempts
+            assert (await asyncio.wait_for(stream.receive(), 3)) == note(11)
+            assert agent.received == [command] and f.agents == [agent]
+            await stream.close()

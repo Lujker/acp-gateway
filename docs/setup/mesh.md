@@ -30,6 +30,10 @@ or last known path for the selected PC. No network discovery takes place.
 | Direct service returns | Keep the working connection. Try direct first on the next reconnect. |
 | The dispatcher itself stops | New work and management are unavailable. There is no automatic standby dispatcher. |
 
+If a neighbor disconnects between requesting a path and receiving a reply,
+the connector retries that same hop once before sending any WSS data. An
+explicit refusal or certificate verification error prevents this retry.
+
 Connections originate at the computers. Each entry in `paths` starts at
 the source PC and ends at the last connector before the dispatcher. Enter
 the **entire** allowed path on each participant. Use one to three relays
@@ -43,6 +47,12 @@ Start with two PCs. Both use the same full dispatcher address, such as
 match. Give the personal WebView a separate hostname. Keep existing
 `config.yaml` settings, including `data_dir`. Place custom `--config` and
 `--env-file` options before the command.
+
+The saved explicit URL `wss://host.example` uses the root path `/`.
+The shorthand `host.example` defaults to `/connect`. During pairing, enter
+the full path explicitly, even for `/`. Environment variables including
+`ACPGW_CONNECTOR__MESH` and `ACPGW_DATA_DIR` take precedence over YAML.
+Ensure your service has the same effective settings.
 
 - For computers already paired, use the permanent IDs from `acpgw computers status`.
   Your actual IDs might look like `pc_…` instead of `home` or `mini`.

@@ -644,6 +644,14 @@ def _profiles(prompts, raw, values, role, *, allow_empty=False):
         raw.setdefault("connector", {})["enabled"] = True
 
 
+class _ConnectorSetupSettings(Settings):
+    """Treat the in-memory file like runtime YAML, below environment overrides."""
+
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings, **others):
+        return env_settings, init_settings
+
+
 def _connection(prompts, state, *, pairing_path=None, settings=None):
     from acp_gateway.connectors.pairing_client import PairingClient
 
@@ -651,7 +659,9 @@ def _connection(prompts, state, *, pairing_path=None, settings=None):
         "Connection method", ("owner approval", "advanced credential file"), "owner approval"
     )
     if method == "advanced credential file":
-        return _legacy_connection(prompts, state)
+        return _legacy_connection(
+            prompts, state, mesh=settings.connector.mesh if settings else None
+        )
     if pairing_path is None:
         raise ValueError("a persistent pairing path is required")
     client = PairingClient(pairing_path, settings=settings)
@@ -752,7 +762,7 @@ def _connection(prompts, state, *, pairing_path=None, settings=None):
     raise ValueError("Approval pending; run acpgw connect again to resume this exact request")
 
 
-def _legacy_connection(prompts, state):
+def _legacy_connection(prompts, state, *, mesh=None):
     old = state.get("connection", {})
     from acp_gateway.connectors.addresses import client_endpoint
 
@@ -763,6 +773,12 @@ def _legacy_connection(prompts, state):
         old.get("dispatcher_url", ""),
         client_endpoint,
     )
+    if mesh is not None:
+        from acp_gateway.connectors.addresses import mesh_endpoint
+
+        if urlsplit(url).scheme != "wss":
+            raise ValueError("Mesh requires WSS even with a credential file")
+        url = mesh_endpoint(url)
     if urlsplit(url).scheme == "ws":
         print(
             "WS sends enrollment keys and conversations without encryption. "
@@ -782,6 +798,8 @@ def _legacy_connection(prompts, state):
         ),
         "tls_fingerprint": None,
     }
+    if mesh is not None:
+        mesh.routes(mesh.local_node(connection["computer_id"]))
     if urlsplit(url).scheme == "wss":
         connection["tls_fingerprint"] = prompts.ask(
             "Server SHA-256 pin (empty for normal CA validation)",
@@ -1239,6 +1257,24 @@ def wizard(
             "updates": ("updates", UpdateSettings),
         }[section]
         _settings_section(prompts, raw, key, model)
+
+    def configure_connection():
+        # Agent profiles can still be incomplete while pairing. Use the same
+        # effective data directory and network settings as the saved launch.
+        candidate = {key: raw[key] for key in ("connector", "data_dir") if key in raw}
+        if sys.platform == "win32":
+            _windows_connector_defaults(
+                candidate, config_file, existing=originals[config_file] is not None
+            )
+        return _connection(
+            prompts,
+            previous,
+            settings=_ConnectorSetupSettings.model_validate(candidate),
+            pairing_path=config_file.parent
+            / ("." + config_file.name + ".pairing")
+            / "pending.json",
+        )
+
     gateway = raw.setdefault("gateway", {})
     if role != "connector" and section in {"all", "base", "gateway"}:
         gateway["port"] = prompts.ask(
@@ -1289,16 +1325,7 @@ def wizard(
                 raise ValueError("Choose loopback with nginx or provide TLS files")
     elif role == "connector" and section in {"all", "connection"}:
         raw.setdefault("connector", {})["enabled"] = False
-        state["connection"] = _connection(
-            prompts,
-            previous,
-            settings=Settings.model_validate(raw)
-            if raw.get("connector", {}).get("mesh") is not None
-            else None,
-            pairing_path=config_file.parent
-            / ("." + config_file.name + ".pairing")
-            / "pending.json",
-        )
+        state["connection"] = configure_connection()
     if section in {"all", "agents"}:
         _profiles(prompts, raw, values, role, allow_empty=section == "agents")
     if (
@@ -1308,16 +1335,7 @@ def wizard(
     ):
         role = "connector"
         state["role"] = role
-        state["connection"] = _connection(
-            prompts,
-            previous,
-            settings=Settings.model_validate(raw)
-            if raw.get("connector", {}).get("mesh") is not None
-            else None,
-            pairing_path=config_file.parent
-            / ("." + config_file.name + ".pairing")
-            / "pending.json",
-        )
+        state["connection"] = configure_connection()
         raw.setdefault("connector", {})["enabled"] = False
     if role == "connector" and section in {"all", "connection"} and state.get("connection"):
         connector = raw.setdefault("connector", {})
@@ -1336,7 +1354,8 @@ def wizard(
         values.setdefault(name, secrets.token_urlsafe(32))
     if sys.platform == "win32" and role == "connector":
         _windows_connector_defaults(raw, config_file, existing=originals[config_file] is not None)
-    settings = Settings.model_validate(raw)
+    model = _ConnectorSetupSettings if role == "connector" else Settings
+    settings = model.model_validate(raw)
     cfg = AppConfig(settings, SecretStore(values), config_file, env_file)
     from acp_gateway.daemon import owner_token
 

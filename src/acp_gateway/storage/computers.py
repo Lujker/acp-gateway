@@ -45,7 +45,7 @@ class ComputerRegistry:
 
     def connection_status(self) -> list[dict]:
         rows = self._conn.execute(
-            "SELECT c.computer_id, c.display_name, c.enabled, "
+            "SELECT c.computer_id, c.display_name, c.enabled, c.generation, "
             "s.epoch, s.connected_at, s.disconnected_at, s.disconnect_reason, s.close_code, "
             "s.agents_json FROM computers c LEFT JOIN computer_connections s "
             "ON s.computer_id = c.computer_id ORDER BY c.computer_id"

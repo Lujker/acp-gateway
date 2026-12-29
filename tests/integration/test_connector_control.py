@@ -502,3 +502,42 @@ async def test_ca_validated_domain_and_subpath_without_pin(tmp_path, monkeypatch
             await connection.close()
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("connected", [True, False])
+async def test_mesh_external_rotation_hides_previous_route_and_parked_streams(
+    ingress, tmp_path, connected
+):
+    from acp_gateway.connectors.relay import StreamParking
+
+    dispatcher, _, url, token, pin, _ = ingress
+    connection, _ = await connect_control(url, credential=token, hello=hello(), fingerprint=pin)
+    try:
+        await eventually(lambda: dispatcher.status()[0]["connected"])
+        generation = dispatcher.active["work"].generation
+        assert dispatcher.status()[0]["route"] == {"via": [], "unavailable": 0}
+        if not connected:
+            await connection.close()
+            await eventually(lambda: not dispatcher.active)
+
+        class Waiting(StreamParking):
+            def __len__(self):
+                return 1
+
+        dispatcher.parked["work"] = Waiting(generation=generation)
+        assert dispatcher.status()[0]["parked_streams"] == 1
+        external = Store.open_in(tmp_path / "data")
+        try:
+            external.computers.issue("work", tmp_path / "rotated.key")
+        finally:
+            external.close()
+        # This connection does not receive in-process notifications from the other registry.
+        row = dispatcher.status()[0]
+        assert row["enabled"] and not row["connected"]
+        assert row["route"] is None and not row["parked_streams"]
+        assert "generation" not in row and not row["advertised_agents"]
+        if connected:
+            await eventually(lambda: not dispatcher.active)
+            assert dispatcher.status()[0]["route"] is None
+    finally:
+        await connection.close()

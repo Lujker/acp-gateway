@@ -120,3 +120,26 @@ def test_web_origin_only_matches_our_public_shell(dns, tmp_path, monkeypatch, ca
     assert main([*args, "--check"]) == 0
     assert json.loads(capsys.readouterr().out)["checks"][0]["result"] == "web-ready"
     assert dns == [("desk.example.org", 8443)]
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (socket.gaierror("hidden"), "dns"),
+        (TimeoutError("hidden"), "timeout"),
+        (ssl.SSLError("hidden"), "tls"),
+        (ssl.SSLCertVerificationError("hidden"), "certificate"),
+        (ConnectionRefusedError("hidden"), "unreachable"),
+    ],
+)
+async def test_mesh_pinned_probe_preserves_connection_reason(monkeypatch, failure, expected):
+    import asyncio
+
+    from acp_gateway.cli.network_check import probe_route
+
+    async def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(asyncio, "open_connection", fail)
+    mesh = SimpleNamespace(url="wss://desk.example.org/connect", routes=())
+    assert await probe_route(mesh, 0, "AA" * 32) == (None, expected)

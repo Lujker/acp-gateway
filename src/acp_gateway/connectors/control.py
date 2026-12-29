@@ -27,7 +27,7 @@ from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidSta
 from acp_gateway.agents.errors import AgentError, AgentUnavailable, TLSFingerprintMismatch
 from acp_gateway.agents.tls import fingerprint_of, pin_certificate
 from acp_gateway.agents.transport import _NoRedirectConnect
-from acp_gateway.connectors.addresses import public_endpoint
+from acp_gateway.connectors.addresses import mesh_endpoint
 from acp_gateway.connectors.mesh import MeshNetwork, MeshRefused
 from acp_gateway.connectors.mesh_report import ReportedRoute
 from acp_gateway.connectors.protocol import (
@@ -102,7 +102,7 @@ class ControlDispatcher:
         self.active: dict[str, Registration] = {}
         # An enrolled connector reports its own path. Never use these labels for
         # forwarding, authorization or determining the target computer.
-        self._paths: dict[str, ReportedRoute] = {}
+        self._paths: dict[str, tuple[int, ReportedRoute]] = {}
         # Streams of a dropped connection, waiting for the same computer to return.
         self.parked: dict[str, StreamParking] = {}
         self._closing: set[asyncio.Task] = set()
@@ -112,16 +112,30 @@ class ControlDispatcher:
     def status(self):
         result = self.registry.connection_status()
         for row in result:
-            registration = self.active.get(row["computer_id"])
+            # CLI rotation may commit in another process with no local callback.
+            # Compare a single registry snapshot, including offline computers.
+            computer = row["computer_id"]
+            generation = row.pop("generation")
+            registration = self.active.get(computer)
             row["connected"] = bool(
-                registration
+                row["enabled"]
+                and registration
+                and registration.generation == generation
                 and registration.relay.ready.is_set()
                 and not registration.relay.closed.is_set()
             )
-            computer = row["computer_id"]
-            route = self._paths.get(computer)
-            row["route"] = route.export() if route and row["enabled"] else None
-            row["parked_streams"] = len(self.parked.get(computer, ()))
+            previous = self._paths.get(computer)
+            row["route"] = (
+                previous[1].export()
+                if previous and row["enabled"] and previous[0] == generation
+                else None
+            )
+            parking = self.parked.get(computer)
+            row["parked_streams"] = (
+                len(parking)
+                if parking is not None and row["enabled"] and parking.generation == generation
+                else 0
+            )
             latency = getattr(registration.connection, "latency", 0) if row["connected"] else 0
             row["latency_ms"] = max(1, round(latency * 1000)) if latency else None
             row["active_streams"] = len(registration.relay.streams) if row["connected"] else 0
@@ -170,7 +184,12 @@ class ControlDispatcher:
         """Access changed or unverifiable: no stream may survive into a later epoch."""
         if registration.relay is not None:
             registration.relay.invalidate(park=False)
-        self._drop_parked(registration.computer_id)
+        identity = registration.computer_id
+        if self.active.get(identity) is registration:
+            self._paths.pop(identity, None)
+        parking = self.parked.get(identity)
+        if parking is not None and parking.generation == registration.generation:
+            self._drop_parked(identity)
 
     def _access_changed(self, computer_id):
         self._paths.pop(computer_id, None)
@@ -415,7 +434,7 @@ class ControlDispatcher:
             if route is None:
                 self._paths.pop(identity, None)
             else:
-                self._paths[identity] = route
+                self._paths[identity] = (generation, route)
             if self.on_registration is not None:
                 await self.on_registration(registration)
             watcher = asyncio.create_task(self._watch_grant(registration))
@@ -789,7 +808,7 @@ async def _run_connection(url, *, mesh=None, **options):
     if (
         mesh.computer_id != options["hello"].computer_id
         or not url.startswith("wss://")
-        or public_endpoint(url, "/connect") != mesh.url
+        or mesh_endpoint(url) != mesh.url
     ):
         raise ConnectorAccessError("mesh identity or dispatcher URL changed")
     for index, path in enumerate(((mesh.node,), *mesh.routes)):

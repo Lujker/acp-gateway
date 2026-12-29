@@ -151,17 +151,20 @@ async def probe_route(mesh, index: int, fingerprint: str | None):
         return None, "relay-denied"
     except MeshUnavailable:
         return None, "relay-down"
-    except (TLSFingerprintMismatch, ssl.SSLCertVerificationError):
-        return None, "certificate"
-    except ssl.SSLError:
-        return None, "tls"
     except InvalidHandshake:
         return None, "wrong-response"
-    except socket.gaierror:
-        return None, "dns"
-    except TimeoutError:
-        return None, "timeout"
-    except (OSError, AgentError):
+    except (OSError, AgentError) as exc:
+        # The certificate probe wraps network failures in AgentUnavailable.
+        # Report only the category and never the exception or its arguments.
+        cause = exc.__cause__ if isinstance(exc, AgentError) and exc.__cause__ else exc
+        if isinstance(cause, (TLSFingerprintMismatch, ssl.SSLCertVerificationError)):
+            return None, "certificate"
+        if isinstance(cause, ssl.SSLError):
+            return None, "tls"
+        if isinstance(cause, socket.gaierror):
+            return None, "dns"
+        if isinstance(cause, TimeoutError):
+            return None, "timeout"
         return None, "unreachable"
 
 

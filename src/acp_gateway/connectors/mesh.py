@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 from acp_gateway.agents.errors import AgentUnavailable
-from acp_gateway.connectors.addresses import public_endpoint
+from acp_gateway.connectors.addresses import mesh_endpoint
 from acp_gateway.connectors.mesh_config import MeshSettings, Route
 from acp_gateway.connectors.mesh_identity import MeshIdentity
 from acp_gateway.log import get_logger
@@ -24,6 +24,7 @@ _HANDSHAKE = 6
 _IDLE = 90
 _BUFFER = 32 * 1024
 _MAX_REQUEST = 2048
+_ROUTING = b"ROUTING\n"
 _ACCEPTED = b"OK\n"
 _DOWN = b"UNAVAILABLE\n"
 _DENIED = b"REFUSED\n"
@@ -35,6 +36,13 @@ class MeshRefused(ValueError):
 
 class MeshUnavailable(OSError):
     """A trusted route is absent or at capacity."""
+
+
+class _LostReply(Exception):
+    """The socket closed before a routing decision. No WSS data was sent."""
+
+    def __init__(self, authenticated: bool):
+        self.authenticated = authenticated
 
 
 async def _close(writer: asyncio.StreamWriter):
@@ -87,7 +95,7 @@ class MeshNetwork:
         *,
         maintenance=None,
     ):
-        self.url = public_endpoint(url, "/connect")
+        self.url = mesh_endpoint(url)
         self.computer_id = node
         node = self.node = settings.local_node(node)
         self.settings = settings
@@ -123,6 +131,21 @@ class MeshNetwork:
             except OSError:
                 raise MeshUnavailable("dispatcher is unreachable") from None
         peer = path[index + 1]
+        # A relay can restart while its own upstream is opening. Retry this
+        # exact hop once within the existing handshake deadline, before any
+        # WSS bytes or application data. Never retry a denial or a TLS error.
+        try:
+            return await self._neighbor(peer, path)
+        except _LostReply:
+            await asyncio.sleep(0.2)
+        try:
+            return await self._neighbor(peer, path)
+        except _LostReply as exc:
+            if exc.authenticated:
+                raise MeshUnavailable("mesh neighbor lost its upstream connection") from None
+            raise MeshRefused("mesh neighbor authentication incomplete") from None
+
+    async def _neighbor(self, peer, path):
         address = self.settings.peers[peer]
         try:
             reader, writer = await asyncio.open_connection(
@@ -138,16 +161,26 @@ class MeshNetwork:
         except OSError:
             raise MeshUnavailable("mesh neighbor is unreachable") from None
         try:
+            confirmed = False
             try:
                 self.contexts.identify(writer, peer)
                 writer.write(self._request(path))
                 await writer.drain()
                 reply = await reader.readuntil(b"\n")
-            except (ValueError, OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+                if reply == _ROUTING:
+                    confirmed = True
+                    reply = await reader.readuntil(b"\n")
+            except asyncio.IncompleteReadError as exc:
+                if exc.partial:
+                    raise MeshRefused("incomplete mesh reply") from None
+                raise _LostReply(confirmed) from None
+            except ConnectionError:
+                raise _LostReply(confirmed) from None
+            except (ValueError, OSError, asyncio.LimitOverrunError):
                 raise MeshRefused("mesh neighbor authentication failed") from None
             if reply == _DOWN:
                 raise MeshUnavailable("mesh route unavailable")
-            if reply != _ACCEPTED:
+            if not confirmed or reply != _ACCEPTED:
                 raise MeshRefused("mesh path or neighbor refused")
             return reader, writer
         except BaseException:
@@ -164,6 +197,11 @@ class MeshNetwork:
                     raise MeshRefused("path not allowed")
                 if self.maintenance:
                     self.maintenance.check_admission()
+                # Signal mutual authentication and path acceptance separately
+                # from upstream readiness. A TLS 1.3 client may see EOF on
+                # rejection of its certificate even after its handshake returns.
+                writer.write(_ROUTING)
+                await writer.drain()
                 upstream = await self._upstream(path)
         except (ValueError, asyncio.LimitOverrunError, asyncio.IncompleteReadError):
             writer.write(_DENIED)
