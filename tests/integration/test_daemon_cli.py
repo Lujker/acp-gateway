@@ -10,6 +10,7 @@ import threading
 import time
 import traceback
 from contextlib import contextmanager
+from pathlib import Path
 
 import httpx
 import pytest
@@ -107,6 +108,7 @@ def running(tmp_path):
             yaml.safe_dump(
                 {
                     "gateway": {"port": port},
+                    "updates": {"enabled": False},
                     "data_dir": str(tmp_path / "data"),
                     "agents": [
                         {
@@ -253,15 +255,35 @@ def test_api_cancel_pending_approval_and_completed_sse(running):
     assert frames[0][1]["status"] == "cancelled"
 
 
+def _interruptible_cli(tmp_path):
+    if sys.platform == "win32":
+        helper = Path(__file__).resolve().parents[1] / "fakes" / "windows_cli.py"
+        return [sys.executable, str(helper), str(tmp_path / "interrupt")]
+    return [sys.executable, "-m", "acp_gateway"]
+
+
+def _stop_cli(process, tmp_path):
+    if process.poll() is not None:
+        return
+    try:
+        if sys.platform == "win32":
+            (tmp_path / "interrupt").touch()
+        else:
+            process.send_signal(signal.SIGINT)
+        process.wait(24 if sys.platform == "win32" else 8)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(5)
+
+
 def test_interactive_cli_watcher_rejects_and_disconnects(running, tmp_path):
     client, path, env_file, _ = running
     output = tmp_path / "watch-output.txt"
     with output.open("w") as capture:
         process = subprocess.Popen(
             [
-                sys.executable,
-                "-m",
-                "acp_gateway",
+                *_interruptible_cli(tmp_path),
                 "--config",
                 str(path),
                 "--env-file",
@@ -275,7 +297,7 @@ def test_interactive_cli_watcher_rejects_and_disconnects(running, tmp_path):
             text=True,
         )
         try:
-            for _ in range(200):
+            for _ in range(600):
                 if "Watching approvals" in output.read_text():
                     break
                 assert process.poll() is None, output.read_text()
@@ -288,12 +310,7 @@ def test_interactive_cli_watcher_rejects_and_disconnects(running, tmp_path):
             assert response.json()["answer"] == "DENIED"
             assert "Decision sent." in output.read_text()
         finally:
-            process.send_signal(signal.SIGINT)
-            try:
-                process.wait(5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(5)
+            _stop_cli(process, tmp_path)
             process.stdin.close()
         assert process.returncode == 130
 
@@ -319,9 +336,7 @@ def test_serve_command_binds_loopback_and_releases_lock(running, tmp_path, host)
     with output.open("w") as capture:
         process = subprocess.Popen(
             [
-                sys.executable,
-                "-m",
-                "acp_gateway",
+                *_interruptible_cli(tmp_path),
                 "--config",
                 str(other),
                 "--env-file",
@@ -338,7 +353,7 @@ def test_serve_command_binds_loopback_and_releases_lock(running, tmp_path, host)
                 headers={"Authorization": f"Bearer {OWNER}"},
                 timeout=1,
             ) as c:
-                for _ in range(200):
+                for _ in range(600):
                     assert process.poll() is None, output.read_text()
                     try:
                         if c.get("/health").status_code == 200:
@@ -349,12 +364,7 @@ def test_serve_command_binds_loopback_and_releases_lock(running, tmp_path, host)
                 else:
                     pytest.fail("serve command did not start")
         finally:
-            process.send_signal(signal.SIGINT)
-            try:
-                process.wait(8)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(5)
+            _stop_cli(process, tmp_path)
         assert process.returncode in {0, 130}, output.read_text()
     with configured_app(load_config(other, env_file)):
         pass
