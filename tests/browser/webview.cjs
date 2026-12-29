@@ -34,7 +34,11 @@ function setup() {
 }
 
 async function shot(page, name) {
-  if (write) await page.screenshot({path:path.join(write,name+".png"),animations:"disabled"});
+  if (write) {
+    await page.mouse.move(2,2);
+    await page.screenshot({path:path.join(write,name+".png"),animations:"disabled",
+      fullPage: /^(mesh|switch|recovery)-/.test(name)});
+  }
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), name+" overflows");
 }
 
@@ -43,7 +47,7 @@ async function run(send, width) {
   const context = await browser.newContext({locale:small?"en-US":"ru-RU",
     viewport:{width,height:small?844:920},isMobile:small,hasTouch:small,serviceWorkers:"block"});
   const storm = process.env.ACPGW_BURST === "1";
-  let reads = 0;
+  let reads = 0, outage = false;
   if (storm) await context.addInitScript(() => {
     window.EventSource = class extends EventTarget {
       constructor() {
@@ -65,6 +69,7 @@ async function run(send, width) {
       return route.abort();
     }
     if (url.pathname==="/api/v1/events") return route.fulfill({status:204});
+    if (url.pathname==="/api/v1/nodes" && outage) return route.abort("connectionreset");
     try {
       const result = await send({kind:"http",method:req.method(),headers:await req.allHeaders(),
         url:req.url(),body:req.postData()});
@@ -81,8 +86,8 @@ async function run(send, width) {
   });
   const visible = s => page.locator(s).first().waitFor({state:"visible"});
   const click = s => page.locator(s).first().click();
-  async function enroll(reader) {
-    const {url}=await send({kind:"invite", reader});
+  async function enroll(reader, fleet = false) {
+    const {url}=await send({kind:"invite", reader, fleet});
     await page.goto(url);
     await visible("#gate-code");
     assert.equal(page.url(),site+"/");
@@ -132,6 +137,12 @@ async function run(send, width) {
   if (small) await click("#back");
   await click("#nodes-tab");
   await visible(".node");
+  await visible("#route-path");
+  assert.equal(await page.locator("#route-path li").count(),4);
+  assert.equal(await page.locator("#route-path .anonymous").count(),2);
+  assert.equal(await page.locator("#fleet .node").count(),1);
+  assert(!/office|edge|VPS/.test(await page.locator("#computers").innerText()));
+  assert((await page.locator("#route-facts").innerText()).includes("34"));
   await shot(page,"computers-"+width);
   await click('[data-tab="session"]');
   await shot(page,"device-"+width);
@@ -187,8 +198,57 @@ async function run(send, width) {
   await send({kind:"revoke"});
   await click("#refresh"); await visible("#gate-meta");
   assert.equal(await page.locator(".row, .answer, .decision").count(),0);
+  await enroll(true,true);
+  await click("#nodes-tab");
+  await visible("#route-path");
+  assert.equal(await page.locator("#fleet .node").count(),6);
+  assert.equal(await page.locator("#route-path li").count(),4);
+  const via=await page.locator("#route-path").innerText();
+  assert(via.includes("VPS") && via.includes("office") && via.indexOf("VPS") < via.indexOf("office"));
+  await shot(page,"mesh-"+width);
+  if (write) await page.locator("#map").screenshot({
+    path:path.join(write,"diagram-other-"+width+".png"),animations:"disabled"});
+  await click("#lang");
+  await shot(page,"switch-"+width);
+  if (write) await page.locator("#map").screenshot({
+    path:path.join(write,"diagram-"+width+".png"),animations:"disabled"});
+  assert.equal(await page.locator("#route-target").inputValue(),"home");
+  await click("#lang");
+  outage = true; await click("#refresh"); await visible("#map.inactive");
+  assert.equal(await page.locator("#fleet .status.online").count(),0);
+  outage = false; await click("#refresh"); await visible("#map:not(.inactive)");
+  await page.selectOption("#route-target","laptop");
+  await visible(".route-recovery");
+  await shot(page,"recovery-"+width);
+  if (write) await page.locator("#map").screenshot({
+    path:path.join(write,"offline-"+width+".png"),animations:"disabled"});
+  await send({kind:"restore"});
+  await click("#refresh");
+  await page.locator("#route-path.direct").waitFor();
+  assert.equal(await page.locator("#route-target").inputValue(),"laptop");
+  assert.equal(await page.locator("#route-path li").count(),2);
+  assert.equal(await page.locator(".route-recovery").count(),0);
+  await page.selectOption("#route-target","older");
+  assert.equal(await page.locator("#route-path").isVisible(),false);
+  await visible(".route-unknown");
+  await page.selectOption("#route-target","retired");
+  assert.equal(await page.locator("#route-path").isVisible(),false);
+  await click('[data-route="office"]');
+  assert.equal(await page.locator("#route-target").inputValue(),"office");
+  assert.equal(await page.locator("#route-path li").count(),3);
+  assert.equal(await page.locator("#new").isVisible(),false);
+  await send({kind:"long"}); await click("#refresh");
+  await page.locator("#fleet").getByText("設定".repeat(12),{exact:false}).first().waitFor();
+  await page.selectOption("#route-target","home");
+  assert.equal(await page.locator("#route-path li").count(),5);
+  assert.equal(await page.locator("#map img, #fleet img").count(),0);
+  await shot(page,"long-"+width);
+  await send({kind:"revoke"});
+  await click("#refresh");
+  await visible("#gate-meta");
+  assert.equal(await page.locator("#map *,#fleet *").count(),0);
   await context.close();
-  console.log("OK",width,"pair, permissions, filters, inert text, tasks, confirmation, recovery, revoke");
+  console.log("OK",width,"pair, roles, actions, recovery, scoped map, reconnect, revoke");
 }
 
 (async () => {

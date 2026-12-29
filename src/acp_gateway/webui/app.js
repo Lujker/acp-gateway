@@ -83,6 +83,18 @@
       "Отправка запускает выбранного агента на вашем компьютере. Провайдер может списать плату за запрос."],
     started: ["Request accepted", "Запрос принят"], settled: ["Decision recorded", "Решение сохранено"],
     cancelledHint: ["Stop request processed", "Запрос остановки обработан"],
+    route: ["Connection path", "Маршрут подключения"], lastPath: ["Last known path", "Последний маршрут"],
+    dispatcher: ["Dispatcher", "Диспетчер"], sourcePoint: ["Task source", "Источник задач"],
+    direct: ["Direct", "Напрямую"],
+    hop: ["Relay", "Узел"], hiddenNode: ["Name hidden", "Имя скрыто"],
+    pathUnknown: ["No route report", "Маршрут неизвестен"],
+    toward: ["Task path from dispatcher to computer", "Путь задания от диспетчера до компьютера"],
+    showRoute: ["Show path", "Показать маршрут"],
+    connectedAt: ["Connected", "Подключён"], lostAt: ["Disconnected", "Связь потеряна"],
+    milliseconds: ["ms", "мс"], snapshot: ["Cached status", "Данные до обрыва"],
+    lostDirect: ["Direct link unavailable", "Прямой путь был недоступен"],
+    recovering: ["Waiting for the previous session to reconnect. The command will not be sent again.",
+      "Ждём восстановления сеанса. Команда не запускается повторно."],
     nodeEmpty: ["No computers available", "Доступных компьютеров нет"],
     nodeHint: ["This view includes only computers in this device’s scope.", "Здесь видны только разрешённые для этого устройства компьютеры."],
     available: ["Available agents", "Доступные агенты"], noAgents: ["No available agents", "Нет доступных агентов"],
@@ -165,7 +177,7 @@
   let nextSnapshot = 0, nextInventory = 0;
   let generation = 0, updateId = 0, detailId = 0, pendingAction = false, notify = false;
   let tab = "tasks", filter = "all", pages = [null], criteria = {}, page = null;
-  let selected = null, detail = null, controls = null, fleet = [], roster = null;
+  let selected = null, detail = null, controls = null, fleet = [], roster = null, activeNode = null;
   let online = false, lastSync = null, retryAt = 0, opened = false, listY = 0;
   let draft = null, confirmFn = null, previous = null, backingOff = false;
   const has = key => me?.permissions.includes(key);
@@ -226,7 +238,7 @@
     stream?.close(); stream = null;
     me = selected = detail = controls = roster = page = previous = draft = confirmFn = null;
     lastSync = null; pendingAction = opened = online = notify = backingOff = false;
-    fleet = []; pages = [null]; tab = "tasks"; filter = "all"; criteria = {}; retryAt = 0;
+    activeNode = null; fleet = []; pages = [null]; tab = "tasks"; filter = "all"; criteria = {}; retryAt = 0;
     for (const dialog of all("dialog[open]")) dialog.close();
     for (const id of ["work","computers","settings","toast","filters"]) $(id).hidden = true;
     for (const id of ["turn","rows","fleet","map","device","target","channel","confirm-data",
@@ -625,20 +637,135 @@
     $("device").replaceChildren(summary,facts([["deviceId",me.id,"mono"],...grantInfo(me).slice(1),
       ["expires",date(me.expires_at)]]),actions);
   }
+  function routeSummary(node) {
+    const via = node.link?.via;
+    if (!Array.isArray(via)) return t("pathUnknown");
+    if (!via.length) return t("direct");
+    return ru ? (via.length === 1 ? "Через один узел" : "Через "+via.length+" узла")
+      : (via.length === 1 ? "Via one relay" : "Via "+via.length+" relays");
+  }
+
+  function drawMap() {
+    const map = $("map");
+    if (!fleet.length) { map.replaceChildren(); activeNode = null; return; }
+    const byId = new Map(fleet.map(n => [n.id,n]));
+    const target = byId.get(activeNode) || fleet.find(n => n.status === "online" && n.link?.via?.length)
+      || fleet.find(n => n.status === "online") || fleet[0];
+    activeNode = target.id;
+    const link = target.link, via = link?.via;
+    const connected = target.status === "online", live = online && connected;
+    const known = Array.isArray(via);
+    // Keep the combobox and its keyboard selection through background snapshots.
+    if (!$("route-target")) {
+      const header = el("div", "route-header");
+      const heading = el("h2",""); heading.id = "route-heading";
+      const field = el("select",""); field.id = "route-target";
+      field.onchange = () => { activeNode = field.value; drawMap(); };
+      header.append(heading,field);
+      const path = el("ol",""); path.id = "route-path";
+      const note = el("div",""); note.id = "route-note";
+      const facts = el("div",""); facts.id = "route-facts";
+      facts.setAttribute("aria-live","polite");
+      map.replaceChildren(header,path,note,facts);
+    }
+    const field = $("route-target");
+    field.setAttribute("aria-label",t("computer"));
+    const heading = $("route-heading");
+    heading.textContent = t(live || !known ? "route" : "lastPath");
+    const options = fleet.map(n => n.name === n.id ? n.name : n.name+" · "+n.id);
+    if (field.options.length !== fleet.length || fleet.some((node,i) =>
+      field.options[i].value !== node.id || field.options[i].textContent !== options[i])) {
+      field.replaceChildren(...fleet.map((node,i) => {
+        const option = el("option","",options[i]);
+        option.value = node.id;
+        return option;
+      }));
+    }
+    field.value = target.id;
+    field.hidden = fleet.length < 2;
+    const path = $("route-path"), note = $("route-note"), facts = $("route-facts");
+    path.setAttribute("aria-label",t("toward"));
+    path.replaceChildren(); note.replaceChildren();
+    map.classList.toggle("inactive",!live);
+    path.hidden = !known;
+    if (known) {
+      path.className = via.length ? "relayed" : "direct";
+      function station(glyph, name, label, cls) {
+        const item = el("li",cls);
+        const mark = el("div","route-icon"); mark.append(icon(glyph));
+        const text = el("div","route-text");
+        text.append(el("strong","",name),el("small","",label));
+        item.append(mark,text); path.append(item);
+      }
+      station("server",t("dispatcher"),t("sourcePoint"),"origin");
+      [...via].reverse().forEach((id,index) => {
+        const relay = id && byId.get(id);
+        station("relay",relay?.name || (t("hop")+" "+(index+1)),relay?.id || t("hiddenNode"),
+          relay ? "relay" : "relay anonymous");
+      });
+      station("monitor",target.name,target.id,"destination");
+    } else {
+      const info = el("div","route-unknown");
+      info.append(icon("monitor"),el("strong","",target.name),el("span","",t(
+        target.status === "disabled" ? "disabled" : "pathUnknown"
+      )));
+      note.append(info);
+    }
+    if (link?.recovering) {
+      const warning = el("div","route-recovery");
+      warning.append(icon("clock"),el("span","",t("recovering")));
+      note.append(warning);
+    }
+    const details = [];
+    if (!online) details.push(t("snapshot"));
+    else details.push(t(target.status));
+    if (known) details.push(routeSummary(target));
+    if (live && link?.latency_ms) details.push("RTT "+link.latency_ms+" "+t("milliseconds"));
+    if (link?.unavailable === 1) details.push(t("lostDirect"));
+    else if (link?.unavailable > 1) {
+      const n = link.unavailable;
+      details.push(ru ? "При подключении "+n+(n < 5 ? " пути" : " путей")+" не отвечали"
+        : n+" paths were unavailable at connection time");
+    }
+    if (link?.since) details.push(t(connected ? "connectedAt" : "lostAt")+" "+date(link.since,true));
+    const key = JSON.stringify([target.id,details]);
+    if (facts.dataset.last !== key) {
+      facts.dataset.last = key;
+      facts.replaceChildren(...details.map(value => el("span","",value)));
+    }
+    for (const button of all("#fleet [data-route]")) {
+      button.setAttribute("aria-pressed",String(button.dataset.route===activeNode));
+    }
+  }
+
   function drawFleet() {
     const count = fleet.filter(node => node.status==="online").length;
-    $("node-summary").textContent = t("online")+" · "+count+" / "+fleet.length;
+    const focus = document.activeElement?.dataset.route;
+    $("node-summary").textContent = (online ? t("online") : t("snapshot"))+" · "+count+" / "+fleet.length;
     const cards = fleet.map(node => {
       const card = el("section","surface node");
       const head = el("div","node-name");
-      head.append(icon("monitor"),el("h2","",node.name),status(node.status));
+      head.append(icon("monitor"),el("h2","",node.name),online ? status(node.status) : status("snapshot"));
       card.append(head,el("p","mono",[node.id,...node.aliases].join(" · ")));
+      if (fleet.length > 1 && node.status !== "disabled") {
+        const path = button(routeSummary(node), "branch", () => {
+          activeNode = node.id; drawMap();
+          $("route-target").focus({preventScroll:true});
+          $("map").scrollIntoView({block:"nearest"});
+        },"path-button");
+        path.dataset.route = node.id;
+        path.setAttribute("aria-label",t("showRoute")+" · "+node.name);
+        path.setAttribute("aria-controls","map");
+        card.append(path);
+      }
       const tags = el("div","tags");
       for (const alias of node.agents) {
         const address = node.id+"/"+alias;
         if (writable() && roster?.can_launch && roster.agents.includes(address)) {
-          const start = button(alias,"new",() => compose(null,address),"tag");
+          const start = button("new","new",() => compose(null,address),"tag");
+          start.querySelector("span").textContent = alias;
           start.title = t("new");
+          start.setAttribute("aria-label",t("new")+" · "+address);
           tags.append(start);
         } else tags.append(el("span","tag",alias));
       }
@@ -647,6 +774,8 @@
       return card;
     });
     $("fleet").replaceChildren(...(cards.length ? cards : [empty("monitor","nodeEmpty","nodeHint")]));
+    drawMap();
+    if (focus) all("#fleet [data-route]").find(b => b.dataset.route === focus)?.focus({preventScroll:true});
   }
 
   function updateSubmit() {

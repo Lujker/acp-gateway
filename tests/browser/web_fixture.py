@@ -60,8 +60,40 @@ async def serve():
         "connected": True,
         "display_name": "Домашний ПК",
         "advertised_agents": ["codex"],
+        "route": {"via": ["office", "edge"], "unavailable": 2},
+        "connected_at": "2026-12-29T01:28:00+00:00",
+        "latency_ms": 34,
     }
-    app.state.dispatcher = SimpleNamespace(status=lambda: [computer])
+    edge = dict(
+        computer,
+        computer_id="edge",
+        display_name="VPS",
+        advertised_agents=["hermes"],
+        route={"via": [], "unavailable": 0},
+        latency_ms=8,
+    )
+    office = dict(
+        computer,
+        computer_id="office",
+        display_name="Офисный шлюз",
+        advertised_agents=["goose"],
+        route={"via": ["edge"], "unavailable": 1},
+        latency_ms=19,
+    )
+    laptop = dict(
+        computer,
+        computer_id="laptop",
+        display_name="Ноутбук",
+        connected=False,
+        disconnected_at="2026-12-29T01:43:00+00:00",
+        parked_streams=1,
+    )
+    legacy = dict(computer, computer_id="older", display_name="Мастерская", route=None)
+    disabled = dict(
+        computer, computer_id="retired", display_name="Архив", enabled=False, connected=False
+    )
+    fleet = [computer, office, edge, laptop, legacy, disabled]
+    app.state.dispatcher = SimpleNamespace(status=lambda: fleet)
     await core.start()
     try:
         for i, (channel, question, status, answer) in enumerate(FIXTURES):
@@ -89,12 +121,14 @@ async def serve():
                     return
                 if msg["kind"] == "invite":
                     rights = [] if msg.get("reader") else ["nodes", "results", "control", "approve"]
+                    if msg.get("fleet"):
+                        rights = ["nodes"]
                     result = await admin.post(
                         PAIR,
                         json={
                             "name": "Test phone",
                             "channels": ["cli", "mcp", "web"],
-                            "computer": "home",
+                            "computer": None if msg.get("fleet") else "home",
                             "permissions": rights,
                         },
                     )
@@ -111,6 +145,22 @@ async def serve():
                 elif msg["kind"] == "revoke":
                     result = await admin.delete("/client-sessions/" + device)
                     result.raise_for_status()
+                    data = {"ok": True}
+                elif msg["kind"] == "long":
+                    computer.update(
+                        display_name="設定" * 40 + "<img onerror=alert(1)>",
+                        route={"via": ["office", "edge", "older"], "unavailable": 6},
+                    )
+                    office.update(display_name="a" * 85)
+                    data = {"ok": True}
+                elif msg["kind"] == "restore":
+                    laptop.update(
+                        connected=True,
+                        parked_streams=0,
+                        route={"via": [], "unavailable": 0},
+                        latency_ms=27,
+                        disconnected_at=None,
+                    )
                     data = {"ok": True}
                 elif msg["kind"] == "count":
                     data = {"prompts": len(agent.sent)}
