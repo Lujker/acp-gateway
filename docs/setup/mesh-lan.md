@@ -24,7 +24,8 @@ home  ───── direct WSS available ────────────�
 The dispatcher keeps a stable endpoint. Each hop requires a previously
 authorized neighbor. The network cannot enroll nearby devices. If the
 dispatcher is completely unavailable, the owner can still use
-[separately enabled local tasks](offline.md).
+[separately enabled local tasks](offline.md). You can also
+[temporarily share one task with your other PC](offline-share.md).
 
 ## 1. Prepare both computers
 

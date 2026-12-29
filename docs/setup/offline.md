@@ -7,7 +7,9 @@ Suppose your home PC finished its tests while the dispatcher was offline.
 As the local owner you can save the three counters from a completed report,
 restart the connector and look up the same outcome by ID after the input
 file changes. This action never launches a test, shell or model. No data
-is sent to the dispatcher or to peers.
+is sent to the dispatcher or to peers by the commands on this page.
+For a short, explicit session on a private LAN, see
+[share one task with your other PC](offline-share.md).
 
 ## Try it once
 

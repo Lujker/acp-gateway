@@ -131,3 +131,34 @@ def test_offline_guide_matches_cli_and_default_policy(suffix):
         assert term in guide
     for target in re.findall(r"\]\(([^)]+)\)", guide):
         assert (guide_path.parent / target).is_file()
+
+
+@pytest.mark.parametrize("suffix", ["", ".ru"])
+def test_scoped_report_share_guides_use_explicit_links_and_safe_defaults(suffix):
+    from acp_gateway.connectors.offline_contact import interfaces, validate_port
+
+    guide_path = ROOT / "docs" / "setup" / f"offline-share{suffix}.md"
+    guide = guide_path.read_text(encoding="utf-8")
+    commands = re.findall(r"^acpgw (.+)$", guide, re.M)
+    en = (guide_path.parent / "offline-share.md").read_text(encoding="utf-8")
+    assert commands == re.findall(r"^acpgw (.+)$", en, re.M)
+    parser = _build_parser()
+    args = [parser.parse_args(shlex.split(line)) for line in commands]
+    grants = [c for c in args if getattr(c, "offline_action", None) == "share"]
+    calls = [c for c in args if getattr(c, "offline_action", None) == "remote"]
+    assert [c.operation for c in calls] == ["show", "run", "cancel"]
+    first, second = grants
+    assert (first.allow_run, first.allow_cancel, first.ttl) == (False, False, 180)
+    assert (second.allow_run, second.allow_cancel, second.ttl) == (True, True, 300)
+    for cmd in grants + calls:
+        validate_port(cmd.port)
+        assert cmd.task_id == "TASK_ID" and cmd.port == 8769
+        assert str(interfaces(cmd.link)[0].network) == "192.168.10.0/24"
+        if cmd.offline_action == "share":
+            assert cmd.peer == "home" and cmd.fingerprint == "HOME_PIN"
+        else:
+            assert cmd.peer == "mini" and cmd.json
+    for term in ("unknown", "relay_only", "leaf_id", "239.255.87.68", "Ctrl+C", "600"):
+        assert term in guide
+    for target in re.findall(r"\]\(([^)]+)\)", guide):
+        assert (guide_path.parent / target).is_file()

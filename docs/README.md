@@ -24,6 +24,7 @@ Historical documents are not current installation instructions.
 | Recover after an interruption on the reliability branch | [Verify the PC result](setup/result-recovery.md), [по-русски](setup/result-recovery.ru.md) |
 | Find a pinned neighbor after its local IP changes on the dynamic mesh branch | [LAN discovery](setup/mesh-lan.md), [по-русски](setup/mesh-lan.ru.md) |
 | Save test counters on a disconnected PC on the dynamic mesh branch | [One local task](setup/offline.md), [по-русски](setup/offline.ru.md) |
+| Use two computers without a dispatcher on the dynamic mesh branch | [One shared report](setup/offline-share.md), [по-русски](setup/offline-share.ru.md) |
 | Prepare for a local process crash or roll back schema 16 | [Dispatcher standby](setup/standby.md), [по-русски](setup/standby.ru.md) |
 | Browse tasks, grant local readers and use domain names | [Personal inbox](setup/client-hub.md), [по-русски](setup/client-hub.ru.md), [OpenAPI](client-v1.openapi.json) |
 | Previous release 0.2.8 | [Release notes](releases/0.2.8.md), [publication and deployment](releases/0.2.8-publication.md) |

@@ -135,7 +135,9 @@ On the dynamic mesh development branch, a paired PC can
 [save a test summary without the dispatcher](docs/setup/offline.md).
 This opt-in action runs locally and can return a saved result after a restart.
 A second option [finds an approved relay after its IP changes](docs/setup/mesh-lan.md)
-on the same LAN.
+on the same LAN. If the dispatcher itself goes down, you can
+[share one prepared report with your other PC](docs/setup/offline-share.md)
+during a timed session. Only read access is granted by default.
 
 ## Versions and support
 
