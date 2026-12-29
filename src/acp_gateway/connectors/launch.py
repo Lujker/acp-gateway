@@ -12,6 +12,11 @@ from acp_gateway.connectors.protocol import AgentManifest, Hello
 
 def local_policies(config):
     profiles = config.settings.agents
+    mesh = config.settings.connector.mesh
+    if mesh and mesh.relay_only:
+        if profiles:
+            raise ValueError("relay_only cannot host local agents")
+        return {}
     if not profiles:
         raise ValueError("configure at least one local agent before registering a computer")
     if any(p.backend not in {"remote", "hermes", "codex", "claude_code"} for p in profiles):
@@ -80,10 +85,12 @@ class ConnectorLaunch:
         return launch
 
     def hello(self, config):
+        mesh = config.settings.connector.mesh
         try:
             return Hello(
                 version=2,
                 computer_id=self.computer_id,
+                role="relay" if mesh and mesh.relay_only else None,
                 agents=[
                     AgentManifest(
                         alias=p.alias,

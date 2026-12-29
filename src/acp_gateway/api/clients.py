@@ -177,6 +177,7 @@ class NodeLink(BaseModel):
 class Node(BaseModel):
     id: str
     name: str
+    role: Literal["relay"] | None = None
     status: Literal["online", "offline", "disabled"]
     agents: list[str]
     aliases: list[str]
@@ -388,6 +389,8 @@ def _node(row, addresses, visible):
         "aliases": addresses.names(row["computer_id"]),
     }
     if enabled:
+        if row.get("role") == "relay":
+            result["role"] = "relay"
         # A path is diagnostic, never a way to discover IDs outside this grant.
         report = row.get("route")
         result["link"] = {

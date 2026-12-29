@@ -57,8 +57,9 @@ Ensure your service has the same effective settings.
 - For computers already paired, use the permanent IDs from `acpgw computers status`.
   Your actual IDs might look like `pc_…` instead of `home` or `mini`.
   Display names and the dispatcher's address book aliases do not work here.
-- Each relay is a registered connector with at least one local agent profile.
-  It accepts neighbors only while connected to the dispatcher. Schedule
+- Each relay registers with the dispatcher. A worker also needs a local agent.
+  A dedicated relay can forward without one. It accepts neighbors only
+  while connected to the dispatcher. Schedule
   changes to working computers for a maintenance window.
 - Allow incoming connections to the relay's chosen interface only from its
   neighbors. It needs a reachable TCP port, by default 8768. Set `listen.host`
@@ -130,6 +131,7 @@ the example addresses and names throughout with your own.
 ```yaml
 connector:
   mesh:
+    # relay_only: true   # Dedicated relay without agents
     paths:
       - [home, mini]
     listen: {host: 192.168.10.8, port: 8768, max_connections: 16}
@@ -138,6 +140,23 @@ connector:
 Configure exactly one `peers` entry for each immediate next hop. The
 last relay opens the dispatcher address from its own local settings.
 A network request cannot supply another destination.
+
+### Dedicated VPS
+
+For a VPS that only forwards traffic, uncomment `relay_only: true` on
+`mini`. Start with a separate data directory and an enrolled computer ID.
+Use its existing WSS connection or select **advanced credential file** in
+`acpgw setup --role connector` with that ID and its private key file.
+Use the same ID for `mesh init`. A new applicant with `leaf_id` cannot
+accept incoming traffic. Start the dispatcher with relay support first.
+An older dispatcher cannot confirm the role and the listener stays closed.
+
+Use an empty `agents` list. Keep dispatcher ingress, remote profiles and
+result recovery off here. The relay has no agent sessions, shell, remote
+updates or runtime controls. Maintain its software locally. It checks the
+same neighbors and complete paths as a worker. Revoking the registration
+stops forwarding when the control connection closes. Remove neighbor trust
+separately. The map shows the last role reported during this dispatcher run.
 
 ## 4. Check and connect
 
@@ -170,7 +189,7 @@ Compare both screens and [approve that exact request](connector-pairing.md).
 For a rebind that keeps history, enter the actual previous ID even when
 the mesh path uses a different name. Mesh disables alternative URL discovery.
 If the reply is lost, resume the same request with `acpgw connect`.
-If no local profile exists yet, set up at least one with `acpgw agents configure`
+If a worker has no local profile yet, set up at least one with `acpgw agents configure`
 before starting the connector.
 
 ## 5. Add a second path

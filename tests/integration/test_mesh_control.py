@@ -86,7 +86,7 @@ async def fleet(tmp_path, monkeypatch, identities):
             return run_connector(
                 kwargs.pop("url", url),
                 credential=kwargs.pop("credential", credentials[node]),
-                hello=hello(node),
+                hello=kwargs.pop("hello", hello(node)),
                 local_factory=kwargs.pop("local_factory", factory),
                 fingerprint=kwargs.pop("fingerprint", fingerprint(cert)),
                 mesh=mesh,
@@ -593,3 +593,183 @@ async def test_webview_approval_during_second_outage_resumes_one_turn(fleet, tmp
         finally:
             await local.close()
             await core.close()
+
+
+async def test_relay_only_forwards_one_turn_and_revocation_restores_direct(fleet):
+    from acp_gateway.agents.errors import AgentUnavailable
+
+    f = fleet
+    mini = f.mesh("mini")
+    mini.settings = mini.settings.model_copy(update={"relay_only": True})
+    registration = Hello(version=2, computer_id="mini", agents=[], role="relay")
+    async with f.running("mini", mini, hello=registration, local_factory=None) as task:
+        row = f.row("mini")
+        assert row["role"] == "relay" and row["advertised_agents"] == []
+        assert not any(
+            row[k]
+            for k in (
+                "update_inventory",
+                "agent_discovery",
+                "runtime_inventory",
+                "shell_operations",
+            )
+        )
+        assert not f.dispatcher.active["mini"].relay.stream_resume
+        with pytest.raises(AgentUnavailable):
+            await f.dispatcher.open_agent("mini", "echo")
+        with pytest.raises(AgentUnavailable):
+            await f.dispatcher.update_info("mini")
+
+        f.state.block = True
+        async with f.running("work"):
+            assert f.row()["route"]["via"] == ["mini"]
+            stream = await f.dispatcher.open_agent("work", "echo")
+            command = {
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "session/prompt",
+                "params": {"text": "once"},
+            }
+            await stream.send(command)
+            await eventually(lambda: f.agents[0].received == [command])
+            f.state.block = False
+            f.store.computers.revoke("mini")
+            result = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 8)
+            assert isinstance(result[0], ConnectorAccessError)
+            assert not mini._admitting and not mini._active
+            assert not f.row("mini").get("role")
+            await eventually(lambda: f.row()["connected"] and f.row()["route"]["via"] == [], 12)
+            f.agents[0].outgoing.put_nowait(note(4))
+            assert await asyncio.wait_for(stream.receive(), 4) == note(4)
+            assert len(f.agents) == 1 and f.agents[0].received == [command]
+            await stream.close()
+
+
+async def test_relay_requires_explicit_consistent_role_before_dial(fleet):
+    f = fleet
+    mini = f.mesh("mini")
+    registration = Hello(version=2, computer_id="mini", agents=[], role="relay")
+    with pytest.raises(ConnectorAccessError, match="relay"):
+        await asyncio.wait_for(f.start("mini", mini, hello=registration, local_factory=None), 2)
+    mini.settings = mini.settings.model_copy(update={"relay_only": True})
+    for kw in (
+        {"hello": registration},
+        {"local_factory": None},
+        {"hello": registration, "local_factory": None, "shell_handler": object()},
+    ):
+        with pytest.raises(ConnectorAccessError, match="relay"):
+            await asyncio.wait_for(f.start("mini", mini, **kw), 2)
+    assert not f.state.attempts and not mini._admitting
+
+
+@pytest.mark.parametrize(
+    "requested",
+    ["Shell-Operations", "Result-Recovery", "Agent-Discovery", "Diagnostics", "Update-Operations"],
+)
+async def test_relay_registration_cannot_displace_live_worker_with_work_capabilities(
+    fleet, requested
+):
+    from websockets.exceptions import ConnectionClosed
+
+    from acp_gateway.connectors.protocol import encode_frame
+
+    f = fleet
+    async with f.running("mini"):
+        before = f.dispatcher.active["mini"]
+        headers = {
+            "Authorization": "Bearer " + f.credentials["mini"],
+            "X-ACP-Computer": "mini",
+            "X-ACP-" + requested: "1",
+        }
+        from pathlib import Path
+
+        tls = pinned_context(ssl.PEM_cert_to_DER_cert(Path(f.cert).read_text()))
+        async with connect(f.url, additional_headers=headers, ssl=tls, proxy=None) as ws:
+            await ws.send(
+                encode_frame(Hello(version=2, computer_id="mini", agents=[], role="relay"))
+            )
+            with pytest.raises(ConnectionClosed):
+                await asyncio.wait_for(ws.recv(), 3)
+            assert ws.close_code == 1008
+        assert f.dispatcher.active["mini"] is before
+
+
+async def test_two_dedicated_relays_carry_a_receipt_after_worker_restart(fleet, tmp_path):
+    """Only the computer has the answer. Neither relay should see or execute a turn."""
+    from contextlib import closing
+
+    from acp_gateway.connectors.receipts import ReceiptJournal
+    from acp_gateway.storage import Conversation, JobStatus
+    from acp_gateway.storage.task_feed import TaskScope
+
+    f = fleet
+    f.dispatcher.result_store = f.store.recovery
+    events = []
+    f.dispatcher.on_recovered = events.append
+    local = tmp_path / "work" / "turns.db"
+    async with AsyncExitStack() as stack:
+        for node in ("exit", "entry"):
+            relay = f.mesh(node)
+            relay.settings = relay.settings.model_copy(update={"relay_only": True})
+            registration = Hello(version=2, computer_id=node, agents=[], role="relay")
+            await stack.enter_async_context(
+                f.running(node, relay, hello=registration, local_factory=None)
+            )
+        f.state.block = True
+        with closing(ReceiptJournal(local)) as journal:
+            async with f.running("work", receipt_journal=journal):
+                assert f.row()["route"]["via"] == ["entry", "exit"]
+                stream = await f.dispatcher.open_agent("work", "echo")
+                agent = f.agents[0]
+                session = f.store.add_session(
+                    Conversation("cli", "owner", "work/echo"), "native", "/work"
+                )
+                f.store.add_job("job", session.id)
+                stream.observe_turn("native", lambda *args: None, "job")
+                cmd = {
+                    "jsonrpc": "2.0",
+                    "id": 13,
+                    "method": "session/prompt",
+                    "params": {"sessionId": "native", "prompt": [{"type": "text", "text": "once"}]},
+                }
+                await stream.send(cmd)
+                await eventually(lambda: agent.received == [cmd])
+                f.dispatcher.active["work"].connection.transport.abort()
+                await eventually(lambda: f.row()["parked_streams"] == 1)
+                agent.outgoing.put_nowait(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": "native",
+                            "update": {
+                                "sessionUpdate": "agent_message_chunk",
+                                "content": {"type": "text", "text": "finished"},
+                            },
+                        },
+                    }
+                )
+                agent.outgoing.put_nowait(
+                    {"jsonrpc": "2.0", "id": 13, "result": {"stopReason": "end_turn"}}
+                )
+                await eventually(
+                    lambda: journal.conn.execute(
+                        "SELECT 1 FROM receipts WHERE state='ready'"
+                    ).fetchone()
+                )
+        f.dispatcher._drop_parked("work")
+        assert f.store.interrupt_running_jobs() == 1
+        with closing(ReceiptJournal(local)) as reopened:
+            async with f.running("work", receipt_journal=reopened):
+                await eventually(lambda: events == ["job"], 10)
+                await eventually(
+                    lambda: (
+                        reopened.conn.execute("SELECT state FROM receipts").fetchone()[0] == "acked"
+                    ),
+                    10,
+                )
+                scope = TaskScope(frozenset({"cli"}), frozenset(), "work")
+                assert f.store.task_feed.result(scope, "job")["answer"] == "finished"
+                assert f.store.job("job").status == JobStatus.INTERRUPTED
+                assert len(f.agents) == 1 and agent.received == [cmd]
+                assert all(f.row(node)["active_streams"] == 0 for node in ("entry", "exit"))

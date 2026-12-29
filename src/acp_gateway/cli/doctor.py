@@ -130,8 +130,12 @@ def collect(config_file=None, env_file=None, *, live=False, timeout=5):
             "Missing or reused credentials",
             "acpgw setup; use distinct owner/MCP/agent keys",
         )
+    mesh = cfg.settings.connector.mesh
+    relay_only = bool(role == "connector" and mesh and mesh.relay_only)
     if not cfg.settings.agents:
-        if role == "server":
+        if relay_only:
+            add("agents", "info", "Relay only. No local agents required.", "acpgw mesh check")
+        elif role == "server":
             add(
                 "agents",
                 "info",
@@ -229,7 +233,7 @@ def collect(config_file=None, env_file=None, *, live=False, timeout=5):
                 **(state["connection"] | {"token_file": Path(state["connection"]["token_file"])})
             )
             validate_url(launch.dispatcher_url)
-            if cfg.settings.agents:
+            if cfg.settings.agents or relay_only:
                 ConnectorLaunch.from_args(launch, cfg)
             read_credential(launch.token_file)
             add("enrollment", "ok", f"Valid private key for computer {launch.computer_id}")

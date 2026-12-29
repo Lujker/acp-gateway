@@ -544,6 +544,8 @@ async def test_routes_hide_non_visible_relays_epochs_and_disabled_scopes(api):
     mini = dict(
         home, computer_id="mini", display_name="Private Mini", route={"via": [], "unavailable": 0}
     )
+    mini.update(role="relay", advertised_agents=[])
+    work["role"] = "relay"
     app.state.dispatcher.status = lambda: [home, work, mini]
     _, limited = await grant(client, computer="home", permissions=["nodes"])
     r = await client.get(ROOT + "/nodes", headers=limited)
@@ -564,6 +566,8 @@ async def test_routes_hide_non_visible_relays_epochs_and_disabled_scopes(api):
     assert one["link"]["via"] == ["mini", None]
     assert two.get("link") is None
     assert three["link"]["via"] == []
+    assert three["role"] == "relay" and not three["agents"]
+    assert "role" not in two and "role" not in one
     home.update(connected=False, disconnected_at="2026-12-29T05:10:22+00:00", parked_streams=1)
     previous = (await client.get(ROOT + "/nodes", headers=limited)).json()["nodes"][0]
     assert previous["status"] == "offline" and previous["link"]["recovering"]

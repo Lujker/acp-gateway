@@ -262,3 +262,57 @@ def test_mesh_launch_uses_enrolled_id_and_no_inbound_listener_at_leaf(
     assert mesh.url == url == connector_args[4]
     assert mesh.node == "work" and mesh.routes == (("work", "mini"),)
     assert mesh.settings.listen is None and not mesh._admitting
+
+
+def test_relay_only_has_no_local_work_or_updater(
+    connector_args, config, tmp_path, monkeypatch, capsys
+):
+    from acp_gateway.config import load_config
+    from acp_gateway.connectors.mesh_identity import MeshIdentity
+
+    config.write_text(f"data_dir: {tmp_path / 'data'}\nagents: []\n")
+    assert main(connector_args) == 78
+    assert "agent" in capsys.readouterr().err
+    config.write_text(
+        config.read_text() + "connector:\n  mesh:\n    relay_only: true\n"
+        "    listen: {host: 127.0.0.1}\n    paths: [[leaf, work]]\n"
+    )
+    home = MeshIdentity(tmp_path / "data")
+    home.initialize("work")
+    leaf = MeshIdentity(tmp_path / "leaf")
+    cert = leaf.initialize("leaf")
+    home.trust("leaf", leaf.public_path, cert.fingerprint)
+    assert load_config(config).settings.connector.mesh.relay_only
+    assert main(connector_args) == 78
+    assert "WSS" in capsys.readouterr().err.upper()
+    connector_args[4] = "wss://desk.example.org/gateway/connect"
+
+    def forbidden(*a, **kw):
+        pytest.fail("worker service constructed on relay")
+
+    for cls in (
+        "update_service.LocalUpdates",
+        "connectors.computer_diagnostics.ComputerDiagnostics",
+        "connectors.profiles.LocalProfiles",
+        "connectors.shell_service.LocalShell",
+    ):
+        monkeypatch.setattr("acp_gateway." + cls, forbidden)
+    (tmp_path / "data" / "shell-operations.db").touch()
+    captured = {}
+
+    async def connect(url, **kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr("acp_gateway.connectors.commands.run_connector", connect)
+    assert main(connector_args) == 0
+    assert captured["hello"]().role == "relay"
+    assert captured["hello"]().agents == []
+    assert all(
+        v is None
+        for k, v in captured.items()
+        if k not in {"hello", "credential", "mesh", "fingerprint"}
+    )
+    assert (
+        main(["--config", str(config), "mesh", "check", "--dispatcher-url", connector_args[4]]) == 0
+    )
+    assert "relay only" in capsys.readouterr().out.lower()

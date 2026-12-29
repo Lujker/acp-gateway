@@ -98,6 +98,8 @@
     nodeEmpty: ["No computers available", "Доступных компьютеров нет"],
     nodeHint: ["This view includes only computers in this device’s scope.", "Здесь видны только разрешённые для этого устройства компьютеры."],
     available: ["Available agents", "Доступные агенты"], noAgents: ["No available agents", "Нет доступных агентов"],
+    relayOnly: ["Relay only", "Посредник"],
+    relayHint: ["Forwards approved routes only. No local agents.", "Пересылает трафик по разрешённым маршрутам. Без локальных агентов."],
     computer: ["Computer", "Компьютер"], name: ["Device", "Устройство"], scopes: ["Access", "Права"],
     deviceId: ["Device ID", "ID устройства"], channels: ["Sources", "Каналы"], expires: ["Access until", "Доступ до"],
     results: ["Read answers", "Чтение ответов"], control: ["Manage own tasks", "Свои задачи"],
@@ -823,7 +825,7 @@
         station("relay",relay?.name || (t("hop")+" "+(index+1)),relay?.id || t("hiddenNode"),
           relay ? "relay" : "relay anonymous");
       });
-      station("monitor",target.name,target.id,"destination");
+      station(target.role === "relay" ? "relay" : "monitor",target.name,target.id,"destination");
     } else {
       const info = el("div","route-unknown");
       info.append(icon("monitor"),el("strong","",target.name),el("span","",t(
@@ -839,6 +841,7 @@
     const details = [];
     if (!online) details.push(t("snapshot"));
     else details.push(t(target.status));
+    if (target.role === "relay") details.push(t("relayOnly"));
     if (known) details.push(routeSummary(target));
     if (live && link?.latency_ms) details.push("RTT "+link.latency_ms+" "+t("milliseconds"));
     if (link?.unavailable === 1) details.push(t("lostDirect"));
@@ -865,7 +868,8 @@
     const cards = fleet.map(node => {
       const card = el("section","surface node");
       const head = el("div","node-name");
-      head.append(icon("monitor"),el("h2","",node.name),online ? status(node.status) : status("snapshot"));
+      const relayOnly = node.role === "relay";
+      head.append(icon(relayOnly ? "relay" : "monitor"),el("h2","",node.name),online ? status(node.status) : status("snapshot"));
       card.append(head,el("p","mono",[node.id,...node.aliases].join(" · ")));
       if (fleet.length > 1 && node.status !== "disabled") {
         const path = button(routeSummary(node), "branch", () => {
@@ -879,7 +883,8 @@
         card.append(path);
       }
       const tags = el("div","tags");
-      for (const alias of node.agents) {
+      if (relayOnly) tags.append(el("span","tag",t("relayOnly")),el("p","hint",t("relayHint")));
+      for (const alias of relayOnly ? [] : node.agents) {
         const address = node.id+"/"+alias;
         if (writable() && roster?.can_launch && roster.agents.includes(address)) {
           const start = button("new","new",() => compose(null,address),"tag");

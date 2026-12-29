@@ -175,6 +175,9 @@ def test_terminal_route_shapes_do_not_leak_or_reorder(language, monkeypatch, cap
     view.nodes({"nodes": [dict(data, link=link)]})
     txt = capsys.readouterr().out
     assert "edge → office → pc" in txt and "42" in txt
+    view.nodes({"nodes": [dict(data, role="relay", agents=[])]})
+    role = capsys.readouterr().out.lower()
+    assert ("посредник" if language == "ru" else "relay only") in role
     view.nodes(
         {
             "nodes": [

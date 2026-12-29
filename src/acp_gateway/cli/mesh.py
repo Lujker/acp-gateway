@@ -64,6 +64,8 @@ def run(cfg, args):
         raise ValueError("leaf_id differs from the local mesh certificate")
     inbound, outbound = config.neighbors(node)
     mesh = MeshNetwork(config, store, launch.computer_id if launch else node, url)
+    if config.relay_only:
+        print_line("Role: relay only · no agent, shell, or remote management")
     print_line(f"[0] Direct WSS {mesh.url}")
     for number, path in enumerate(mesh.routes, 1):
         print_line(f"[{number}] Fallback " + " -> ".join(path))

@@ -1,6 +1,7 @@
 """Service lifecycle, persistent credentials and systemd escaping."""
 
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 from dotenv import dotenv_values
@@ -13,9 +14,13 @@ from acp_gateway.setup import setup
 
 @pytest.fixture
 def manager(tmp_path, monkeypatch):
-    monkeypatch.setattr(service.sys, "platform", "linux")
+    # Keep native credential and ACL checks on the host platform. Only the
+    # unit manager sees a simulated Linux service environment.
+    monkeypatch.setattr(
+        service, "sys", SimpleNamespace(platform="linux", executable=service.sys.executable)
+    )
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    monkeypatch.setattr(service.shutil, "which", lambda name: "/usr/bin/systemctl")
+    monkeypatch.setattr(service, "shutil", SimpleNamespace(which=lambda name: "/usr/bin/systemctl"))
     calls = []
 
     def run(args, **kwargs):
@@ -23,7 +28,9 @@ def manager(tmp_path, monkeypatch):
         stdout = "LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled\n"
         return subprocess.CompletedProcess(args, 0, stdout, "")
 
-    monkeypatch.setattr(service.subprocess, "run", run)
+    monkeypatch.setattr(
+        service, "subprocess", SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired)
+    )
     return calls
 
 

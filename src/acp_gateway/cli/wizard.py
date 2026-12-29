@@ -1258,7 +1258,7 @@ def wizard(
         }[section]
         _settings_section(prompts, raw, key, model)
 
-    def configure_connection():
+    def connector_settings():
         # Agent profiles can still be incomplete while pairing. Use the same
         # effective data directory and network settings as the saved launch.
         candidate = {key: raw[key] for key in ("connector", "data_dir") if key in raw}
@@ -1266,10 +1266,18 @@ def wizard(
             _windows_connector_defaults(
                 candidate, config_file, existing=originals[config_file] is not None
             )
+        effective = _ConnectorSetupSettings.model_validate(candidate)
+        if effective.connector.mesh and effective.connector.mesh.relay_only:
+            # Rebinding can invalidate a previous credential. Reject any worker
+            # configuration, including file profiles, before making a request.
+            return _ConnectorSetupSettings.model_validate({**raw, **candidate})
+        return effective
+
+    def configure_connection():
         return _connection(
             prompts,
             previous,
-            settings=_ConnectorSetupSettings.model_validate(candidate),
+            settings=connector_settings(),
             pairing_path=config_file.parent
             / ("." + config_file.name + ".pairing")
             / "pending.json",
@@ -1326,7 +1334,11 @@ def wizard(
     elif role == "connector" and section in {"all", "connection"}:
         raw.setdefault("connector", {})["enabled"] = False
         state["connection"] = configure_connection()
-    if section in {"all", "agents"}:
+    mesh = connector_settings().connector.mesh if role == "connector" else None
+    relay_only = bool(mesh and mesh.relay_only)
+    if relay_only and section == "agents":
+        raise ValueError("This is a relay only. Disable mesh.relay_only before adding agents.")
+    if section in {"all", "agents"} and not relay_only:
         _profiles(prompts, raw, values, role, allow_empty=section == "agents")
     if (
         role == "local"
@@ -1335,9 +1347,13 @@ def wizard(
     ):
         role = "connector"
         state["role"] = role
-        state["connection"] = configure_connection()
         raw.setdefault("connector", {})["enabled"] = False
-    if role == "connector" and section in {"all", "connection"} and state.get("connection"):
+        mesh = connector_settings().connector.mesh
+        relay_only = bool(mesh and mesh.relay_only)
+        state["connection"] = configure_connection()
+    if relay_only:
+        print("Relay only. No local agents or remote profile management.")
+    elif role == "connector" and section in {"all", "connection"} and state.get("connection"):
         connector = raw.setdefault("connector", {})
         connector["remote_profiles"] = prompts.yes(
             "Allow the dispatcher to manage profiles from locally discovered agents?",
@@ -1385,7 +1401,7 @@ def wizard(
             ),
             cfg,
         )
-        if role == "connector" and state.get("connection") and settings.agents
+        if role == "connector" and state.get("connection") and (settings.agents or relay_only)
         else None
     )
     files = {
@@ -1477,6 +1493,9 @@ def wizard(
             else:
                 install(cfg, launch=launch)
                 control("enable", role="connector")
+        if relay_only:
+            print("Run acpgw mesh check before starting the relay. Maintain this VPS locally.")
+            return 0
         if prompts.yes("Check agent and connection readiness now (no model calls)?", True):
             check_connections(cfg, state)
         print(
@@ -1618,7 +1637,7 @@ def wizard(
                         _atomic(path, original)
                 control("start", role=running_role)
                 raise
-    if start_service or windows_task is not None:
+    if not relay_only and (start_service or windows_task is not None):
         from acp_gateway.update_bootstrap import ensure_updates
 
         updater_role = "connector" if service_role == "connector" else "dispatcher"
@@ -1667,7 +1686,9 @@ def wizard(
         "Check connections now (no model prompts or messages)?", True
     ):
         check_connections(cfg, state)
-    if role == "connector":
+    if relay_only:
+        print("Run acpgw mesh check before starting the relay. Maintain this VPS locally.")
+    elif role == "connector":
         print(
             "Binding alone is not ready-agent acceptance. Finish the agent's own "
             "authorization/backend startup if unavailable; use acpgw agents "

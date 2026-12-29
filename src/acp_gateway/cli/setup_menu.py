@@ -38,6 +38,7 @@ def setup_menu(
         return result
 
     while True:
+        relay_only = False
         state = _state(_snapshot(config_file.parent / "setup.json"))
         print(f"\nACP Gateway setup · {config_file}")
         print("Role: " + state.get("role", "not configured") + "; each section is independent.")
@@ -50,13 +51,20 @@ def setup_menu(
             if state["role"] == "server":
                 print("Enroll a PC here; configure its agents there. Routes appear automatically.")
             elif state["role"] == "connector" and cfg is not None:
+                mesh = cfg.settings.connector.mesh
+                relay_only = bool(mesh and mesh.relay_only)
                 print(
-                    "Local agents: "
-                    + str(len(cfg.settings.agents))
+                    (
+                        "Relay only"
+                        if relay_only
+                        else "Local agents: " + str(len(cfg.settings.agents))
+                    )
                     + "; server connection: "
                     + ("configured" if state.get("connection") else "not configured")
                 )
-                if not cfg.settings.agents or not state.get("connection"):
+                if relay_only:
+                    print("Check forwarding settings with acpgw mesh check.")
+                elif not cfg.settings.agents or not state.get("connection"):
                     print("Complete agents and connection before starting or enabling the service.")
             print(
                 "Service: install prepares autostart; enable starts it and enables future startup."
@@ -114,6 +122,8 @@ def setup_menu(
             if state
             else ("base", "exit")
         )
+        if relay_only:
+            choices = tuple(item for item in choices if item not in {"agents", "updater"})
         action = prompts.choice(
             "Setup section",
             choices,

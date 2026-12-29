@@ -325,6 +325,17 @@ class Dashboard:
             names = self.core.addresses.names(cid)
             if names:
                 lines.append("Имена: " + label(", ".join(names), 180))
+            if computer.get("role") == "relay":
+                lines.append("Только пересылка по разрешённым маршрутам. Локальных агентов нет.")
+                await self._panel(
+                    chat,
+                    "\n".join(lines),
+                    [
+                        [("↻ Обновить", f"/computers id {cid}"), ("← Компьютеры", "/computers")],
+                        *self._back_rows(),
+                    ],
+                )
+                return
             rows = []
             for route in snapshot["routes"]:
                 if route["computer_id"] != cid:
@@ -586,4 +597,5 @@ class Dashboard:
     def _computer_state(computer):
         if not computer["enabled"]:
             return "⛔ Доступ выключен"
-        return "🟢 На связи" if computer["connected"] else "⚪ Не подключен"
+        state = "🟢 На связи" if computer["connected"] else "⚪ Не подключен"
+        return state + " · Посредник" if computer.get("role") == "relay" else state

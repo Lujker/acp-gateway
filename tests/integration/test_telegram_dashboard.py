@@ -465,3 +465,25 @@ async def test_named_computer_card_uses_the_canonical_id_and_no_agent_rpc(telegr
     card = session.sent[-1]
     assert "ID: work" in card.text and "pc.example.org" in card.text
     assert not server.log
+
+
+async def test_relay_panel_has_no_worker_controls(telegram):
+    _, channel, session, server = telegram
+    channel.connector_dispatcher = SimpleNamespace(
+        status=lambda: [
+            {
+                "computer_id": "mini",
+                "display_name": "Mini",
+                "enabled": True,
+                "connected": True,
+                "role": "relay",
+                "advertised_agents": [],
+            }
+        ]
+    )
+    await feed(channel, 1, "/computers id mini")
+    card = session.sent[-1]
+    assert "посредник" in card.text.lower() and "пока не обнаружены" not in card.text
+    labels = [b.text for row in card.reply_markup.inline_keyboard for b in row]
+    assert not any(word in t.lower() for t in labels for word in ("агент", "диагностик", "профил"))
+    assert not server.log

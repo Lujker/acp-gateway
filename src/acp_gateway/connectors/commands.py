@@ -71,19 +71,20 @@ def run(config, args):
                 launch.dispatcher_url,
                 maintenance=maintenance,
             )
-        from acp_gateway.connectors.profiles import LocalProfiles
-
-        profiles = LocalProfiles(config, launch, maintenance, clients, policies, managers)
         from acp_gateway.connectors.maintenance import can_reserve
+        from acp_gateway.connectors.profiles import LocalProfiles
         from acp_gateway.update_service import LocalUpdates
 
-        updates = LocalUpdates(
-            config,
-            role="connector",
-            target=launch.computer_id,
-            idle_check=lambda: can_reserve(maintenance.status()),
-            activity_status=maintenance.status,
-        )
+        relay_only = bool(mesh and mesh.settings.relay_only)
+        if not relay_only:
+            profiles = LocalProfiles(config, launch, maintenance, clients, policies, managers)
+            updates = LocalUpdates(
+                config,
+                role="connector",
+                target=launch.computer_id,
+                idle_check=lambda: can_reserve(maintenance.status()),
+                activity_status=maintenance.status,
+            )
 
         async def local_factory(alias, *, diagnostic_failure=None):
             maintenance.check_admission()
@@ -141,8 +142,9 @@ def run(config, args):
 
         from acp_gateway.connectors.computer_diagnostics import ComputerDiagnostics
 
-        diagnostics = ComputerDiagnostics(config, maintenance, updates, clients, local_factory)
-        maintenance.services.append(diagnostics)
+        if not relay_only:
+            diagnostics = ComputerDiagnostics(config, maintenance, updates, clients, local_factory)
+            maintenance.services.append(diagnostics)
 
         async def connect(instance):
             loop = asyncio.get_running_loop()
@@ -184,8 +186,9 @@ def run(config, args):
 
             # Recover pending shell fences before publishing activity, even when
             # its original profile was removed. New profiles can enable it lazily.
-            if (directory / "shell-operations.db").exists() or any(
-                p.backend in {"codex", "claude_code"} for p in config.settings.agents
+            if not relay_only and (
+                (directory / "shell-operations.db").exists()
+                or any(p.backend in {"codex", "claude_code"} for p in config.settings.agents)
             ):
                 shell_service()
 
@@ -203,11 +206,21 @@ def run(config, args):
             activity = asyncio.create_task(watch(directory, instance, maintenance))
             from acp_gateway.adapters.runtime_inventory import connector_inventory, watch_idle
 
-            idle_cleanup = asyncio.create_task(watch_idle(managers))
-            provisioning = asyncio.create_task(ensure_updater())
+            background = []
             receipts = None
             expiry = None
             try:
+                options = dict(
+                    credential=credential,
+                    mesh=mesh,
+                    hello=lambda: launch.hello(config),
+                    fingerprint=launch.tls_fingerprint,
+                )
+                if relay_only:
+                    await run_connector(launch.dispatcher_url, **options)
+                    return
+                background.append(asyncio.create_task(watch_idle(managers)))
+                background.append(asyncio.create_task(ensure_updater()))
                 if config.settings.connector.result_recovery:
                     from acp_gateway.connectors.receipts import ReceiptJournal
 
@@ -215,10 +228,7 @@ def run(config, args):
                     expiry = asyncio.create_task(receipts.cleanup())
                 await run_connector(
                     launch.dispatcher_url,
-                    credential=credential,
-                    mesh=mesh,
-                    hello=lambda: launch.hello(config),
-                    fingerprint=launch.tls_fingerprint,
+                    **options,
                     local_factory=local_factory,
                     installation_report=updates.report,
                     update_handler=updates.request_async,
@@ -238,12 +248,11 @@ def run(config, args):
                     expiry.cancel()
                     await asyncio.gather(expiry, return_exceptions=True)
                     receipts.close()
-                idle_cleanup.cancel()
-                with suppress(asyncio.CancelledError):
-                    await idle_cleanup
-                provisioning.cancel()
-                with suppress(asyncio.CancelledError):
-                    await provisioning
+                for worker in background:
+                    worker.cancel()
+                for worker in background:
+                    with suppress(asyncio.CancelledError):
+                        await worker
                 activity.cancel()
                 with suppress(asyncio.CancelledError, OSError, ValueError):
                     await activity

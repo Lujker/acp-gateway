@@ -281,6 +281,8 @@ class InboxView:
             )
             if node.get("link"):
                 self._link(node)
+            if node.get("role") == "relay":
+                print_line("    " + self._t("Relay only · no agents", "Посредник · без агентов"))
             if node.get("aliases"):
                 print_line("    " + _safe(", ".join(node["aliases"])))
             if node["agents"]:

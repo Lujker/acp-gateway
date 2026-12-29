@@ -623,6 +623,19 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _unique_aliases(self) -> Settings:
+        if (
+            self.connector.mesh
+            and self.connector.mesh.relay_only
+            and (
+                self.agents
+                or self.connector.remote_profiles
+                or self.connector.result_recovery
+                or self.connector.enabled
+            )
+        ):
+            raise ValueError(
+                "relay_only cannot host agents, remote profiles, result recovery or ingress"
+            )
         if self.web.enabled and self.web.port in {self.gateway.port, self.connector.port}:
             raise ValueError("the web listener needs its own loopback port")
         aliases = [a.address for a in self.agents]

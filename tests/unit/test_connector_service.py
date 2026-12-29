@@ -1,5 +1,6 @@
 """Separate user units, private computer credentials and fatal restart policy."""
 
+import os
 from dataclasses import replace
 
 import pytest
@@ -57,7 +58,7 @@ def test_connector_install_and_lifecycle_do_not_touch_gateway_unit(computer, man
     content = unit.read_text()
     assert content.startswith(service.CONNECTOR_MARKER)
     assert '"connector"' in content and '"serve"' not in content
-    assert launch.dispatcher_url in content and str(launch.token_file) in content
+    assert launch.dispatcher_url in content and service._quote(str(launch.token_file)) in content
     assert "RestartPreventExitStatus=2 78" in content
     assert "SuccessExitStatus=130" in content
     assert key_not_leaked(config, launch, content + capsys.readouterr().out)
@@ -79,14 +80,28 @@ def key_not_leaked(config, launch, text):
 
 @pytest.mark.parametrize("mutation", ["symlink", "public", "bad_url", "missing_options"])
 def test_invalid_connector_install_never_writes_or_calls_manager(
-    computer, manager, mutation, tmp_path
+    computer, manager, mutation, tmp_path, monkeypatch
 ):
     config, launch = computer
     if mutation == "symlink":
         link = tmp_path / "link"
-        link.symlink_to(launch.token_file)
+        try:
+            link.symlink_to(launch.token_file)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("This Windows account cannot create symbolic links")
+            raise
         launch = replace(launch, token_file=link)
     elif mutation == "public":
+        if os.name == "nt":
+            # chmod cannot assign public read access here. Exercise the
+            # equivalent ACL denial at the service boundary.
+            def public_acl(files, **kwargs):
+                if launch.token_file in files:
+                    raise ValueError("credential accessible to other users")
+                pytest.fail("unexpected permission check")
+
+            monkeypatch.setattr("acp_gateway.windows_acl.check_private_paths", public_acl)
         launch.token_file.chmod(0o644)
     elif mutation == "bad_url":
         launch = replace(launch, dispatcher_url="ws://user:credential@example.invalid/")

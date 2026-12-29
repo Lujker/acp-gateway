@@ -39,10 +39,16 @@ class Hello(_Frame):
     version: Literal[1, 2] = 1
     type: Literal["hello"] = "hello"
     computer_id: ComputerId
-    agents: Annotated[list[AgentManifest], Field(min_length=1, max_length=100)]
+    agents: Annotated[list[AgentManifest], Field(max_length=100)]
+    role: Literal["relay"] | None = None
 
     @model_validator(mode="after")
     def unique_aliases(self):
+        if self.role == "relay":
+            if self.version != 2 or self.agents:
+                raise ValueError("relay registration requires version 2 without agents")
+        elif not self.agents:
+            raise ValueError("a worker requires at least one agent")
         if len({agent.alias for agent in self.agents}) != len(self.agents):
             raise ValueError("duplicate agent aliases")
         if self.version == 1 and any(
@@ -65,6 +71,7 @@ class Hello(_Frame):
 
 class Welcome(_Frame):
     type: Literal["welcome"] = "welcome"
+    role: Literal["relay"] | None = None
     connection_id: UUID
     heartbeat_seconds: Annotated[int, Field(ge=5, le=300)] = 20
     update_inventory: Literal[1] | None = None

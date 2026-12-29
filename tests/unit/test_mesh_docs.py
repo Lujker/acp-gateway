@@ -25,6 +25,8 @@ def topology(source, *, first_pair):
 def test_mesh_guide_routes_and_commands(suffix, first_pair):
     source = (GUIDES / f"mesh{suffix}.md").read_text(encoding="utf-8")
     initial, mini, home, office, edge = topology(source, first_pair=first_pair)
+    dedicated = topology(source.replace("# relay_only:", "relay_only:"), first_pair=first_pair)[1]
+    assert dedicated.relay_only and not mini.relay_only and dedicated.listen == mini.listen
     computer = "pc_generated" if first_pair else "home"
     for leaf in [initial, home]:
         assert leaf.local_node(computer) == "home"

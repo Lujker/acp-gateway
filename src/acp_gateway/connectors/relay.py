@@ -411,6 +411,7 @@ class RelayPeer:
         runtime_diagnostics=False,
         runtime_handler=None,
         stream_resume=False,
+        relay_only=False,
         reconciler=None,
         local_receipts=None,
         parking: StreamParking | None = None,
@@ -419,6 +420,7 @@ class RelayPeer:
     ):
         self.connection, self.epoch = connection, epoch
         self.aliases = frozenset(aliases)
+        self.relay_only = relay_only
         self.local_factory = local_factory
         self.update_inventory = update_inventory
         self.installation_report = installation_report
@@ -628,6 +630,8 @@ class RelayPeer:
     async def _read(self):
         async for payload in self.connection:
             frame = decode_frame(payload)
+            if self.relay_only and not isinstance(frame, (Ping, Pong)):
+                raise ProtocolError("relay accepts heartbeat frames only")
             if isinstance(frame, (ReceiptRequest, ReceiptReply)):
                 if frame.epoch != self.epoch:
                     raise ProtocolError("invalid result receipt epoch")

@@ -76,6 +76,7 @@ class Registration:
     connection: object
     relay: RelayPeer | None = None
     disconnect_reason: str | None = None
+    relay_only: bool = False
 
 
 class ControlDispatcher:
@@ -108,6 +109,7 @@ class ControlDispatcher:
         # An enrolled connector reports its own path. Never use these labels for
         # forwarding, authorization or determining the target computer.
         self._paths: dict[str, tuple[int, ReportedRoute]] = {}
+        self._relay_roles: dict[str, int] = {}
         # Streams of a dropped connection, waiting for the same computer to return.
         self.parked: dict[str, StreamParking] = {}
         self._closing: set[asyncio.Task] = set()
@@ -130,6 +132,8 @@ class ControlDispatcher:
                 and not registration.relay.closed.is_set()
             )
             previous = self._paths.get(computer)
+            if row["enabled"] and self._relay_roles.get(computer) == generation:
+                row["role"] = "relay"
             row["route"] = (
                 previous[1].export()
                 if previous and row["enabled"] and previous[0] == generation
@@ -192,12 +196,14 @@ class ControlDispatcher:
         identity = registration.computer_id
         if self.active.get(identity) is registration:
             self._paths.pop(identity, None)
+            self._relay_roles.pop(identity, None)
         parking = self.parked.get(identity)
         if parking is not None and parking.generation == registration.generation:
             self._drop_parked(identity)
 
     def _access_changed(self, computer_id):
         self._paths.pop(computer_id, None)
+        self._relay_roles.pop(computer_id, None)
         self._drop_parked(computer_id)
         registration = self.active.get(computer_id)
         if registration is not None and not registration.relay.closed.is_set():
@@ -366,6 +372,13 @@ class ControlDispatcher:
         except ValueError:
             return connection.respond(401, "Unauthorized\n")
         connection.computer_grant = (identity, generation)
+        # A relay must not claim any worker capabilities, even incomplete
+        # combinations which negotiate to False on an ordinary worker.
+        connection.worker_headers = any(
+            name.lower().startswith("x-acp-")
+            and name.lower() not in {"x-acp-computer", "x-acp-route"}
+            for name in request.headers
+        )
         connection.update_inventory = update_inventory
         connection.agent_profiles = agent_profiles
         connection.agent_discovery = agent_discovery
@@ -403,11 +416,19 @@ class ControlDispatcher:
             frame = decode_frame(await asyncio.wait_for(connection.recv(), timeout=5))
             if not isinstance(frame, Hello) or frame.computer_id != identity:
                 raise ProtocolError("invalid registration")
+            relay_only = frame.role == "relay"
+            if relay_only and getattr(connection, "worker_headers", True):
+                raise ProtocolError("relay cannot request work capabilities")
             if not self.registry.grant_valid(identity, generation):
                 raise ProtocolError("computer access changed")
             previous = self.active.get(identity)
             registration = Registration(
-                identity, uuid4(), generation, tuple(frame.agents), connection
+                identity,
+                uuid4(),
+                generation,
+                tuple(frame.agents),
+                connection,
+                relay_only=relay_only,
             )
             stream_resume = getattr(connection, "stream_resume", False)
             reconciler = None
@@ -426,6 +447,7 @@ class ControlDispatcher:
                 connection,
                 registration.connection_id,
                 [agent.alias for agent in frame.agents],
+                relay_only=relay_only,
                 update_inventory=connection.update_inventory,
                 update_operations=connection.update_operations,
                 agent_profiles=getattr(connection, "agent_profiles", False),
@@ -451,6 +473,10 @@ class ControlDispatcher:
                 identity, registration.connection_id, [agent.alias for agent in frame.agents]
             )
             route = getattr(connection, "reported_route", None)
+            if relay_only:
+                self._relay_roles[identity] = generation
+            else:
+                self._relay_roles.pop(identity, None)
             if route is None:
                 self._paths.pop(identity, None)
             else:
@@ -461,6 +487,7 @@ class ControlDispatcher:
             await connection.send(
                 encode_frame(
                     Welcome(
+                        role=frame.role,
                         connection_id=registration.connection_id,
                         heartbeat_seconds=self.heartbeat_seconds,
                         update_inventory=1 if registration.relay.update_inventory else None,
@@ -673,6 +700,23 @@ async def connect_control(
     _dial: _RelayDial | None = None,
 ):
     parts = validate_url(url)
+    if hello.role == "relay" and (
+        parts.scheme != "wss"
+        or any(
+            (
+                update_inventory,
+                update_operations,
+                agent_profiles,
+                agent_discovery,
+                stream_resume,
+                result_recovery,
+                shell_operations,
+                runtime_inventory,
+                runtime_diagnostics,
+            )
+        )
+    ):
+        raise ConnectorAccessError("relay requires WSS and cannot request work capabilities")
     if result_recovery and (not stream_resume or parts.scheme != "wss"):
         raise ConnectorAccessError("result recovery requires WSS and stream resume")
     # Only the registered ID appears in dispatcher reports. The optional
@@ -741,6 +785,8 @@ async def connect_control(
         welcome = decode_frame(await asyncio.wait_for(connection.recv(), timeout=5))
         if not isinstance(welcome, Welcome):
             raise ProtocolError("dispatcher did not welcome this computer")
+        if welcome.role != hello.role:
+            raise ProtocolError("dispatcher did not confirm the requested computer role")
         if welcome.update_inventory is not None and not update_inventory:
             raise ProtocolError("unsolicited update inventory negotiation")
         if welcome.update_operations is not None and not update_operations:
@@ -832,6 +878,11 @@ async def run_connector(
 
 
 async def _run_connection(url, *, mesh=None, **options):
+    relay_only = options["hello"].role == "relay"
+    if relay_only != bool(mesh and mesh.settings.relay_only) or (
+        relay_only and options.get("local_factory") is not None
+    ):
+        raise ConnectorAccessError("inconsistent relay configuration")
     if mesh is None:
         return await _serve_connection(url, **options)
     if (
@@ -884,7 +935,7 @@ async def _serve_connection(
         update_operations=update_handler is not None,
         agent_profiles=profiles_handler is not None,
         agent_discovery=profiles_handler is not None,
-        stream_resume=parking is not None,
+        stream_resume=parking is not None and hello.role != "relay",
         result_recovery=receipt_journal is not None,
         shell_operations=shell_handler is not None,
         runtime_inventory=runtime_handler is not None,
@@ -913,6 +964,7 @@ async def _serve_connection(
             connection,
             welcome.connection_id,
             [agent.alias for agent in hello.agents],
+            relay_only=hello.role == "relay",
             local_factory=local_factory,
             update_inventory=welcome.update_inventory == 1,
             installation_report=installation_report,
