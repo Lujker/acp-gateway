@@ -3604,3 +3604,13 @@ Live-БД, службы и номер версии не менялись. Дет
 - Независимое ревью и 5 RED. В один цикл исправлены перезапуск только коннектора, смещение часов, обновление профиля, права родительского каталога и кнопка результата в Telegram.
 - `pytest` с выбором затронутых случаев из `test_receipt_restart.py`, `test_result_recovery.py`, `test_telegram_delivery.py`, `test_client_docs.py`, `test_web_docs.py` → WSL 11 + 7 passed, Windows 17 passed / 1 skipped (POSIX). OpenAPI, Ruff, JavaScript и секреты проверены.
 - Ветка разработки, функция выключена, живой приёмки и публикации нет. Дальше P4.22.3.
+
+<a id="p4223"></a>
+### 2026-12-29 · P4.22.3 · Выделенный посредник · b0ea4c4
+
+- Опциональная роль `connector.mesh.relay_only` с подтверждением при регистрации. Без агентов, оболочки, профилей, сеансов и удалённого обновления. Показана в CLI, Telegram, Client API и WebView.
+- RED до разработки, затем 8 passed для роли. В 34 связанных модулях pytest на WSL 567 passed, на Windows 559 passed / 4 failed / 4 skipped. Имитация systemd перехватила проверку прав Windows, изолирована в тестовом модуле службы.
+- Независимое ревью и 8 RED. За один цикл исправлены проверка до перепривязки, обновлятор мастера, неполные запросы возможностей, меню и doctor. Из 105 тестов WSL пройдено 104, уточнено имя диагностического раздела в тесте → 1 passed.
+- `pytest tests/unit/test_{service,connector_service,windows_service,windows_wizard_task,credential_windows_boundary}.py` в WSL → 48 passed. Выборка Windows по регистрации, мастеру, службам и восстановлению → 94 passed / 3 skipped (POSIX). Все 4 исходных падения устранены.
+- `pytest tests/integration/test_mesh_control.py::test_two_dedicated_relays_carry_a_receipt_after_worker_restart` → WSL 1 passed, Windows включён выше. Один запрос через два посредника, без повторного запуска после сверки. Отдельно проверены отзыв, отказ старого диспетчера и возврат на прямую связь.
+- Chromium с локальными данными 320, 360, 1280 px, RU/EN. OpenAPI, Ruff, JavaScript и секреты проверены. Установок, публикации и живой приёмки нет. Далее P4.22.4.
