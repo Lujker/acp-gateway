@@ -108,6 +108,12 @@ No new deployed model/drop/resume scenarios were run during this documentation u
 
 ## Next development
 
+[Dynamic mesh, P4.23](../road-map.md#p423) starts with a failure analysis
+and a connector-owned local task on Windows and Linux. The proposed network
+needs one stable dispatcher address. Offline control, Android discovery,
+cross-account forwarding and delayed delivery require separate checks.
+The stable release and existing mesh configuration are unchanged.
+
 All seven **P4.22** steps have local fault coverage. Owner acceptance,
 merge, installation and publication are separate decisions. Replacing a
 failed host would require a separate design for ownership and replicated
