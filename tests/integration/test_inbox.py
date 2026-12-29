@@ -185,3 +185,30 @@ async def test_interactive_terminal_pages_view_refresh_and_quit(terminal, monkey
     assert "Задачи" in out and "job_2" in out and "Saved answer" in out and "\x1b" not in out
     assert ("GET", "/api/v1/tasks/job_2/result") in t.calls
     assert not t.sessions.list_active()
+
+
+async def test_interactive_attention_running_preview_and_session(terminal, monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.setenv("NO_COLOR", "1")
+    answers = iter(["a", "a", "w", "w", "v", "i", "", "q"])
+    monkeypatch.setattr("builtins.input", lambda label: next(answers))
+    assert await terminal.run("inbox", "-i", "--lang", "en") == 0
+    out = capsys.readouterr().out
+    assert "Attention only" in out and "Running only" in out and "Saved question" in out
+    assert "No matching tasks" in out and "Expires" in out
+    assert terminal.calls.count(("GET", "/api/v1/tasks")) == 6
+    assert not terminal.sessions.list_active()
+
+
+async def test_reader_cannot_enable_previews_without_permission(terminal, monkeypatch, capsys):
+    t = terminal
+    assert await t.run("devices", "issue", "Viewer", "--out", t.file) == 0
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    answers = iter(["v", "q"])
+    monkeypatch.setattr("builtins.input", lambda label: next(answers))
+    assert await t.run("inbox", "-i", "--device-file", t.file, "--lang", "en") == 0
+    out = capsys.readouterr().out
+    assert "only read the list" in out and "Saved question" not in out
+    assert ("GET", "/api/v1/me") in t.calls

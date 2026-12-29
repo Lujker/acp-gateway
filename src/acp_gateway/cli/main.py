@@ -45,6 +45,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "addresses", help="show the configured WSS and computer names offline"
     )
     addresses.add_argument("--json", action="store_true")
+    addresses.add_argument(
+        "--check",
+        action="store_true",
+        help="check DNS, TLS and configured WSS/WebView endpoints without credentials",
+    )
     version = commands.add_parser("version", help="show version and installation manager")
     version.add_argument("--json", action="store_true")
     update = commands.add_parser("update", help="check releases or update a stopped uv tool")
@@ -775,6 +780,10 @@ def _run_configured(args) -> int:
         if args.command == "addresses":
             from acp_gateway.cli.addresses import show_addresses
 
+            if args.check:
+                from acp_gateway.cli.network_check import check_ingress
+
+                return check_ingress(cfg.settings, as_json=args.json)
             return show_addresses(cfg.settings, as_json=args.json)
         if args.command in {"inbox", "devices"}:
             from acp_gateway.cli.inbox import run

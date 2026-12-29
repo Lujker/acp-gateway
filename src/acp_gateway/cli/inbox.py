@@ -217,6 +217,7 @@ def _inbox(client, args, view):
             view.notice("expired")
             pages[:] = [None]
             continue
+        view.filter_bar(options)
         view.page(page, number=len(pages))
         while True:
             key = view.action(
@@ -232,7 +233,28 @@ def _inbox(client, args, view):
             if key == "p" and len(pages) > 1:
                 pages.pop()
                 break
-            if key == "r":
+            if key in {"v", "i"}:
+                device = _call(client, "GET", _ROUTES + "/me")
+                if key == "i":
+                    view.devices(device)
+                    view.back()
+                    view.filter_bar(options)
+                    view.page(page, number=len(pages))
+                    continue
+                if "results" not in device["permissions"]:
+                    view.notice("denied")
+                    continue
+                options["preview"] = not options.get("preview")
+            if key == "a":
+                options["attention"] = not options.get("attention")
+            if key == "w":
+                if options.get("status") == "running":
+                    options.pop("status")
+                    if args.status and args.status != "running":
+                        options["status"] = args.status
+                else:
+                    options["status"] = "running"
+            if key in {"r", "v", "a", "w"}:
                 pages[:] = [None]
                 break
             if not re.fullmatch(r"[1-9][0-9]?", key) or int(key) > len(page["tasks"]):

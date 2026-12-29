@@ -159,6 +159,8 @@ class InboxView:
                 print_line(f"{i:2}  {self._status(row['status'])}  {job}")
                 print_line(f"    {_column(channel + ' / ' + agent, max(10, width - 4)).rstrip()}")
                 print_line("    " + self._style(created, "2"))
+            if row.get("preview"):
+                print_line("    " + _column(_safe(row["preview"]), max(10, width - 4)).rstrip())
             if row.get("needs_approval"):
                 label = self._t("Waiting for human approval", "Ожидает подтверждения")
                 print_line("    " + self._style(label, "33"))
@@ -252,6 +254,21 @@ class InboxView:
     def notice(self, name):
         print_line(self._word(name))
 
+    def filter_bar(self, options):
+        labels = []
+        if options.get("attention"):
+            labels.append(self._t("Attention only", "Требуют внимания"))
+        if options.get("status"):
+            labels.append(
+                self._t("Running only", "Только в работе")
+                if options["status"] == "running"
+                else self._word(options["status"])
+            )
+        if options.get("preview"):
+            labels.append(self._t("Previews", "Заголовки"))
+        if labels:
+            print_line(self._style("  ·  ".join(labels), "33"))
+
     def action(self, *, count, next_page, previous):
         actions = []
         if count:
@@ -261,6 +278,15 @@ class InboxView:
             actions.append(self._t("p back", "p назад"))
         if next_page:
             actions.append(self._t("n next", "n далее"))
+        print_line(
+            self._style(
+                self._t(
+                    "a attention  ·  w running  ·  v previews  ·  i device",
+                    "a внимание  ·  w выполняются  ·  v заголовки  ·  i доступ",
+                ),
+                "2",
+            )
+        )
         actions.extend(self._t(("r refresh", "q quit"), ("r обновить", "q выход")))
         print_line(self._style("  ·  ".join(actions), "2"))
         return input("> ").strip().lower()

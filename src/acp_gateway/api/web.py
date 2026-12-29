@@ -28,6 +28,7 @@ _CREDENTIAL_RE = r"[A-Za-z0-9_-]{43}"
 _PAIR = "/client-sessions/pair"
 _SECURITY = {
     "cache-control": "no-store",
+    "x-acp-web": "1",
     "referrer-policy": "no-referrer",
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
