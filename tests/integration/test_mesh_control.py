@@ -1030,3 +1030,94 @@ async def test_quality_falls_through_when_faster_route_becomes_unreachable(fleet
             assert f.state.attempts[:3] == [f.state.port, f.ports["entry"], f.ports["mini"]]
             assert f.row()["route"] == {"via": ["mini"], "unavailable": 2, "order_reason": "faster"}
             assert not f.agents
+
+
+async def test_two_discovered_hops_and_address_change_preserve_one_agent_call(
+    fleet, tmp_path, monkeypatch
+):
+    """Use the existing synthetic WSS fleet. Never send multicast on the host."""
+    import ipaddress
+    import socket
+    from itertools import pairwise
+
+    from acp_gateway.connectors import mesh_lan
+    from acp_gateway.connectors.mesh import MeshNetwork
+    from acp_gateway.connectors.mesh_config import MeshSettings
+    from acp_gateway.connectors.mesh_lan_keys import install
+    from acp_gateway.connectors.mesh_lan_links import Link
+
+    f = fleet
+    stores = Identities(tmp_path / "discovery", [LONG]).stores
+    for a, b in pairwise(LONG):
+        install(stores[b], a, source=install(stores[a], b))
+    hosts = {"work": "127.0.0.2", "entry": "127.0.0.1", "exit": "127.0.0.3"}
+    ports = {f.ports[n]: n for n in LONG[1:]}
+    queries = []
+    listeners = []
+
+    def links(allowed):
+        node = allowed[0].name
+        return [Link(node, ipaddress.IPv4Interface(hosts[node] + "/8"), 0)]
+
+    def listen(links, port):
+        assert len(links) == 1 and links[0].host == hosts[ports[port]]
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setblocking(False)
+        sock.bind((links[0].host, port))
+        listeners.append(sock)
+        return sock, set(links)
+
+    def target(port):
+        queries.append((ports[port], hosts[ports[port]]))
+        return hosts[ports[port]], port
+
+    monkeypatch.setattr(mesh_lan, "links", links)
+    monkeypatch.setattr(mesh_lan, "_destination", target)
+    monkeypatch.setattr(mesh_lan, "_listen", listen)
+    monkeypatch.setattr(mesh_lan, "_REFRESH", 0.1)
+
+    def link(node):
+        return {"discovery": "lan", "port": f.ports[node]}
+
+    def config(node):
+        i = LONG.index(node)
+        outbound = {LONG[i + 1]: link(LONG[i + 1])} if i + 1 < len(LONG) else {}
+        return MeshSettings(
+            paths=[LONG],
+            peers=outbound,
+            listen=link(node) if i else None,
+            lan_interfaces=[{"name": node}],
+        )
+
+    meshes = {node: MeshNetwork(config(node), stores[node], node, f.url) for node in LONG}
+    async with AsyncExitStack() as stack:
+        for node in reversed(LONG):
+            await stack.enter_async_context(f.running(node, meshes[node]))
+        assert not queries and f.row()["route"]["via"] == []
+        stream = await f.dispatcher.open_agent("work", "echo")
+        agent = f.agents[0]
+        command = {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "session/prompt",
+            "params": {"text": "once"},
+        }
+        await stream.send(command)
+        await eventually(lambda: agent.received == [command])
+        f.state.block = True
+        f.dispatcher.active["work"].connection.transport.abort()
+        for seq in (1, 2):
+            if seq == 2:
+                hosts["entry"] = "127.0.0.4"
+            await eventually(lambda: f.row()["parked_streams"] == 1, 8)
+            agent.outgoing.put_nowait(note(seq))
+            await eventually(
+                lambda: f.row()["connected"] and f.row()["route"]["via"] == ["entry", "exit"], 12
+            )
+            assert await asyncio.wait_for(stream.receive(), 4) == note(seq)
+            assert ("entry", hosts["entry"]) in queries
+            assert ("exit", hosts["exit"]) in queries
+        assert f.agents == [agent] and agent.received == [command]
+        assert f.row()["parked_streams"] == 0 and f.row()["active_streams"] == 1
+        await stream.close()
+    assert all(s.fileno() < 0 for s in listeners)

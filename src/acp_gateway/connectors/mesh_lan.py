@@ -1,0 +1,322 @@
+"""On-demand discovery for explicitly trusted mesh neighbors on local IPv4 links.
+
+No periodic announcements. A fresh query is required before each TCP connection.
+Failed TLS or path authorization never triggers an alternate address attempt.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+from dataclasses import dataclass
+from time import monotonic
+
+from acp_gateway.connectors.mesh_lan_keys import Pair, load_pairs
+from acp_gateway.connectors.mesh_lan_links import Link, links
+from acp_gateway.connectors.mesh_lan_protocol import Gate, Rate, query, reply, verified
+from acp_gateway.log import get_logger
+
+_GROUP = "239.255.87.68"
+_REFRESH = 4
+_WINDOW = 0.2
+_MAX_AGE = 2
+
+
+@dataclass(frozen=True)
+class Candidate:
+    link: Link
+    host: str
+    latency: float
+    observed: float
+
+
+def _destination(port):
+    return _GROUP, port
+
+
+def _sender(link):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.setblocking(False)
+        sock.bind((link.host, 0))
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(link.host))
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, 1)
+        return sock
+    except BaseException:
+        sock.close()
+        raise
+
+
+def _join(sock, active):
+    joined = set()
+    group = socket.inet_aton(_GROUP)
+    for link in active:
+        membership = group + socket.inet_aton(link.host)
+        try:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+        except OSError:
+            continue
+        joined.add(link)
+    return joined
+
+
+def _listen(active, port):
+    # IPv4 multicast membership selects an interface. The wildcard UDP socket
+    # never accepts TCP, advertises a name, or replies to an unverified source.
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.setblocking(False)
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.bind(("", port))
+        joined = _join(sock, active)
+        if not joined:
+            raise OSError("no available multicast interface")
+        return sock, joined
+    except BaseException:
+        sock.close()
+        raise
+
+
+async def _discover(link: Link, pair: Pair, port: int) -> Candidate | None:
+    loop = asyncio.get_running_loop()
+    try:
+        with _sender(link) as sock:
+            for _ in range(2):
+                packet = query(pair, sock.getsockname(), port)
+                start = monotonic()
+                try:
+                    async with asyncio.timeout(_WINDOW):
+                        await loop.sock_sendto(sock, packet, _destination(port))
+                        for _ in range(16):
+                            response, source = await loop.sock_recvfrom(sock, 65535)
+                            if link.allows(source[0]) and verified(pair, packet, response, source):
+                                now = monotonic()
+                                if 0 <= now - start < _WINDOW:
+                                    return Candidate(link, source[0], now - start, now)
+                except TimeoutError:
+                    continue
+    except OSError:
+        pass
+    return None
+
+
+async def _tcp(choice: Candidate, port: int):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setblocking(False)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, 1)
+        sock.bind((choice.link.host, 0))
+        async with asyncio.timeout(0.35):
+            await asyncio.get_running_loop().sock_connect(sock, (choice.host, port))
+        return sock
+    except BaseException:
+        sock.close()
+        raise
+
+
+class Discovery:
+    def __init__(self, interfaces, pairs, incoming):
+        self.interfaces = interfaces
+        self.pairs = pairs
+        self.incoming = {name: pairs[name] for name in incoming if name in pairs}
+        self._budget = Rate(8)
+
+    @classmethod
+    def from_settings(cls, settings, identity, node, contexts):
+        incoming, _ = settings.neighbors(node)
+        wanted = settings.lan_peers(node)
+        pairs = load_pairs(identity, wanted, contexts)
+        # Revoking discovery must leave the direct dispatcher route available.
+        for name in sorted(wanted - pairs.keys()):
+            get_logger(__name__).warning("LAN discovery key unavailable", neighbor=name)
+        return cls(settings.lan_interfaces, pairs, incoming & wanted)
+
+    def require(self, peer):
+        pair = self.pairs.get(peer)
+        if pair is None or not pair.current():
+            raise ValueError("LAN discovery permission missing, expired or changed")
+        return pair
+
+    async def connect(self, peer, port):
+        pair = self.require(peer)
+        if not self._budget.take(monotonic()):
+            raise OSError("LAN discovery busy")
+        local = await asyncio.to_thread(links, self.interfaces)
+        if not local:
+            raise OSError("no confirmed LAN interface")
+        candidates = await asyncio.gather(*(_discover(item, pair, port) for item in local))
+        self.require(peer)
+        ranked = sorted(
+            (c for c in candidates if c is not None), key=lambda c: (c.link.cost, c.latency)
+        )
+        for choice in ranked:
+            if not choice.link.allows(choice.host):
+                continue
+            current = await asyncio.to_thread(links, self.interfaces)
+            if (
+                choice.link not in (current or ())
+                or not 0 <= monotonic() - choice.observed < _MAX_AGE
+            ):
+                continue
+            self.require(peer)
+            try:
+                sock = await _tcp(choice, port)
+            except OSError:
+                continue
+            try:
+                current = await asyncio.to_thread(links, self.interfaces)
+                self.require(peer)
+                if (
+                    choice.link not in (current or ())
+                    or not 0 <= monotonic() - choice.observed < _MAX_AGE
+                ):
+                    sock.close()
+                    continue
+                return sock
+            except BaseException:
+                sock.close()
+                raise
+        self.require(peer)
+        raise OSError("LAN peer unavailable")
+
+
+class Responder:
+    """One listener per approved local address, only while registered."""
+
+    def __init__(self, discovery: Discovery, port, start_server, ready):
+        self.discovery = discovery
+        self.port = port
+        self.gate = Gate(discovery.incoming, port)
+        self._start = start_server
+        self._ready = ready
+        self._servers = {}
+        self._members = set()
+        self._udp = None
+        self._reader = None
+        self._watcher = None
+        self._streams = {}
+        self._confirmed = False
+        self._warned = False
+
+    def admit(self, peer, writer):
+        local = writer.get_extra_info("sockname")[0]
+        remote = writer.get_extra_info("peername")[0]
+        if not self._confirmed or not self.gate.allowed(peer, remote, local, monotonic()):
+            return False
+        for link in self._servers:
+            if link.host == local and link.allows(remote):
+                self._streams[asyncio.current_task()] = peer, link
+                return True
+        return False
+
+    def forget(self):
+        self._streams.pop(asyncio.current_task(), None)
+
+    async def _respond(self):
+        loop = asyncio.get_running_loop()
+        packets = Rate(64)
+        while True:
+            try:
+                data, source = await loop.sock_recvfrom(self._udp, 65535)
+            except OSError:
+                return
+            now = monotonic()
+            if not packets.take(now):
+                # Yield even if the kernel queue is continuously readable.
+                await asyncio.sleep(0.035)
+                continue
+            if not self._confirmed or not self._ready():
+                continue
+            match = self.gate.receive(data, source, self._members, now)
+            if match is None:
+                continue
+            peer, link = match
+            try:
+                with _sender(link) as sock:
+                    response = reply(self.discovery.require(peer), data, sock.getsockname())
+                    if sock.sendto(response, source) == len(response):
+                        self.gate.sent(peer, source[0], link, monotonic())
+            except (OSError, ValueError):
+                continue
+
+    async def _stop_udp(self):
+        if self._reader:
+            self._reader.cancel()
+            await asyncio.gather(self._reader, return_exceptions=True)
+            self._reader = None
+        if self._udp:
+            self._udp.close()
+            self._udp = None
+        self._members.clear()
+
+    def _warn(self):
+        if not self._warned:
+            get_logger(__name__).warning("LAN discovery listener unavailable, retrying")
+            self._warned = True
+
+    async def _refresh(self):
+        active = await asyncio.to_thread(links, self.discovery.interfaces)
+        for task, (peer, link) in list(self._streams.items()):
+            if (active is not None and link not in active) or not self.discovery.incoming[
+                peer
+            ].current():
+                task.cancel()
+        self._confirmed = active is not None
+        if active is None:
+            self.gate.retain(())
+            self._warn()
+            return
+        if not any(pair.current() for pair in self.discovery.incoming.values()):
+            active = []
+        self.gate.retain(active)
+        previous = set(self._servers)
+        for link in self._servers.keys() - set(active):
+            self._servers.pop(link).close()
+        for link in active:
+            if link not in self._servers:
+                try:
+                    self._servers[link] = await self._start(link.host)
+                except OSError:
+                    self._warn()
+        if previous == self._servers.keys() and self._reader and not self._reader.done():
+            # A failed bind or join on a second interface must not invalidate
+            # authenticated responses in flight on a healthy one.
+            missing = previous - self._members
+            if missing:
+                self._members.update(_join(self._udp, missing))
+            return
+        await self._stop_udp()
+        self.gate.retain(self._servers)
+        if self._servers:
+            try:
+                self._udp, self._members = _listen(tuple(self._servers), self.port)
+            except OSError:
+                self._warn()
+                return
+            self._reader = asyncio.create_task(self._respond())
+            if len(self._members) == len(active):
+                self._warned = False
+
+    async def _watch(self):
+        while True:
+            await asyncio.sleep(_REFRESH)
+            await self._refresh()
+
+    async def start(self):
+        await self._refresh()
+        self._watcher = asyncio.create_task(self._watch())
+
+    async def close(self):
+        self._confirmed = False
+        self.gate.retain(())
+        if self._watcher:
+            self._watcher.cancel()
+            await asyncio.gather(self._watcher, return_exceptions=True)
+        await self._stop_udp()
+        for server in self._servers.values():
+            server.close()
+        for task in list(self._streams):
+            task.cancel()
+        self._servers.clear()

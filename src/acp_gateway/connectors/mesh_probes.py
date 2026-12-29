@@ -32,7 +32,7 @@ async def wss_check(url, *, options=None, connect=_NoRedirectConnect):
     return 101, "unexpected-accept"
 
 
-async def measure_route(mesh, index: int, fingerprint: str | None):
+async def measure_route(mesh, index: int, fingerprint: str | None, *, manual=False):
     """Check only the selected WSS transport. No credentials, registration or fallback."""
     from contextlib import AsyncExitStack
 
@@ -45,7 +45,7 @@ async def measure_route(mesh, index: int, fingerprint: str | None):
     try:
         async with asyncio.timeout(22), AsyncExitStack() as stack:
             dial = (
-                _RelayDial(mesh, mesh.routes[index - 1], index, stack, probe=True)
+                _RelayDial(mesh, mesh.routes[index - 1], index, stack, probe=True, manual=manual)
                 if index
                 else None
             )
@@ -78,5 +78,5 @@ async def measure_route(mesh, index: int, fingerprint: str | None):
 
 
 async def probe_route(mesh, index: int, fingerprint: str | None):
-    status, result, _ = await measure_route(mesh, index, fingerprint)
+    status, result, _ = await measure_route(mesh, index, fingerprint, manual=True)
     return status, result

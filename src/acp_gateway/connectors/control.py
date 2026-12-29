@@ -692,11 +692,14 @@ class _RelayDial:
     unavailable: int
     stack: contextlib.AsyncExitStack
     probe: bool = False
+    manual: bool = False
     order_reason: OrderReason | None = None
 
     def socket(self):
         return (
-            self.mesh.socket(self.path, probe=True) if self.probe else self.mesh.socket(self.path)
+            self.mesh.socket(self.path, probe=True, manual=self.manual)
+            if self.probe
+            else self.mesh.socket(self.path)
         )
 
 

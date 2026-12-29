@@ -17,6 +17,12 @@ def add_commands(commands):
     trust.add_argument("computer_id", help="neighbor's enrolled ID or configured leaf_id")
     trust.add_argument("certificate", type=Path, help="copy of the neighbor's identity.crt")
     trust.add_argument("--fingerprint", required=True, help="SHA-256 verified out of band")
+    actions.add_parser("interfaces", help="list eligible LAN interface IDs without sending packets")
+    lan = actions.add_parser("lan-key", help="manage a private discovery file for a pinned pair")
+    lan.add_argument("computer_id", help="pinned neighbor ID")
+    group = lan.add_mutually_exclusive_group()
+    group.add_argument("--from-file", type=Path, help="import the pair file from a private folder")
+    group.add_argument("--revoke", action="store_true", help="remove local discovery permission")
     check = actions.add_parser("check", help="validate mesh settings and identities locally")
     check.add_argument("--dispatcher-url", help="override the WSS location for the offline check")
     check.add_argument(
@@ -32,6 +38,26 @@ def run(cfg, args):
     from acp_gateway.connectors.mesh_identity import MeshIdentity
 
     store = MeshIdentity(cfg.settings.resolved_data_dir())
+    if args.mesh_action == "interfaces":
+        from acp_gateway.connectors.mesh_lan_links import inventory
+
+        names = inventory()
+        for name in names:
+            print_line(name)
+        if not names:
+            print_line("No unambiguous private IPv4 LAN interfaces.")
+        return 0
+    if args.mesh_action == "lan-key":
+        from acp_gateway.connectors.mesh_lan_keys import install, revoke
+
+        if args.revoke:
+            revoke(store, args.computer_id)
+            print_line("Discovery revoked locally. Existing TLS sessions may continue.")
+        else:
+            path = install(store, args.computer_id, source=args.from_file)
+            print_line(f"Private discovery file: {path}")
+            print_line("Keep private. Use a secure channel only with this pinned neighbor.")
+        return 0
     if args.mesh_action == "trust":
         peer = store.trust(args.computer_id, args.certificate, args.fingerprint)
         print_line(f"Trusted neighbor {peer.computer} · SHA-256 {peer.fingerprint}")
@@ -64,6 +90,12 @@ def run(cfg, args):
         raise ValueError("leaf_id differs from the local mesh certificate")
     inbound, outbound = config.neighbors(node)
     mesh = MeshNetwork(config, store, launch.computer_id if launch else node, url)
+    if mesh.discovery:
+        for name in sorted(config.lan_peers(node)):
+            mesh.discovery.require(name)
+            print_line(f"LAN discovery with pinned peer {name}")
+        for interface in config.lan_interfaces:
+            print_line(f"Interface {interface.name} · cost {interface.cost}")
     if config.relay_only:
         print_line("Role: relay only · no agent, shell, or remote management")
     print_line(f"[0] Direct WSS {mesh.url}")

@@ -1,4 +1,4 @@
-"""Static routes. Every participant opts in to a complete, bounded path."""
+"""Every participant opts in to a complete path and explicit endpoints or links."""
 
 from __future__ import annotations
 
@@ -56,6 +56,49 @@ class Listener(_Endpoint):
         return _ip(value)
 
 
+class LanPeer(BaseModel):
+    """The port stays under local control. The address is valid for one attempt."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    discovery: Literal["lan"]
+    port: int = Field(default=8768, strict=True, ge=1, le=65535)
+
+
+class LanListener(LanPeer):
+    max_connections: int = Field(default=16, strict=True, ge=1, le=64)
+
+
+_LOCAL = tuple(
+    ipaddress.IPv4Network(s)
+    for s in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")
+)
+
+
+def local_network(network: ipaddress.IPv4Network) -> bool:
+    return network.prefixlen <= 30 and any(network.subnet_of(n) for n in _LOCAL)
+
+
+class LanInterface(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    name: str = Field(min_length=1, max_length=128)
+    network: ipaddress.IPv4Network | None = None
+    cost: int = Field(default=0, strict=True, ge=0, le=100)
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value):
+        if not value.isprintable() or value != value.strip() or "*" in value:
+            raise ValueError("use an exact local interface name from acpgw mesh interfaces")
+        return value
+
+    @field_validator("network")
+    @classmethod
+    def _network(cls, value):
+        if value is not None and not local_network(value):
+            raise ValueError("use a private or link-local IPv4 subnet")
+        return value
+
+
 class MeshSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -67,11 +110,19 @@ class MeshSettings(BaseModel):
     probe_interval_seconds: int = Field(default=0, strict=True, ge=0, le=3600)
     route_selection: Literal["configured", "quality"] = "configured"
     paths: tuple[Route, ...] = Field(min_length=1, max_length=32)
-    peers: dict[Node, Neighbor] = Field(default_factory=dict, max_length=32)
-    listen: Listener | None = None
+    peers: dict[Node, Neighbor | LanPeer] = Field(default_factory=dict, max_length=32)
+    listen: Listener | LanListener | None = None
+    lan_interfaces: tuple[LanInterface, ...] = Field(default=(), max_length=4)
 
     @model_validator(mode="after")
     def _simple_paths(self):
+        discovery = isinstance(self.listen, LanListener) or any(
+            isinstance(p, LanPeer) for p in self.peers.values()
+        )
+        if discovery != bool(self.lan_interfaces):
+            raise ValueError("configure lan_interfaces only with explicit LAN discovery")
+        if len({it.name for it in self.lan_interfaces}) != len(self.lan_interfaces):
+            raise ValueError("duplicate mesh LAN interface")
         if 0 < self.probe_interval_seconds < 60:
             raise ValueError("use zero or at least 60 seconds between mesh checks")
         if self.route_selection == "quality" and not self.probe_interval_seconds:
@@ -106,6 +157,13 @@ class MeshSettings(BaseModel):
         if outgoing != self.peers.keys():
             raise ValueError("configure a peer address for each next hop and no others")
         return incoming, outgoing
+
+    def lan_peers(self, node: str) -> set[str]:
+        incoming, _ = self.neighbors(node)
+        peers = {peer for peer, addr in self.peers.items() if isinstance(addr, LanPeer)}
+        if isinstance(self.listen, LanListener):
+            peers.update(incoming)
+        return peers
 
     def routes(self, node: str) -> tuple[Route, ...]:
         """Only originating paths, by hop count then owner-specified preference."""

@@ -18,7 +18,7 @@ from acp_gateway.connectors.mesh_probes import measure_route, wss_check
 from acp_gateway.connectors.mesh_probes import probe_route as probe_route
 
 _RESULTS = {
-    "probe-unsupported": "Update this relay to support low-priority checks.",
+    "probe-unsupported": "Check relay versions. Only explicit probes can discover LAN peers.",
     "auth-required": "The WSS endpoint requested authentication. No computer login was attempted.",
     "web-ready": "The personal WebView responded.",
     "dns": "Check the DNS record for this hostname.",
@@ -115,7 +115,7 @@ def check_ingress(settings, *, as_json=False):
 
 def check_route(mesh, index: int, fingerprint: str | None):
     started = monotonic()
-    status, result, hop = asyncio.run(measure_route(mesh, index, fingerprint))
+    status, result, hop = asyncio.run(measure_route(mesh, index, fingerprint, manual=True))
     elapsed = max(1, round((monotonic() - started) * 1000))
     print_line(f"Transport check · {elapsed} ms · no agent login")
     if hop is not None:
