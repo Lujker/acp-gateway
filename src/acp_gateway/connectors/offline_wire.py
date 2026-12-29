@@ -12,7 +12,11 @@ import struct
 from acp_gateway.connectors.offline_storage import checked_counts
 
 # Indices are wire values in version 1. Never reorder.
-_OPS = ("show", "run", "cancel")
+_OPS = {"show": 0, "run": 1, "cancel": 2, "agent-show": 16, "agent-run": 17, "agent-cancel": 18}
+_NAMES = {v: k for k, v in _OPS.items()}
+# A value outside the report counter range keeps the payload types disjoint.
+_AGENT_MARK = 0xFFFF0001
+_ENDPOINTS = (None, "reachable", "auth-required", "incompatible", "unavailable")
 _STATES = ("prepared", "queued", "succeeded", "failed", "cancelled", "expired", "unknown")
 _COUNTERS = ("passed", "failed", "skipped")
 _REQUEST = struct.Struct("!16s16sB")
@@ -25,31 +29,60 @@ _INVALID = "invalid offline task exchange"
 def request(challenge: bytes, command: str, task_id: str) -> bytes:
     if len(challenge) != 16 or command not in _OPS or not re.fullmatch("[0-9a-f]{32}", task_id):
         raise ValueError(_INVALID)
-    return _REQUEST.pack(challenge, bytes.fromhex(task_id), _OPS.index(command))
+    return _REQUEST.pack(challenge, bytes.fromhex(task_id), _OPS[command])
 
 
 def parse(challenge, packet):
     if len(packet) != REQUEST_SIZE:
         raise ValueError(_INVALID)
     nonce, job, op = _REQUEST.unpack(packet)
-    if nonce != challenge or op >= len(_OPS):
+    if nonce != challenge or op not in _NAMES:
         raise ValueError(_INVALID)
-    return _OPS[op], job.hex()
+    return _NAMES[op], job.hex()
+
+
+def _endpoint(state, index):
+    if (
+        index >= len(_ENDPOINTS)
+        or state == "queued"
+        or (state == "succeeded") != (index == 1)
+        or (state == "failed") != (index >= 2)
+    ):
+        raise ValueError(_INVALID)
+    if index:
+        return {"endpoint": _ENDPOINTS[index], "model": "unverified"}
+    return None
+
+
+def _fields(packet, task):
+    if packet[-1] not in _NAMES:
+        raise ValueError(_INVALID)
+    if packet[-1] < 16:
+        if task["action"] != "test-report":
+            raise ValueError(_INVALID)
+        values = task.get("result", {})
+        return tuple(values.get(key, 0) for key in _COUNTERS)
+    if task["action"] != "agent-check":
+        raise ValueError(_INVALID)
+    result = task.get("result")
+    index = _ENDPOINTS.index(result["endpoint"]) if result is not None else 0
+    if result != _endpoint(task["state"], index):
+        raise ValueError(_INVALID)
+    return _AGENT_MARK, index, 0
 
 
 def response(packet, task):
     if len(packet) != REQUEST_SIZE or packet[16:32].hex() != task["task_id"]:
         raise ValueError(_INVALID)
-    values = task.get("result", {})
     try:
         return packet + _RESULT.pack(
             _STATES.index(task["state"]),
             task["created_at"],
             task["expires_at"],
             task["updated_at"],
-            *(values.get(key, 0) for key in _COUNTERS),
+            *_fields(packet, task),
         )
-    except (ValueError, struct.error):
+    except (ValueError, KeyError, TypeError, struct.error):
         raise ValueError(_INVALID) from None
 
 
@@ -58,7 +91,8 @@ def unpack(packet, reply, computer):
         raise ValueError(_INVALID)
     code, start, end, changed, *values = _RESULT.unpack_from(reply, REQUEST_SIZE)
     if (
-        code >= len(_STATES)
+        packet[-1] not in _NAMES
+        or code >= len(_STATES)
         or not 0 < start < end < 253402300800
         or end - start > 900
         or not start <= changed < 253402300800
@@ -74,7 +108,14 @@ def unpack(packet, reply, computer):
         "expires_at": end,
         "updated_at": changed,
     }
-    if state == "succeeded":
+    if packet[-1] >= 16:
+        marker, index, reserved = values
+        if marker != _AGENT_MARK or reserved:
+            raise ValueError(_INVALID)
+        task["action"] = "agent-check"
+        if observation := _endpoint(state, index):
+            task["result"] = observation
+    elif state == "succeeded":
         task["result"] = checked_counts(list(zip(_COUNTERS, values, strict=True)))
     elif any(values):
         raise ValueError(_INVALID)

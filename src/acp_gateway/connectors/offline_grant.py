@@ -1,4 +1,4 @@
-"""One foreground permission on the computer that owns a prepared report.
+"""One foreground permission on the computer that owns a prepared task.
 
 There is deliberately no resume from disk. A random generation only invalidates
 older processes. It cannot grant access, and is never handed to a peer.
@@ -38,7 +38,7 @@ def _replace(db):
     return marker
 
 
-def _current(db, contact, task_id):
+def _current(db, contact, task_id, *, agent=False):
     policy = db.execute("SELECT * FROM policy WHERE id=1").fetchone()
     if not policy or policy["owner"] != contact.owner:
         raise ValueError("offline permission missing or changed")
@@ -47,7 +47,12 @@ def _current(db, contact, task_id):
     offline._advance(db, t)
     if t >= policy["expires"]:
         raise ValueError("offline permission expired")
-    row = offline._load(db, contact.owner, task_id)
+    if agent:
+        from acp_gateway.connectors import offline_agent
+
+        row = offline_agent.load(db, contact.owner, task_id)
+    else:
+        row = offline._load(db, contact.owner, task_id)
     return row, t, policy["expires"]
 
 
@@ -79,7 +84,16 @@ class Grant:
 
     @classmethod
     def issue(
-        cls, cfg, contact, task_id, *, fingerprint, ttl=180, allow_run=False, allow_cancel=False
+        cls,
+        cfg,
+        contact,
+        task_id,
+        *,
+        fingerprint,
+        ttl=180,
+        allow_run=False,
+        allow_cancel=False,
+        agent=False,
     ):
         offline._option("show", task_id, None)
         if (
@@ -91,7 +105,7 @@ class Grant:
             raise ValueError("confirm the exact fingerprint of your other device")
         if type(ttl) is not int or not 1 <= ttl <= 600:
             raise ValueError("share lifetime must be between 1 and 600 seconds")
-        if type(allow_run) is not bool or type(allow_cancel) is not bool:
+        if not all(type(flag) is bool for flag in (allow_run, allow_cancel, agent)):
             raise ValueError("expected explicit offline permissions")
         rights = {"show"}
         if allow_run:
@@ -99,9 +113,15 @@ class Grant:
         if allow_cancel:
             rights.add("cancel")
         with journal(cfg.settings.resolved_data_dir()) as (db, _):
-            row, t, expires = _current(db, contact, task_id)
+            row, t, expires = _current(db, contact, task_id, agent=agent)
             started = monotonic()
-            offline._confirm(cfg, row, None)
+            if agent:
+                from acp_gateway.connectors import offline_agent
+
+                offline_agent.confirm(cfg, row)
+                rights = {"agent-" + op for op in rights}
+            else:
+                offline._confirm(cfg, row, None)
             if allow_run and row["state"] != "prepared":
                 raise ValueError("only a prepared task may be shared for execution")
             if not contact.pair.current():
@@ -173,6 +193,18 @@ class Grant:
                 raise ValueError("offline request no longer current")
 
         verify()
+        if command.startswith("agent-"):
+            from acp_gateway.connectors import offline_agent
+
+            return offline_agent.perform(
+                self.cfg,
+                (self.contact.computer, self.contact.owner),
+                command.removeprefix("agent-"),
+                task_id,
+                grant=self,
+                verify=verify,
+                enqueue=enqueue,
+            )
         with journal(self.cfg.settings.resolved_data_dir()) as (db, directory):
             self._check_generation(db)
             row, t, expiry = _current(db, self.contact, task_id)

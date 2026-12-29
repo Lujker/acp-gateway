@@ -556,3 +556,58 @@ def test_existing_empty_directory_is_not_treated_as_a_fresh_store(local, tmp_pat
     with pytest.raises(ValueError):
         op("enable")
     assert not list(root.iterdir())
+
+
+def test_report_crash_after_observed_time_does_not_restore_another_task(local, monkeypatch):
+    from acp_gateway.connectors import offline
+
+    _cfg, op, _clock = local
+    op("enable")
+    first = op("prepare", ttl=15)["task_id"]
+    other = op("prepare", ttl=1)["task_id"]
+    times = iter([START, START + 1, START + 1, START])
+
+    def stop(*args):
+        raise SystemExit
+
+    monkeypatch.setattr(offline, "now", lambda: next(times, START + 1))
+    monkeypatch.setattr(offline, "read_report", stop)
+    with pytest.raises(SystemExit):
+        op("run", first)
+    with pytest.raises(ValueError, match="clock"):
+        op("show", other)
+    assert op("show", other)["state"] == "expired"
+    assert op("show", first)["state"] == "unknown"
+
+
+@pytest.mark.parametrize("event", ["deadline", "permission"])
+def test_report_rechecks_at_a_clock_checkpoint(local, monkeypatch, event):
+    from acp_gateway.connectors import offline
+
+    cfg, op, clock = local
+    op("enable")
+    job = op("prepare", ttl=2)["task_id"]
+    advance = offline._advance
+    changes = []
+
+    def after(db, t):
+        advance(db, t)
+        changes.append(t)
+        if t == START:
+            clock[0] = START + 1
+        elif t == START + 1:
+            if event == "permission":
+                (cfg.config_path.parent / "computer.key").write_text(
+                    "acpc_" + "A" * 43, encoding="ascii"
+                )
+            else:
+                clock[0] = START + 2
+
+    monkeypatch.setattr(offline, "_advance", after)
+    monkeypatch.setattr(offline, "read_report", lambda *_: pytest.fail("late or unauthorized read"))
+    if event == "deadline":
+        assert op("run", job)["state"] == "expired"
+    else:
+        with pytest.raises(ValueError):
+            op("run", job)
+    assert changes[:2] == [START, START + 1]

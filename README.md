@@ -138,6 +138,8 @@ A second option [finds an approved relay after its IP changes](docs/setup/mesh-l
 on the same LAN. If the dispatcher itself goes down, you can
 [share one prepared report with your other PC](docs/setup/offline-share.md)
 during a timed session. Only read access is granted by default.
+You can [check a specific Goose or Hermes endpoint](docs/setup/offline-agent.md)
+from your other PC without starting a conversation or calling a model.
 You can also [select one outcome for delivery](docs/setup/offline-delivery.md)
 when the secure connection returns.
 

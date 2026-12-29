@@ -100,7 +100,10 @@ def test_never_infer_authority_from_an_abbreviated_flag(capsys):
         assert name in capsys.readouterr().err
 
 
-def test_cancel_before_enqueue_cannot_publish_after_lease_release():
+@pytest.mark.parametrize(
+    ("action", "command"), [("test-report", "show"), ("agent-check", "agent-show")]
+)
+def test_cancel_before_enqueue_cannot_publish_after_lease_release(action, command):
     from acp_gateway.connectors import offline_wire
     from acp_gateway.connectors.offline_share import _enqueue
 
@@ -110,8 +113,10 @@ def test_cancel_before_enqueue_cannot_publish_after_lease_release():
     writer = SimpleNamespace(write=buffered.append)
     loop = SimpleNamespace(call_soon_threadsafe=delayed.append)
     job = "01" * 16
-    result = dict(task_id=job, created_at=1, expires_at=100, updated_at=2, state="failed")
-    request = offline_wire.request(b"X" * 16, "show", job)
+    result = dict(
+        task_id=job, action=action, created_at=1, expires_at=100, updated_at=2, state="cancelled"
+    )
+    request = offline_wire.request(b"X" * 16, command, job)
     with pytest.raises(TimeoutError):
         _enqueue(loop, grant, writer, request, 0, result)
     assert len(delayed) == 1

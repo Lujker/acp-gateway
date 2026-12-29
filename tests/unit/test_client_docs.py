@@ -204,3 +204,78 @@ def test_offline_delivery_examples_match_the_wire_and_both_cli_roles(suffix):
         assert term in guide
     for target in re.findall(r"\]\(([^)]+)\)", guide):
         assert (file.parent / target).is_file()
+
+
+@pytest.mark.parametrize("suffix", ["", ".ru"])
+def test_offline_agent_guides_bind_one_profile_and_one_operation(suffix, tmp_path):
+    from acp_gateway.connectors import offline_wire
+    from acp_gateway.connectors.offline_contact import interfaces
+
+    file = ROOT / "docs" / "setup" / f"offline-agent{suffix}.md"
+    guide = file.read_text(encoding="utf-8")
+    en = (file.parent / "offline-agent.md").read_text(encoding="utf-8")
+    examples = re.findall(r"\x60{3}yaml\n(.*?)\x60{3}", guide, re.S)
+    assert examples == re.findall(r"\x60{3}yaml\n(.*?)\x60{3}", en, re.S)
+    connector, goose, hermes = [yaml.safe_load(text) for text in examples]
+    pin = goose["agents"][0].pop("tls_fingerprint")
+    assert pin == "GOOSE_CERT_SHA256"
+    goose["agents"][0]["tls_fingerprint"] = "4B" * 32
+    settings = hermes["agents"][0]["hermes"]
+    assert settings["lock_dir"].startswith("/home/")
+    settings["lock_dir"] = str(tmp_path)
+    for record in (goose, hermes):
+        cfg = Settings.model_validate(connector | record)
+        assert cfg.connector.offline_agent_checks == (cfg.agents[0].alias,) == ("lab",)
+        assert cfg.agents[0].kind in ("goose", "hermes")
+    commands = re.findall(r"^acpgw (.+)$", guide, re.M)
+    assert commands == re.findall(r"^acpgw (.+)$", en, re.M)
+    parser = _build_parser()
+    args = [parser.parse_args(shlex.split(line)) for line in commands]
+    agent = [x for x in args if getattr(x, "offline_action", None) == "agent"]
+    assert [a.agent_action for a in agent] == [
+        "prepare",
+        "run",
+        "show",
+        "list",
+        "share",
+        "remote",
+        "prepare",
+        "share",
+        "remote",
+        "remote",
+        "cancel",
+    ]
+    assert [(a.alias, a.ttl) for a in agent if a.agent_action == "prepare"] == [
+        ("lab", 300),
+        ("lab", 120),
+    ]
+    assert [(a.allow_run, a.allow_cancel) for a in agent if a.agent_action == "share"] == [
+        (False, False),
+        (True, True),
+    ]
+    for cmd in agent:
+        if cmd.agent_action in {"share", "remote"}:
+            assert cmd.task_id == "CHECK_ID" and cmd.port == 8769
+            assert str(interfaces(cmd.link)[0].network) == "192.168.10.0/24"
+        if cmd.agent_action == "share":
+            assert cmd.fingerprint == "HOME_PIN" and cmd.peer == "home"
+    remote = [a for a in agent if a.agent_action == "remote"]
+    assert [a.operation for a in remote] == ["show", "run", "cancel"]
+    (sample,) = re.findall(r"\x60{3}json\n(.*?)\x60{3}", guide, re.S)
+    task = json.loads(sample)
+    assert task["result"]["model"] == "unverified"
+    request = offline_wire.request(b"T" * 16, "agent-run", task["task_id"])
+    reply = offline_wire.response(request, task)
+    assert offline_wire.unpack(request, reply, remote[1].peer) == task
+    for term in (
+        "unknown",
+        "auth-required",
+        "reachable",
+        "unavailable",
+        "incompatible",
+        "128",
+        "900",
+    ):
+        assert term in guide
+    for target in re.findall(r"\]\(([^)]+)\)", guide):
+        assert (file.parent / target).is_file()

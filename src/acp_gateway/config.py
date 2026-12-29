@@ -102,6 +102,7 @@ class ConnectorSettings(_Section):
     mesh: MeshSettings | None = None
     result_recovery: bool = False
     offline_worker: bool = Field(default=False, strict=True)
+    offline_agent_checks: tuple[str, ...] = Field(default=(), max_length=16)
     publish_offline_results: bool = Field(default=False, strict=True)
     accept_offline_results: bool = Field(default=False, strict=True)
     enabled: bool = False
@@ -114,6 +115,15 @@ class ConnectorSettings(_Section):
     aliases: dict[str, str] = Field(default_factory=dict)
     tls_cert: Path | None = None
     tls_key: Path | None = None
+
+    @field_validator("offline_agent_checks")
+    @classmethod
+    def _check_profiles(cls, value):
+        if len(set(value)) != len(value) or any(
+            not re.fullmatch("[a-z][a-z0-9_]{0,31}", alias) for alias in value
+        ):
+            raise ValueError("offline_agent_checks needs unique local agent aliases")
+        return value
 
     @field_validator("aliases")
     @classmethod
@@ -639,6 +649,7 @@ class Settings(BaseSettings):
                 or self.connector.remote_profiles
                 or self.connector.result_recovery
                 or self.connector.offline_worker
+                or self.connector.offline_agent_checks
                 or self.connector.publish_offline_results
                 or self.connector.accept_offline_results
                 or self.connector.enabled

@@ -14,6 +14,7 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
+from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
@@ -69,6 +70,20 @@ def _acceptable(message: Any) -> bool:
     return isinstance(message.get("error"), dict | None)
 
 
+def pinned_client(expected: str, message: str):
+    class PinnedClient(ClientConnection):
+        async def handshake(self, *args, **kwargs):
+            # A pinned certificate may itself be a CA. Check the precise leaf on
+            # this socket before any HTTP header can disclose a credential.
+            peer = self.transport.get_extra_info("ssl_object")
+            der = peer.getpeercert(binary_form=True) if peer else None
+            if not der or fingerprint_of(der) != expected:
+                raise TLSFingerprintMismatch(message)
+            await super().handshake(*args, **kwargs)
+
+    return PinnedClient
+
+
 class _NoRedirectConnect(ws_connect):
     """Credentials and the TLS pin belong only to the configured endpoint."""
 
@@ -97,6 +112,13 @@ class PinnedWebSocketTransport:
             connection = await _NoRedirectConnect(
                 url,
                 additional_headers=headers,
+                create_connection=(
+                    pinned_client(
+                        pin.fingerprint, "TLS fingerprint changed between probe and connect"
+                    )
+                    if pin is not None
+                    else None
+                ),
                 ssl=pin.context if pin else None,
                 max_size=max_message_bytes,
                 open_timeout=open_timeout,

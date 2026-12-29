@@ -19,14 +19,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.server import serve
 from websockets.datastructures import MultipleValuesError
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
 from acp_gateway.agents.errors import AgentError, AgentUnavailable, TLSFingerprintMismatch
-from acp_gateway.agents.tls import fingerprint_of, pin_certificate
-from acp_gateway.agents.transport import _NoRedirectConnect
+from acp_gateway.agents.tls import pin_certificate
+from acp_gateway.agents.transport import _NoRedirectConnect, pinned_client
 from acp_gateway.connectors.addresses import mesh_endpoint
 from acp_gateway.connectors.mesh import MeshNetwork, MeshRefused
 from acp_gateway.connectors.mesh_health import ReceivedHealth, monitor
@@ -694,20 +693,6 @@ def normalize_pin(value: str) -> str:
     return ":".join(hex_digits[i : i + 2] for i in range(0, 64, 2))
 
 
-def _pinned_client(expected: str):
-    class PinnedClient(ClientConnection):
-        async def handshake(self, *args, **kwargs):
-            # A pinned certificate may itself be a CA. Check the precise leaf on
-            # this socket before sending the Authorization header, not just HELLO.
-            peer = self.transport.get_extra_info("ssl_object")
-            der = peer.getpeercert(binary_form=True) if peer else None
-            if not der or fingerprint_of(der) != expected:
-                raise TLSFingerprintMismatch("dispatcher changed its TLS certificate")
-            await super().handshake(*args, **kwargs)
-
-    return PinnedClient
-
-
 @dataclass(frozen=True)
 class _RelayDial:
     mesh: MeshNetwork
@@ -751,7 +736,9 @@ async def _transport_options(parts, fingerprint, _dial):
         options["sock"] = await _dial.stack.enter_async_context(_dial.socket())
         options["server_hostname"] = parts.hostname
     if pin:
-        options["create_connection"] = _pinned_client(pin.fingerprint)
+        options["create_connection"] = pinned_client(
+            pin.fingerprint, "dispatcher changed its TLS certificate"
+        )
     return {"ssl": tls, **options}
 
 

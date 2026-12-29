@@ -1,6 +1,6 @@
 # Read one result from a second PC while the dispatcher is down
 
-[По-русски](offline-share.ru.md) · [Local task](offline.md) · [Pair setup](mesh-lan.md)
+[По-русски](offline-share.ru.md) · [Local task](offline.md) · [Pair setup](mesh-lan.md) · [Check one agent](offline-agent.md)
 
 **Development branch `feature/dynamic-mesh` for Windows and Linux.**
 Your tests finished on `mini` without internet access. You are nearby with

@@ -92,6 +92,23 @@ def _advance(db, t):
     db.commit()
 
 
+def _at_start(db, previous, deadline, confirm):
+    # A slow check may cross a UTC second. Persist that observation so a
+    # crash can't unexpire other work. After each write we must recheck the
+    # credentials and deadline before any effect. Bound stalls and clock jumps.
+    for _ in range(5):
+        target = confirm()
+        started = now()
+        _check_clock(started, previous)
+        if started == previous:
+            return started, target
+        _advance(db, started)
+        if started >= deadline:
+            return started, None
+        previous = started
+    raise ValueError("could not confirm offline access in time, check the original ID")
+
+
 def _summary(row, computer):
     record = {
         "computer": computer,
@@ -154,11 +171,13 @@ def _run(cfg, db, directory, row, t, stopping=None, *, verify=None):
     if admitted.rowcount != 1:
         raise ValueError("cannot reserve offline task")
     db.commit()
-    _confirm(cfg, row, stopping)
-    if verify is not None:
-        verify()
-    started = now()
-    _check_clock(started, t)
+
+    def confirm():
+        _confirm(cfg, row, stopping)
+        if verify is not None:
+            verify()
+
+    started, _ = _at_start(db, t, row["deadline"], confirm)
     if started >= row["deadline"]:
         state, values = "expired", {}
     else:

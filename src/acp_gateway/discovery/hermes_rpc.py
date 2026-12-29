@@ -167,6 +167,8 @@ class HermesRpcClient:
         async with self._send_lock:
             try:
                 await asyncio.wait_for(self._socket.send(data), self.timeout)
+            except TimeoutError:
+                raise
             except Exception:
                 raise HermesDiscoveryError("Hermes RPC delivery failed") from None
 
@@ -186,7 +188,9 @@ class HermesRpcClient:
             return await asyncio.wait_for(future, self.timeout)
         except TimeoutError:
             # A timed out mutation may have executed. The caller must not replay.
-            raise HermesDiscoveryError("Hermes RPC timed out; outcome may be unknown") from None
+            raise HermesDiscoveryError(
+                "Hermes RPC timed out; outcome may be unknown", status="offline"
+            ) from None
         finally:
             self._pending.pop(rid, None)
             if not future.done():

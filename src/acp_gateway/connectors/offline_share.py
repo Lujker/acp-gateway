@@ -1,4 +1,4 @@
-"""One foreground, one-hop local report session. No relay or dispatcher fallback."""
+"""One foreground, one-hop local task session. No relay or dispatcher fallback."""
 
 from __future__ import annotations
 
@@ -79,7 +79,12 @@ async def exchange(contact: Contact, links, port, command, task_id):
             peer = contact.identify(writer)
             return offline_wire.unpack(packet, reply, peer)
     except (OSError, ValueError, asyncio.IncompleteReadError):
-        raise ValueError(_RECHECK) from None
+        message = (
+            _RECHECK.replace("offline remote", "offline agent remote")
+            if command.startswith("agent-")
+            else _RECHECK
+        )
+        raise ValueError(message) from None
 
 
 class _Acceptor:

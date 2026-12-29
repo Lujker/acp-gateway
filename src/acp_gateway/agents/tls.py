@@ -1,9 +1,9 @@
 """TLS certificate pinning for agents with self-signed certificates (goose serve --tls).
 
 The certificate is first read without trusting it and without sending any
-credentials, then compared with the pin. The real connection uses an SSL
-context that trusts only that exact certificate, so the agent secret is sent
-only inside a handshake that already verified the pin.
+credentials, then compared with the pin. The real connection limits TLS trust to
+the probe certificate and verifies the exact leaf on the connected socket
+before the WebSocket handshake can transmit any agent secret.
 """
 
 from __future__ import annotations

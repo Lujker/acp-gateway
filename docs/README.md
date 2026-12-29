@@ -25,6 +25,7 @@ Historical documents are not current installation instructions.
 | Find a pinned neighbor after its local IP changes on the dynamic mesh branch | [LAN discovery](setup/mesh-lan.md), [по-русски](setup/mesh-lan.ru.md) |
 | Save test counters on a disconnected PC on the dynamic mesh branch | [One local task](setup/offline.md), [по-русски](setup/offline.ru.md) |
 | Use two computers without a dispatcher on the dynamic mesh branch | [One shared report](setup/offline-share.md), [по-русски](setup/offline-share.ru.md) |
+| Check a selected Goose or Hermes endpoint on your other PC | [One agent check](setup/offline-agent.md), [по-русски](setup/offline-agent.ru.md) |
 | Deliver one selected outcome when WSS returns | [Offline delivery](setup/offline-delivery.md), [по-русски](setup/offline-delivery.ru.md) |
 | Prepare for a local process crash or roll back schema 17 | [Dispatcher standby](setup/standby.md), [по-русски](setup/standby.ru.md) |
 | Browse tasks, grant local readers and use domain names | [Personal inbox](setup/client-hub.md), [по-русски](setup/client-hub.ru.md), [OpenAPI](client-v1.openapi.json) |

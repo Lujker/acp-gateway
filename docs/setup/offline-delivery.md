@@ -1,6 +1,6 @@
 # Deliver one offline test report to the dispatcher
 
-[По-русски](offline-delivery.ru.md) · [Prepare a report](offline.md) · [Two PCs without the server](offline-share.md)
+[По-русски](offline-delivery.ru.md) · [Prepare a report](offline.md) · [Two PCs without the server](offline-share.md) · [Local agent checks](offline-agent.md)
 
 **Dynamic mesh development branch.** Your home PC finished its tests while
 the dispatcher was offline. You select one result. In the morning the

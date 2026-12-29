@@ -415,3 +415,127 @@ def test_enrollment_and_preconfirmed_local_mesh_name_are_distinct(pcs, tmp_path)
         assert contact.computer == "pc01"
         assert contact.owner != pcs.source.owner
         assert contact.pin == pcs.source.pin and contact.pair.local == pcs.source.pair.local
+
+
+async def test_offline_agent_check_survives_lost_reply_and_address_change(
+    pcs, island, monkeypatch, capsys, tmp_path
+):
+    """Live loopback on both legs with one synthetic agent. No server or model."""
+    from acp_gateway.connectors import offline_agent, offline_wire
+    from acp_gateway.connectors.offline_share import share
+    from fakes.certs import fingerprint, make_cert
+    from fakes.fake_goose import FakeGooseServer
+    from fakes.offline_agent import ALIAS, BACKEND, setup
+
+    original = pcs.mini.config_path.read_bytes()
+    cert, key = make_cert(tmp_path)
+    saved = offline_wire.response
+
+    def drop(packet, result):
+        if result["state"] == "succeeded":
+            raise ConnectionResetError
+        return saved(packet, result)
+
+    try:
+        with FakeGooseServer(BACKEND, certfile=cert, keyfile=key) as server:
+            cfg = setup(
+                pcs.root / "mini", url=server.url("wss"), pin=fingerprint(cert), base=pcs.mini
+            )
+            offline.execute(cfg, "enable")
+            task = offline_agent.execute(cfg, "prepare", alias=ALIAS)["task_id"]
+            grant = Grant.issue(
+                cfg, pcs.target, task, fingerprint=pcs.pin, agent=True, allow_run=True
+            )
+            async with task_port() as port, share(grant, pcs.local, port):
+                assert (await remote(pcs, port, "agent-show", task))["state"] == "prepared"
+                with pytest.raises(ValueError, match="verified"):
+                    await remote(pcs, port, "run", task)
+                monkeypatch.setattr(offline_wire, "response", drop)
+                with pytest.raises(ValueError, match="verified"):
+                    await remote(pcs, port, "agent-run", task)
+                assert server.log == ["initialize"]
+                monkeypatch.setattr(offline_wire, "response", saved)
+                island.client = "127.0.0.4"
+                old = island.servers[0]
+                island.responder = "127.0.0.3"
+                async with asyncio.timeout(4):
+                    while old.fileno() >= 0 or len(island.servers) < 2:
+                        await asyncio.sleep(0.02)
+                args = [
+                    "--config",
+                    str(pcs.home.config_path),
+                    "offline",
+                    "agent",
+                    "remote",
+                    "mini",
+                    "show",
+                    task,
+                    "--link",
+                    "home",
+                    NETWORK,
+                    "--port",
+                    str(port),
+                    "--json",
+                ]
+                capsys.readouterr()
+                assert await asyncio.to_thread(main, args) == 0
+                out, err = capsys.readouterr()
+                result = json.loads(out)
+                assert not err and result["state"] == "succeeded"
+                assert result["result"] == {"endpoint": "reachable", "model": "unverified"}
+                assert "agent" not in result
+                assert all(x not in out for x in (BACKEND, "127.0.0.1", ALIAS, fingerprint(cert)))
+                assert await remote(pcs, port, "agent-run", task) == result
+                assert not server.sessions and server.log == ["initialize"]
+    finally:
+        pcs.mini.config_path.write_bytes(original)
+
+
+async def test_agent_share_cli_is_read_only_until_explicitly_granted(pcs, island, capsys):
+    from acp_gateway.connectors import offline_agent
+    from fakes.offline_agent import ALIAS, setup
+
+    original = pcs.mini.config_path.read_bytes()
+    cfg = setup(pcs.root / "mini", base=pcs.mini)
+    try:
+        offline.execute(cfg, "enable")
+        task = offline_agent.execute(cfg, "prepare", alias=ALIAS)["task_id"]
+        async with task_port() as port:
+            argv = [
+                "--config",
+                str(cfg.config_path),
+                "--env-file",
+                str(cfg.env_file),
+                "offline",
+                "agent",
+                "share",
+                task,
+                "--with",
+                "home",
+                "--link",
+                "mini",
+                NETWORK,
+                "--fingerprint",
+                pcs.pin,
+                "--port",
+                str(port),
+                "--ttl",
+                "30",
+            ]
+            server = asyncio.create_task(asyncio.to_thread(main, argv))
+            try:
+                async with asyncio.timeout(14):
+                    while not island.servers and not server.done():
+                        await asyncio.sleep(0.05)
+                assert island.servers and not server.done()
+                assert (await remote(pcs, port, "agent-show", task))["state"] == "prepared"
+                with pytest.raises(ValueError, match="verified"):
+                    await remote(pcs, port, "agent-run", task)
+            finally:
+                await asyncio.to_thread(offline.execute, cfg, "disable")
+            assert await asyncio.wait_for(server, 10) == 0
+            out, err = capsys.readouterr()
+            assert "Allowed: show." in out and "agent check" in out and not err
+            assert "Test report only" not in out
+    finally:
+        pcs.mini.config_path.write_bytes(original)

@@ -11,6 +11,8 @@ is sent to the dispatcher or to peers by the commands on this page.
 For a short, explicit session on a private LAN, see
 [share one task with your other PC](offline-share.md).
 You can separately [select a result for the dispatcher](offline-delivery.md).
+The same local grant allows an [agent check](offline-agent.md) if you
+explicitly list the profile in `connector.offline_agent_checks`.
 
 ## Try it once
 

@@ -232,3 +232,29 @@ async def test_invalid_response_is_an_agent_error(tmp_path):
             assert client.connected  # a bad answer is not a broken connection
         finally:
             await client.close()
+
+
+async def test_exact_agent_pin_precedes_any_websocket_headers(tmp_path):
+    import ssl
+    from pathlib import Path
+
+    from acp_gateway.agents.errors import TLSFingerprintMismatch
+    from acp_gateway.agents.tls import TlsPin, pinned_context
+    from fakes.certs import make_cert
+
+    cert, key = make_cert(tmp_path)
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(cert, key)
+    # Model a chain accepted by TLS but a leaf different from the one
+    # expected by the probe. No real credentials or external endpoint.
+    trust = pinned_context(ssl.PEM_cert_to_DER_cert(Path(cert).read_text(encoding="ascii")))
+    pin = TlsPin("AA:" * 31 + "AA", trust, "config")
+    agent = FakeAgent()
+    async with serve(agent.handler, "127.0.0.1", 0, ssl=server) as ws:
+        port = ws.sockets[0].getsockname()[1]
+        with pytest.raises(TLSFingerprintMismatch):
+            await PinnedWebSocketTransport.connect(
+                f"wss://127.0.0.1:{port}/acp", headers={"X-Secret-Key": "test-only"}, pin=pin
+            )
+    assert not agent.headers
+    assert not agent.connections

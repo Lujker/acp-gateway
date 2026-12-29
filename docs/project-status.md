@@ -15,6 +15,11 @@ read and cancelling it are separate opt-ins. The owner checks both devices
 and their fingerprints. No shell, model call, dispatcher history sync or
 third-party forwarding is available in this mode.
 
+A separate [agent check](setup/offline-agent.md) can ask an already
+running Goose or Hermes endpoint on the original PC for a protocol response.
+The grant covers one locally selected profile and check ID. The other
+computer only sees the status. Model access remains unverified.
+
 [Optional delivery](setup/offline-delivery.md) lets the PC owner select one
 terminal outcome for the dispatcher over WSS. The receiving listener must
 also use TLS, including behind a reverse proxy. The dispatcher confirms

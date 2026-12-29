@@ -9,13 +9,13 @@ from acp_gateway.cli.console import print_line
 def add_commands(commands):
     app = commands.add_parser(
         "offline",
-        help="authorize and read a local test summary on this PC",
-        description="Local by default. Only share and remote use an explicitly selected LAN.",
+        help="manage a local test report or check a selected agent",
+        description="Local by default. Direct sharing and dispatcher delivery are separate.",
     )
     sub = app.add_subparsers(dest="offline_action", metavar="ACTION", required=True)
     for name, description in (
         ("status", "show permission, expiry and the fixed input location"),
-        ("enable", "enable reading test counters on this PC for a limited time"),
+        ("enable", "enable local reports and any configured agent checks for a limited time"),
         ("prepare", "reserve an ID for one test report, without reading it"),
         ("queue", "submit a prepared ID to this connector's offline worker"),
         ("run", "run a prepared ID or return its recorded outcome"),
@@ -37,20 +37,43 @@ def add_commands(commands):
             info = "default 3600, maximum 86400" if name == "enable" else "default and maximum 900"
             opt.add_argument("--ttl", type=int, help=f"lifetime in seconds ({info})")
         opt.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    _add_contact(sub, agent=False)
+    agent = sub.add_parser("agent", help="check one selected local agent without a model call")
+    checks = agent.add_subparsers(dest="agent_action", metavar="ACTION", required=True)
+    for action, help_text in (
+        ("prepare", "reserve an ID for one permitted agent check"),
+        ("list", "list this enrollment's agent checks"),
+        ("show", "read an existing check"),
+        ("run", "check the selected endpoint once, or return the saved outcome"),
+        ("cancel", "cancel a check before it starts"),
+    ):
+        opt = checks.add_parser(action, allow_abbrev=False, help=help_text, description=help_text)
+        if action == "prepare":
+            opt.add_argument("alias", help="one alias in connector.offline_agent_checks")
+            opt.add_argument("--ttl", type=int, help="start within 1-900 seconds (default 120)")
+        elif action != "list":
+            opt.add_argument("task_id", help="ID printed by offline agent prepare")
+        opt.add_argument("--json", action="store_true", help="print machine-readable JSON")
+    _add_contact(checks, agent=True)
+
+
+def _add_contact(sub, *, agent):
+    kind = "agent check" if agent else "test report"
+    prepare = "offline agent prepare" if agent else "offline prepare"
     local = sub.add_parser(
         "share",
         allow_abbrev=False,
-        help="temporarily share one prepared report with your other pinned computer",
+        help=f"temporarily share one {kind} with your other pinned computer",
         description="Foreground only. Read-only by default. No model or shell.",
     )
-    local.add_argument("task_id", help="ID printed on this computer by offline prepare")
+    local.add_argument("task_id", help=f"ID printed on this computer by {prepare}")
     local.add_argument("--with", dest="peer", required=True, help="your other enrolled computer ID")
     local.add_argument("--fingerprint", required=True, help="verify its SHA-256 out of band")
     local.add_argument(
         "--ttl", type=int, default=180, help="share lifetime, 1 to 600 seconds (default 180)"
     )
     local.add_argument(
-        "--allow-run", action="store_true", help="also allow reading the fixed test report once"
+        "--allow-run", action="store_true", help=f"also allow running the selected {kind} once"
     )
     local.add_argument(
         "--allow-cancel", action="store_true", help="also allow cancelling before start"
@@ -85,6 +108,20 @@ def _stamp(t):
 
 def _print_task(task, *, remote=False):
     state = task["state"]
+    if task["action"] == "agent-check":
+        label = f"  {task['agent']}" if "agent" in task else ""
+        print_line(f"{task['task_id']}  {task['computer']}  agent-check{label}  {state}")
+        if state == "prepared":
+            print_line(f"Start before {_stamp(task['expires_at'])}.")
+            if not remote:
+                print_line(
+                    f"To check the endpoint once, use acpgw offline agent run {task['task_id']}"
+                )
+        elif state == "unknown":
+            print_line("Outcome unknown. This ID cannot run again.")
+        elif outcome := task.get("result"):
+            print_line(f"Endpoint {outcome['endpoint']}. Model availability unverified.")
+        return
     print_line(f"{task['task_id']}  {task['computer']}  test-report  {state}")
     if state == "prepared" and remote:
         print_line(f"Prepared on the other computer. Start before {_stamp(task['expires_at'])}.")
@@ -112,10 +149,12 @@ def _contact(cfg, args):
 
     links = interfaces(args.link)
     validate_port(args.port)
-    serving = args.offline_action == "share"
+    agent = args.offline_action == "agent"
+    serving = (args.agent_action if agent else args.offline_action) == "share"
     contact = Contact.open(cfg, args.peer, server=serving)
     if not serving:
-        result = asyncio.run(exchange(contact, links, args.port, args.operation, args.task_id))
+        command = ("agent-" if agent else "") + args.operation
+        result = asyncio.run(exchange(contact, links, args.port, command, args.task_id))
         if args.json:
             print_line(json.dumps(result, sort_keys=True))
         else:
@@ -133,13 +172,15 @@ def _contact(cfg, args):
         ttl=args.ttl,
         allow_run=args.allow_run,
         allow_cancel=args.allow_cancel,
+        agent=agent,
     )
 
     async def serve():
         async with share(grant, links, args.port) as active:
-            rights = ", ".join(sorted(grant.permissions))
+            rights = ", ".join(sorted(op.removeprefix("agent-") for op in grant.permissions))
             print_line(f"Sharing {grant.task_id} with {contact.peer} until {_stamp(grant.expires)}")
-            print_line(f"Allowed: {rights}. Test report only. Models and shell unavailable.")
+            label = "One agent check only" if agent else "Test report only"
+            print_line(f"Allowed: {rights}. {label}. Models and shell unavailable.")
             print_line("Keep this window open. Press Ctrl+C to stop access.")
             await active.wait_closed()
 
@@ -151,7 +192,8 @@ def _contact(cfg, args):
 def run(cfg, args):
     from acp_gateway.connectors.offline import execute
 
-    command = args.offline_action
+    agent = args.offline_action == "agent"
+    command = args.agent_action if agent else args.offline_action
     if command in {"share", "remote"}:
         return _contact(cfg, args)
     if command in {"publish", "delivery", "stop-delivery"}:
@@ -168,9 +210,13 @@ def run(cfg, args):
             if state.endswith("unconfirmed"):
                 print_line("A copy may already have reached the dispatcher.")
         return 0
-    result = execute(
-        cfg, command, task_id=getattr(args, "task_id", None), ttl=getattr(args, "ttl", None)
-    )
+    opts = dict(task_id=getattr(args, "task_id", None), ttl=getattr(args, "ttl", None))
+    if agent:
+        from acp_gateway.connectors import offline_agent
+
+        result = offline_agent.execute(cfg, command, alias=getattr(args, "alias", None), **opts)
+    else:
+        result = execute(cfg, command, **opts)
     if args.json:
         print_line(json.dumps(result, sort_keys=True))
     elif "enabled" in result:
@@ -187,6 +233,8 @@ def run(cfg, args):
             print_line("No retained tasks match.")
     else:
         _print_task(result)
+    if agent and command == "cancel" and result["state"] != "cancelled":
+        return 2
     if command in {"queue", "run"}:
         accepted = {"queued", "succeeded"} if command == "queue" else {"succeeded"}
         return 0 if result["state"] in accepted else 2
