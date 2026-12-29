@@ -22,6 +22,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from acp_gateway.cli.client import events
 from acp_gateway.storage.db import _migrations
+from smoke_mesh import smoke_mesh
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from fakes.certs import fingerprint, make_cert
@@ -109,6 +110,7 @@ def main():
         ):
             require("usage:" in run(*command, "--help"), "missing command help")
         run("paths")
+        smoke_mesh(root, run)
         run("setup")
         config_dir = root / "config/acp-gateway"
         config = config_dir / "config.yaml"

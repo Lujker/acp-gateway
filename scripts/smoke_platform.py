@@ -19,6 +19,7 @@ from pathlib import Path
 import yaml
 
 from build_release import export_command
+from smoke_mesh import smoke_mesh
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -294,6 +295,7 @@ def smoke(wheel: Path, binary: Path | None = None):
         require((root / "data/gateway.db").is_file(), "native acceptance check failed")
         if binary:
             run([str(binary.resolve()), "--version"])
+            smoke_mesh(root, lambda *args: run([str(binary.resolve()), *args]))
             run([str(binary.resolve()), "version", "--json"])
             run([str(binary.resolve()), "setup", "--config-dir", str(root / "binary-config")])
             run(
