@@ -45,6 +45,9 @@ def check_entries(entries: Iterable[str]) -> None:
     if not required:
         raise ValueError("Source migrations missing")
     required.update(HELPERS)
+    required.update(
+        "acp_gateway/webui/" + name for name in ("app.js", "index.html", "mark.svg", "app.css")
+    )
     required.add(f"acp_gateway-{__version__}.dist-info/METADATA")
     if missing := sorted(required - names):
         raise ValueError("Executable missing required data: " + ", ".join(missing))

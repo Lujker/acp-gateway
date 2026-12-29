@@ -1,0 +1,815 @@
+"use strict";
+
+(() => {
+  // Clear the one-use fragment before any asynchronous work. It never goes to the server in a URL.
+  let ticket = /^#pair=([a-zA-Z0-9_-]{43})$/.exec(location.hash)?.[1];
+  if (location.hash || location.search) history.replaceState(null, "", "/");
+  const $ = id => document.getElementById(id);
+  const all = selector => [...document.querySelectorAll(selector)];
+  const svg = document.querySelector(".symbols").namespaceURI;
+  const mobile = matchMedia("(max-width: 775px)");
+  const messages = {
+    lang: ["Switch to Russian", "Switch to English"],
+    sections: ["Sections", "Разделы"],
+    tasks: ["Tasks", "Задачи"], nodes: ["Computers", "Компьютеры"], session: ["Device", "Устройство"],
+    new: ["New task", "Новая задача"], refresh: ["Refresh", "Обновить"],
+    all: ["All", "Все"], running: ["Running", "В работе"], attention: ["Attention", "Внимание"],
+    next: ["Older tasks", "Старые задачи"], prev: ["Newer tasks", "Свежие задачи"],
+    page: ["Page", "Страница"], filters: ["Filters", "Фильтры"], apply: ["Apply", "Применить"],
+    reset: ["Reset", "Сбросить"], agent: ["Agent", "Агент"], channel: ["Source", "Канал"],
+    close: ["Close", "Закрыть"], back: ["Go back", "Назад"], notify: ["Notifications", "Уведомления"],
+    online: ["Online", "В сети"], offline: ["Offline", "Нет связи"], disabled: ["Disabled", "Отключён"],
+    live: ["Connected", "На связи"], sync: ["Syncing", "Обновление"], saved: ["Last update", "Обновлено"],
+    allPC: ["All computers", "Все компьютеры"], until: ["Until", "До"],
+    loading: ["Loading…", "Загрузка…"], retry: ["Try again", "Повторить"],
+    enter: ["Connect this device", "Подключить устройство"],
+    instructions: ["Run the command on your dispatcher. Scan the QR code using this device, then enter the six digits in your terminal.",
+      "Выполните команду на диспетчере. Отсканируйте QR-код этим устройством и введите в терминале шесть цифр с экрана."],
+    verify: ["Check the code", "Сверьте код"],
+    verifyHint: ["Enter these digits only in the terminal where you started pairing. Check the requested access below.",
+      "Введите эти цифры только в терминале, где вы начали подключение. Проверьте права доступа ниже."],
+    handshake: ["Waiting for confirmation", "Ожидаем подтверждения"],
+    rejected: ["This invitation has expired or was already used. Create a new code on the dispatcher.",
+      "Приглашение истекло или уже использовано. Создайте новый код на диспетчере."],
+    already: ["This device is already connected. Sign out before scanning another code.",
+      "Это устройство уже подключено. Выйдите, прежде чем сканировать другой код."],
+    ended: ["Session ended", "Сеанс завершён"],
+    renew: ["Access has expired or was revoked. Pair again on the dispatcher to continue.",
+      "Срок доступа истёк или устройство отключили. Для входа заново подключите устройство на диспетчере."],
+    net: ["Cannot reach the dispatcher. Check the connection.", "Нет связи с диспетчером. Проверьте подключение."],
+    limited: ["Too many requests. Wait a minute before refreshing.", "Слишком много запросов. Повторите через минуту."],
+    forbidden: ["This device does not have permission for that action.", "Устройство не имеет прав на это действие."],
+    missing: ["The task or agent is no longer available.", "Задача или агент уже недоступны."],
+    stale: ["The action is no longer available. Check the current task.", "Действие больше недоступно. Проверьте текущее состояние задачи."],
+    invalid: ["Check the entered values.", "Проверьте введённые данные."],
+    uncertain: ["Confirmation lost. The task may have started. Check the list before sending anything else.",
+      "Подтверждение потеряно. Задача могла запуститься. Проверьте список перед новой отправкой."],
+    cursor: ["The list has changed. Showing the latest tasks.", "Список изменился. Открыты свежие задачи."],
+    empty: ["No tasks here yet", "Здесь пока нет задач"],
+    noMatches: ["No matching tasks", "По фильтрам ничего нет"],
+    noMatchesHint: ["Change your filters or refresh the list.", "Измените фильтры или обновите список."],
+    clear: ["Nothing needs attention", "Всё в порядке"],
+    clearHint: ["Requests, errors and unconfirmed deliveries appear here.", "Здесь появятся запросы, ошибки и неподтверждённые доставки."],
+    choose: ["Select a task", "Выберите задачу"],
+    chooseHint: ["Open a task to see its status and saved response.", "Здесь появятся состояние задачи и сохранённый ответ."],
+    first: ["Start a task with one of your available agents.", "Отправьте задачу одному из доступных агентов."],
+    readOnlyHint: ["Tasks from the selected channels will appear here.", "Задачи из разрешённых каналов появятся здесь."],
+    prompt: ["Request", "Запрос"], answer: ["Response", "Ответ"], copy: ["Copy", "Копировать"],
+    copied: ["Copied", "Скопировано"], manualCopy: ["Select the text to copy it.", "Выделите текст, чтобы скопировать его."],
+    copyId: ["Copy task ID", "Скопировать ID задачи"], turn: ["Task", "Задача"],
+    completed: ["Completed", "Готово"], failed: ["Failed", "Ошибка"], cancelled: ["Cancelled", "Отменено"],
+    interrupted: ["Interrupted", "Прервано"], unknown: ["Unconfirmed", "Не подтверждено"],
+    pending: ["Queued", "В очереди"], sending: ["Sending", "Отправляется"], waiting: ["Waiting", "Ожидает"],
+    delivered: ["Delivered", "Доставлено"], delivery: ["Delivery", "Доставка"],
+    needs: ["Decision needed", "Нужно решение"], inspect: ["Confirm action", "Подтверждение действия"],
+    decisionExpiry: ["Decide by", "Решение до"], allow_once: ["Allow once", "Разрешить один раз"],
+    reject_once: ["Reject", "Отклонить"],
+    hidden: ["Some details are hidden. Review the action in a trusted channel before allowing it.",
+      "Часть данных скрыта. Для разрешения проверьте действие в доверенном канале."],
+    waitingHint: ["Waiting for a human decision through an authorized channel.",
+      "Ожидается решение человека через разрешённый канал."],
+    workHint: ["The agent is working. This page will update when the task finishes.",
+      "Агент работает. После завершения задачи ответ появится здесь."],
+    noResult: ["No saved answer for this turn.", "Для этого запроса нет сохранённого ответа."],
+    noRead: ["This device can see task status only. Reading responses requires the results permission.",
+      "Виден только статус. Для чтения ответов нужно право results."],
+    noReplay: ["The outcome is unconfirmed. This request is never resent automatically.",
+      "Исход не подтверждён. Автоматической повторной отправки нет."],
+    offlineHint: ["The agent is offline or unavailable for this grant.", "Агент отключён или недоступен этому устройству."],
+    send: ["Send", "Отправить"], follow: ["Continue", "Продолжить"], cancel: ["Stop task", "Остановить задачу"],
+    cancelHint: ["The agent will be asked to stop. Actions already taken may remain in effect.",
+      "Агент получит команду остановиться. Уже выполненные действия могут сохраниться."],
+    sendHint: ["Sending starts the selected agent on your computer. It may incur provider charges.",
+      "Отправка запускает выбранного агента на вашем компьютере. Провайдер может списать плату за запрос."],
+    started: ["Request accepted", "Запрос принят"], settled: ["Decision recorded", "Решение сохранено"],
+    cancelledHint: ["Stop request processed", "Запрос остановки обработан"],
+    nodeEmpty: ["No computers available", "Доступных компьютеров нет"],
+    nodeHint: ["This view includes only computers in this device’s scope.", "Здесь видны только разрешённые для этого устройства компьютеры."],
+    available: ["Available agents", "Доступные агенты"], noAgents: ["No available agents", "Нет доступных агентов"],
+    computer: ["Computer", "Компьютер"], name: ["Device", "Устройство"], scopes: ["Access", "Права"],
+    deviceId: ["Device ID", "ID устройства"], channels: ["Sources", "Каналы"], expires: ["Access until", "Доступ до"],
+    results: ["Read answers", "Чтение ответов"], control: ["Manage own tasks", "Свои задачи"],
+    approve: ["One-time decisions", "Разовые решения"], list: ["Task list", "Список задач"],
+    logout: ["Sign out", "Выйти"], signoutHint: ["This device will need a new QR code to reconnect. Running tasks will continue.",
+      "Для следующего входа понадобится новый QR-код. Выполняющиеся задачи продолжат работу."],
+    signoutFailed: ["Could not confirm sign-out. Revoke this device on the dispatcher.",
+      "Не удалось подтвердить выход. Отзовите доступ на диспетчере."],
+    age: ["Duration", "Срок"], min: ["min", "мин"], remaining: ["Remaining", "Осталось"],
+    on: ["Notifications on while this page is open", "Уведомления включены, пока страница открыта"],
+    off: ["Notifications off", "Уведомления выключены"], inApp: ["Notifications in this tab only", "Уведомления только на странице"],
+    changed: ["Task status changed", "Статус задачи изменился"],
+  };
+  let ru = navigator.language.toLowerCase().startsWith("ru");
+  const t = key => Object.hasOwn(messages, key) ? messages[key][ru ? 1 : 0] : key;
+  const date = (value, short = false) => new Date(value).toLocaleString(ru ? "ru-RU" : "en-GB", {
+    day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", ...(short ? {} : {year:"numeric"})
+  });
+  const source = key => ({web:"WebView", cli:"CLI", mcp:"MCP", telegram:"Telegram"}[key] || key);
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const el = (tag, cls, value) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (value !== undefined) node.textContent = value;
+    return node;
+  };
+  function icon(name) {
+    const node = document.createElementNS(svg, "svg");
+    const use = document.createElementNS(svg, "use");
+    node.setAttribute("aria-hidden", "true");
+    use.setAttribute("href", "#i-" + name);
+    node.append(use);
+    return node;
+  }
+  function button(key, glyph, click, cls = "") {
+    const node = el("button", cls);
+    if (glyph) node.append(icon(glyph));
+    node.append(el("span", "", t(key)));
+    node.onclick = click;
+    return node;
+  }
+  function empty(glyph, head, body) {
+    const node = el("div", "empty");
+    node.append(icon(glyph), el("h3", "", t(head)));
+    if (body) node.append(el("p", "", t(body)));
+    return node;
+  }
+  function status(key) { return el("span", "status " + key, t(key)); }
+  function facts(items) {
+    const dl = el("dl");
+    for (const [label, value, cls] of items) {
+      const row = el("div");
+      row.append(el("dt", "", t(label)), el("dd", cls, value));
+      dl.append(row);
+    }
+    return dl;
+  }
+  function stamp(iso, short) {
+    const node = el("time", "", date(iso, short));
+    node.dateTime = iso;
+    return node;
+  }
+  function translate() {
+    document.documentElement.lang = ru ? "ru" : "en";
+    $("lang").textContent = ru ? "EN" : "RU";
+    all("[data-t]").forEach(node => node.textContent = t(node.dataset.t));
+    all("[data-aria]").forEach(node => {
+      node.title = t(node.dataset.aria);
+      node.setAttribute("aria-label", node.title);
+    });
+  }
+
+  let me = null, stream = null, pulseTimer, expiryTimer, toastTimer, nextTimer, gateView;
+  let generation = 0, updateId = 0, detailId = 0, pendingAction = false, notify = false;
+  let tab = "tasks", filter = "all", pages = [null], criteria = {}, page = null;
+  let selected = null, detail = null, controls = null, fleet = [], roster = null;
+  let online = false, lastSync = null, retryAt = 0, opened = false, listY = 0;
+  let draft = null, confirmFn = null, previous = null, backingOff = false;
+  const has = key => me?.permissions.includes(key);
+  const writable = () => has("control") && online && !pendingAction;
+  const openDetail = () => tab === "tasks" && (!mobile.matches || opened);
+  const errorKey = err => ({403:"forbidden",404:"missing",409:"stale",413:"invalid",
+    422:"invalid",429:"limited"}[err.status] || "net");
+  function toast(key) {
+    clearTimeout(toastTimer);
+    $("toast").textContent = t(key);
+    $("toast").hidden = false;
+    toastTimer = setTimeout(() => $("toast").hidden = true, 4300);
+  }
+  function notice(key, retry = false) {
+    const area = $("notice");
+    area.hidden = !key;
+    area.replaceChildren();
+    if (key) area.append(el("span", "", t(key)));
+    if (retry) area.append(button("retry", "refresh", () => refresh(true)));
+  }
+  function state(kind) {
+    $("state").dataset.kind = kind;
+    $("state").textContent = t(kind);
+    $("state").title = t(kind) + (lastSync ? " · " + t("saved") + " " + date(lastSync, true) : "");
+  }
+  function header(signedIn) {
+    for (const id of ["nav","state","refresh","notify"]) $(id).hidden = !signedIn;
+    $("gate").hidden = signedIn;
+  }
+  function gate(title, hint, retry = false, claim = null) {
+    gateView = [title, hint, retry, claim];
+    header(false);
+    $("gate-title").textContent = t(title);
+    $("gate-hint").textContent = hint ? t(hint) : "";
+    $("retry").hidden = !retry;
+    $("gate-code").hidden = !claim;
+    $("gate-code").textContent = claim?.code || "";
+    $("gate-meta").replaceChildren();
+    $("gate-meta").hidden = true;
+    if (claim) {
+      const g = claim.grant;
+      $("gate-meta").append(facts([...grantInfo(g), ["age",g.ttl_minutes + " " + t("min")]]));
+      $("gate-meta").hidden = false;
+    } else if (hint === "instructions" || hint === "renew" || hint === "rejected") {
+      $("gate-meta").append(el("pre", "", "acpgw devices pair Phone"));
+      $("gate-meta").hidden = false;
+    }
+  }
+  function grantInfo(g) {
+    return [["name",g.name],["computer",g.computer || t("allPC")],
+      ["channels",g.channels.map(source).join(", ")],
+      ["scopes",["list", ...g.permissions].map(t).join(" · ")]];
+  }
+  function clearPrivate(hint = "renew") {
+    generation++; updateId++; detailId++;
+    clearInterval(pulseTimer); clearTimeout(nextTimer); clearTimeout(expiryTimer);
+    stream?.close(); stream = null;
+    me = selected = detail = controls = roster = page = previous = draft = confirmFn = null;
+    lastSync = null; pendingAction = opened = online = notify = backingOff = false;
+    fleet = []; pages = [null]; tab = "tasks"; filter = "all"; criteria = {}; retryAt = 0;
+    for (const dialog of all("dialog[open]")) dialog.close();
+    for (const id of ["work","computers","settings","toast","filters"]) $(id).hidden = true;
+    for (const id of ["turn","rows","fleet","map","device","target","channel","confirm-data",
+      "reply-target","confirm-hint","scope","node-summary","notice"]) $(id).replaceChildren();
+    $("agent").value = $("prompt").value = "";
+    $("notify").setAttribute("aria-pressed", "false");
+    $("tune").setAttribute("aria-expanded", "false");
+    $("work").classList.remove("opened");
+    document.title = "ACP Gateway";
+    notice(null);
+    history.replaceState(null, "", "/");
+    gate("ended", hint, hint === "signoutFailed");
+  }
+  class Failure extends Error {
+    constructor(status, detail) { super(detail); this.status = status; }
+  }
+  async function request(path, body) {
+    const epoch = generation;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), body ? 24000 : 10000);
+    try {
+      const options = {signal:controller.signal, mode:"same-origin", credentials:"same-origin",
+        cache:"no-store", redirect:"error"};
+      if (body !== undefined) Object.assign(options, {method:"POST",
+        headers:{"Content-Type":"application/json","X-ACP-Client":"1"}, body:JSON.stringify(body)});
+      if (me) options.headers = {...options.headers, "X-ACP-Device":me.id};
+      const response = await fetch(path, options);
+      const data = response.status === 204 ? {} : await response.json().catch(() => null);
+      if (epoch !== generation) throw new Failure(401);
+      if (response.status === 401 && me) clearPrivate();
+      if (!response.ok || !data) throw new Failure(response.status, data?.detail);
+      return data;
+    } finally { clearTimeout(timer); }
+  }
+  async function connect(token) {
+    const epoch = generation;
+    let pending = false;
+    gate("loading");
+    try {
+      if (token) {
+        const claim = await request("/pair/claim", {ticket:token});
+        token = null;
+        pending = true;
+        gate("verify","verifyHint", false, claim);
+        const until = Date.now()+120000;
+        while (generation === epoch && Date.now()<until) {
+          await wait(1400);
+          if (generation !== epoch) return;
+          const answer = await request("/pair/finish", {});
+          if (answer.paired) { pending = false; break; }
+        }
+        if (pending) throw new Failure(401);
+      }
+      const account = await request("/api/v1/me");
+      if (generation !== epoch) return;
+      me = account;
+      gateView = null;
+      $("gate-code").replaceChildren();
+      $("gate-meta").replaceChildren();
+      header(true);
+      $("nodes-tab").hidden = !has("nodes");
+      $("new").hidden = !has("control");
+      $("channel").replaceChildren(new Option(t("all"),""),
+        ...me.channels.map(k => new Option(source(k),k)));
+      sections();
+      drawRows();
+      drawDetail();
+      expiryTimer = setTimeout(() => clearPrivate(), Math.max(0,Date.parse(me.expires_at)-Date.now()));
+      await refresh(true);
+      if (!me || epoch !== generation) return;
+      subscribe();
+      pulseTimer = setInterval(() => {
+        if (!me) return;
+        if (Date.now() >= Date.parse(me.expires_at)) { clearPrivate(); return; }
+        refresh();
+      }, 20000);
+    } catch (err) {
+      if (epoch !== generation) return;
+      if (err.status === 409 && token) {
+        await connect();
+        if (me) notice("already");
+      } else if (pending || token) gate("enter", "rejected");
+      else if (err.status === 401) gate("enter", "instructions");
+      else gate("enter", errorKey(err), true);
+    }
+  }
+  function subscribe() {
+    if (!window.EventSource || !me || stream) return;
+    const source = new EventSource("/api/v1/events");
+    stream = source;
+    source.addEventListener("refresh", event => {
+      if (source !== stream) return;
+      if (event.data.includes("snapshot") && online && Date.now()-lastSync < 3000) return;
+      clearTimeout(nextTimer);
+      nextTimer = setTimeout(() => refresh(), 250);
+    });
+    source.onerror = () => {
+      if (source !== stream) return;
+      // Fall back to the scheduled snapshot instead of opening a connection loop.
+      source.close(); stream = null;
+      if (me) refresh();
+    };
+  }
+  async function notifications() {
+    notify = !notify;
+    $("notify").setAttribute("aria-pressed", String(notify));
+    if (!notify) { toast("off"); return; }
+    try {
+      if (typeof Notification !== "undefined" && await Notification.requestPermission()==="granted") {
+        if (me) toast("on");
+        return;
+      }
+    } catch {}
+    if (me) toast("inApp");
+  }
+  function updateNotifications(rows) {
+    const snapshot = new Map(rows.map(row => [row.id, row.needs_approval ? "needs" : row.status]));
+    let change;
+    if (notify && previous && pages.length === 1) {
+      for (const [id, value] of snapshot) {
+        if (previous.get(id) !== value && (previous.has(id) || value === "needs")) {
+          change = value === "needs" ? "needs" : "changed";
+          break;
+        }
+      }
+    }
+    previous = snapshot;
+    if (!change) return;
+    toast(change);
+    if (document.hidden && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      try { new Notification("ACP Gateway", {body:t(change),tag:"acpgw-task"}); } catch {}
+    }
+  }
+  function query() {
+    const params = new URLSearchParams({limit: "15", ...criteria});
+    if (has("results")) params.set("preview","true");
+    if (filter === "attention") params.set("attention","true");
+    if (filter === "running") params.set("status","running");
+    if (pages.at(-1)) params.set("before", pages.at(-1));
+    return "/api/v1/tasks?" + params;
+  }
+  async function refresh(force = false) {
+    if (!me || Date.now() < retryAt || (backingOff && !force)) return;
+    const round = ++updateId;
+    backingOff = true;
+    if (force) state("sync");
+    try {
+      const [data, agents, nodes] = await Promise.all([
+        request(query()),
+        has("control") ? request("/control/v1/agents") : null,
+        has("nodes") && (tab === "nodes" || force) ? request("/api/v1/nodes") : null
+      ]);
+      if (round !== updateId || !me) return;
+      online = true; lastSync = Date.now(); state("live");
+      if ($("notice").dataset.network) { notice(null); delete $("notice").dataset.network; }
+      page = data; roster = agents;
+      if (nodes) fleet = nodes.nodes;
+      updateNotifications(page.tasks);
+      if (!selected && !mobile.matches) selected = page.tasks[0]?.id;
+      paint();
+      if (openDetail() && selected) await loadDetail(selected);
+    } catch (err) {
+      if (!me || round !== updateId) return;
+      if (err.status===404 && pages.at(-1)) {
+        pages = [null]; selected = null; previous = null;
+        toast("cursor");
+        return refresh(true);
+      }
+      problem(err);
+    } finally {
+      if (round === updateId) backingOff = false;
+    }
+  }
+  function problem(err) {
+    if (!me) return;
+    if (err.status === 429) retryAt = Date.now() + 60000;
+    if (!err.status || err.status >= 500 || err.status === 429) {
+      online = false; state("offline");
+      $("notice").dataset.network = "1";
+      paint();
+    }
+    notice(errorKey(err), true);
+  }
+
+  function sections() {
+    $("work").hidden = tab !== "tasks";
+    $("computers").hidden = tab !== "nodes";
+    $("settings").hidden = tab !== "session";
+    $("work").classList.toggle("opened", opened);
+    all("[data-tab]").forEach(node => {
+      if (node.dataset.tab === tab) node.setAttribute("aria-current","page");
+      else node.removeAttribute("aria-current");
+    });
+    document.title = t(tab) + " · ACP Gateway";
+  }
+  function paint() {
+    if (!me) return;
+    $("new").disabled = !writable() || !roster?.can_launch;
+    $("scope").textContent = (me.computer || t("allPC")) + "  ·  " + me.channels.map(source).join(", ");
+    $("tune").classList.toggle("filtered", Boolean(Object.keys(criteria).length));
+    if (tab === "tasks") { drawRows(); drawDetail(); }
+    else if (tab === "nodes") drawFleet();
+    else drawSession();
+    updateSubmit();
+  }
+  function drawRows() {
+    all("[data-filter]").forEach(node =>
+      node.setAttribute("aria-pressed", String(node.dataset.filter === filter)));
+    const region = $("rows");
+    const focus = region.contains(document.activeElement) && document.activeElement.dataset.id;
+    const pager = document.querySelector(".pager");
+    pager.hidden = !page || (pages.length === 1 && !page.next_before);
+    if (!page) { region.replaceChildren(empty("clock","loading")); return; }
+    $("prev").disabled = pages.length === 1;
+    $("next").disabled = !page.next_before;
+    $("page").textContent = t("page") + " " + pages.length;
+    if (!page.tasks.length) {
+      const blank = filter === "attention" ? empty("check","clear","clearHint")
+        : filter !== "all" || Object.keys(criteria).length ? empty("inbox","noMatches","noMatchesHint")
+        : empty("inbox","empty",has("control") ? "first" : "readOnlyHint");
+      region.replaceChildren(blank);
+      return;
+    }
+    const rows = page.tasks.map(row => {
+      const item = el("button", "row");
+      item.dataset.id = row.id;
+      item.setAttribute("aria-current",String(row.id === selected));
+      const head = el("span","row-head");
+      head.append(status(row.needs_approval ? "needs" : row.status), stamp(row.created_at,true));
+      const title = row.preview || row.agent;
+      const foot = el("span","row-foot");
+      foot.append(el("span","agent mono",row.preview ? row.agent : row.id),
+        el("span", "source", source(row.channel)));
+      item.append(head,el("span","row-title",title),foot);
+      if (["failed","unknown"].includes(row.delivery))
+        item.append(el("span","attention",t("delivery") + " · " + t(row.delivery)));
+      item.onclick = () => openTask(row.id);
+      return item;
+    });
+    region.replaceChildren(...rows);
+    if (focus) rows.find(node => node.dataset.id === focus)?.focus({preventScroll:true});
+  }
+  function switchTab(key) {
+    if (!me || (key === "nodes" && !has("nodes"))) return;
+    if (opened) history.replaceState(null, "", "/");
+    tab = key; opened = false;
+    sections(); paint(); scrollTo(0,0);
+    if (key !== "session") refresh(true);
+  }
+  function browse(reset = false) {
+    if (reset) pages = [null];
+    detailId++; page = previous = selected = detail = controls = null;
+    drawRows(); drawDetail(); notice(null);
+    refresh(true);
+    scrollTo(0,0);
+  }
+  function openTask(id) {
+    if (mobile.matches && !opened) {
+      listY = scrollY;
+      history.pushState({detail:true}, "", "/");
+      opened = true;
+    }
+    selected = id; detail = controls = null; tab = "tasks";
+    sections(); drawRows(); drawDetail();
+    $("detail").scrollTop = 0;
+    if (opened) scrollTo(0,0);
+    $("turn").focus({preventScroll:true});
+    loadDetail(id);
+  }
+  function backToQueue() {
+    if (!me) return;
+    opened = false; detailId++;
+    sections(); drawRows();
+    scrollTo(0, listY);
+    all(".row").find(row => row.dataset.id===selected)?.focus({preventScroll:true});
+  }
+  async function loadDetail(id) {
+    const round = ++detailId;
+    try {
+      const row = page?.tasks.find(task => task.id===id) || await request("/api/v1/tasks/"+id);
+      const access = has("control") && row.channel === "web";
+      const [result, rights] = await Promise.all([
+        has("results") && row.status !== "running" ? request("/api/v1/tasks/"+id+"/result") : null,
+        access ? request("/control/v1/tasks/"+id).catch(err => {
+          if (err.status !== 404) throw err;
+          return null;
+        }) : null
+      ]);
+      if (!me || id!==selected || round!==detailId) return;
+      detail = {row, result}; controls = rights; drawDetail();
+    } catch (err) {
+      if (round !== detailId || !me) return;
+      if (err.status===404) {
+        controls = detail = selected = null; drawRows(); drawDetail();
+        toast("missing");
+      } else problem(err);
+    }
+  }
+  async function copy(value) {
+    try { await navigator.clipboard.writeText(value); toast("copied"); }
+    catch { toast("manualCopy"); }
+  }
+  function block(cls,key,value,glyph) {
+    const section = el("section",cls);
+    const label = el("div","data-label");
+    label.append(icon(glyph),el("span","",t(key)));
+    if (key === "answer") label.append(button("copy","copy", () => copy(value)));
+    section.append(label,el("pre","prose",value));
+    return section;
+  }
+  function drawDetail() {
+    const area = $("turn");
+    if (!selected) { area.replaceChildren(empty("inbox","choose","chooseHint")); return; }
+    if (!detail || detail.row.id !== selected) { area.replaceChildren(empty("clock","loading")); return; }
+    const {row, result} = detail;
+    const head = el("div","turn-head");
+    head.append(el("h2","",row.agent),status(row.needs_approval ? "needs" : row.status));
+    const meta = el("div","meta");
+    const id = button(row.id,"copy",() => copy(row.id),"mono");
+    id.title = t("copyId");
+    meta.append(el("span","source",source(row.channel)),stamp(row.created_at),id);
+    if (row.delivery) meta.append(el("span",row.delivery,t("delivery")+" · "+t(row.delivery)));
+    const items = [head,meta];
+    if (result?.prompt) items.push(block("question","prompt",result.prompt,"enter"));
+    if (result?.answer) items.push(block("answer","answer",result.answer,"reply"));
+    else {
+      const hint = row.status === "running" ? (row.needs_approval ? "waitingHint" : "workHint")
+        : has("results") ? "noResult" : "noRead";
+      if (!controls?.approvals?.length) items.push(el("p","hint",t(hint)));
+    }
+    if (row.status === "interrupted" || row.delivery === "unknown") {
+      items.push(el("p","hint attention",t("noReplay")));
+    }
+    for (const decision of controls?.approvals || []) items.push(review(row,decision));
+    const buttons = el("div","buttons");
+    if (controls?.can_continue)
+      buttons.append(button("follow","reply",() => compose(row),"border"));
+    if (controls?.can_cancel)
+      buttons.append(button("cancel","stop",() => confirm("cancel", "cancelHint", row.agent+" · "+row.id,
+        () => perform("/tasks/"+row.id+"/cancel",{}, "cancelledHint")),"danger"));
+    if (buttons.childElementCount) {
+      for (const child of buttons.children) child.disabled = !writable();
+      items.push(buttons);
+    }
+    const focused = area.contains(document.activeElement) && document.activeElement;
+    const index = focused ? [...area.querySelectorAll("button")].indexOf(focused) : -1;
+    const old = area.querySelectorAll("button")[index];
+    area.replaceChildren(...items);
+    const replacement = area.querySelectorAll("button")[index];
+    if (replacement && replacement.textContent === old?.textContent)
+      replacement.focus({preventScroll:true});
+  }
+  function review(row, decision) {
+    const section = el("section","decision");
+    const data = JSON.stringify(decision.raw_input, null, 2);
+    const caption = t("decisionExpiry")+" "+date(decision.expires_at,true);
+    section.append(el("h3","",t("inspect")),el("div","",decision.title),
+      el("pre","",data),el("small","",caption));
+    if (decision.restricted) section.append(el("p","hint",t("hidden")));
+    const buttons = el("div","buttons");
+    for (const choice of ["reject_once","allow_once"]) {
+      if (!decision.choices.includes(choice)) continue;
+      const yes = choice==="allow_once";
+      const node = button(choice, yes ? "check" : "close",() => {
+        confirm(choice, row.agent+" · "+row.id+" · "+caption,decision.title+"\n"+data,
+          () => perform("/tasks/"+row.id+"/decide",{approval_id:decision.id,decision:choice},"settled"));
+      },yes ? "primary" : "border");
+      node.disabled = !writable() || Date.parse(decision.expires_at)<Date.now();
+      buttons.append(node);
+    }
+    section.append(buttons);
+    return section;
+  }
+  function drawSession() {
+    const summary = el("div","node-name");
+    summary.append(icon("phone"),el("h2","",me.name));
+    const actions = el("div","buttons");
+    actions.append(button("logout","logout",() => {
+      confirm("logout","signoutHint",me.name+" · "+me.id,logout);
+    },"danger"));
+    $("device").replaceChildren(summary,facts([["deviceId",me.id,"mono"],...grantInfo(me).slice(1),
+      ["expires",date(me.expires_at)]]),actions);
+  }
+  function drawFleet() {
+    const count = fleet.filter(node => node.status==="online").length;
+    $("node-summary").textContent = t("online")+" · "+count+" / "+fleet.length;
+    const cards = fleet.map(node => {
+      const card = el("section","surface node");
+      const head = el("div","node-name");
+      head.append(icon("monitor"),el("h2","",node.name),status(node.status));
+      card.append(head,el("p","mono",[node.id,...node.aliases].join(" · ")));
+      const tags = el("div","tags");
+      for (const alias of node.agents) {
+        const address = node.id+"/"+alias;
+        if (writable() && roster?.can_launch && roster.agents.includes(address)) {
+          const start = button(alias,"new",() => compose(null,address),"tag");
+          start.title = t("new");
+          tags.append(start);
+        } else tags.append(el("span","tag",alias));
+      }
+      if (!tags.childElementCount) tags.append(el("p","hint",t("noAgents")));
+      card.append(tags);
+      return card;
+    });
+    $("fleet").replaceChildren(...(cards.length ? cards : [empty("monitor","nodeEmpty","nodeHint")]));
+  }
+
+  function updateSubmit() {
+    const ready = draft || ($("target").value && roster?.can_launch && roster.agents.includes($("target").value));
+    $("submit").disabled = !(writable() && ready && $("prompt").value.trim());
+  }
+  function compose(row = null, address) {
+    if (!writable()) return;
+    if (!row && !roster?.agents.length) { notice("offlineHint",true); return; }
+    draft = row;
+    $("compose-title").textContent = t(row ? "follow" : "new");
+    $("reply-target").hidden = !row;
+    $("target-label").hidden = Boolean(row);
+    $("reply-target").textContent = row ? row.agent + " · " + row.id : "";
+    $("target").replaceChildren(...(roster?.agents || []).map(k => new Option(k,k)));
+    if (address) $("target").value = address;
+    $("prompt").value = "";
+    updateSubmit();
+    $("compose").showModal();
+    $("prompt").focus();
+  }
+  function confirm(key, hint, data, action) {
+    if (!me || pendingAction) return;
+    confirmFn = action;
+    $("confirm-title").textContent = t(key);
+    $("confirm-hint").textContent = t(hint);
+    $("confirm-data").textContent = data;
+    $("accept").textContent = t(key);
+    $("accept").className = key==="allow_once" ? "primary" : "danger";
+    $("confirm").showModal();
+  }
+  async function logout() {
+    if (!me) return;
+    const id = me.id;
+    try {
+      await request("/logout",{});
+      clearPrivate();
+      gate("ended","instructions");
+    } catch (err) {
+      if (err.status !== 401) {
+        clearPrivate("signoutFailed");
+        $("gate-meta").hidden = false;
+        $("gate-meta").append(el("pre","", "acpgw devices revoke "+id));
+      }
+    }
+  }
+  async function perform(path, body, success) {
+    if (!writable()) return;
+    pendingAction = true;
+    paint(); notice(null);
+    const epoch = generation;
+    const requestId = crypto.randomUUID().replaceAll("-","");
+    let accepted;
+    try {
+      let result;
+      let reconcile = false;
+      try {
+        result = await request("/control/v1"+path,{request_id:requestId,...body});
+        reconcile = result.state === "pending";
+      } catch (err) {
+        if (err.status && err.status < 500 && err.status !== 408) throw err;
+        reconcile = true;
+      }
+      // A missing reply only triggers a read. Never resubmit the user's action.
+      if (reconcile) {
+        result = null;
+        for (let attempt=0;attempt<6 && epoch===generation;attempt++) {
+          await wait(900);
+          if (!me || epoch!==generation) return;
+          try {
+            const receipt = await request("/control/v1/operations/"+requestId);
+            if (receipt.job_id) { result = receipt; break; }
+          } catch (err) {
+            if (err.status===401) return;
+          }
+        }
+      }
+      if (!result?.job_id) throw new Failure(409,"outcome unknown");
+      accepted = result.job_id;
+    } catch (err) {
+      if (me && epoch===generation) {
+        const unknown = !err.status || err.message.includes("outcome unknown");
+        notice(unknown ? "uncertain" : errorKey(err),true);
+        scrollTo(0,0);
+      }
+    } finally {
+      if (epoch===generation) {
+        pendingAction = false;
+        paint();
+      }
+    }
+    if (!me || epoch !== generation) return;
+    if (accepted) {
+      toast(success);
+      if (success === "started") {
+        pages = [null]; page = previous = null; filter = "all"; criteria = {};
+        $("channel").value = $("agent").value = "";
+        $("filters").hidden = true; $("tune").setAttribute("aria-expanded","false");
+        openTask(accepted);
+      }
+    }
+    await refresh(true);
+  }
+
+  $("submit").onclick = () => {
+    if (!writable() || $("submit").disabled) return;
+    const row = draft, agent = $("target").value, prompt = $("prompt").value.trim();
+    $("compose").close();
+    $("prompt").value = "";
+    perform(row ? "/tasks/"+row.id+"/continue" : "/tasks", row ? {prompt} : {agent,prompt},"started");
+  };
+  $("accept").onclick = () => {
+    const action = confirmFn;
+    confirmFn = null;
+    $("confirm").close();
+    action?.();
+  };
+  $("prompt").oninput = $("target").onchange = updateSubmit;
+  $("compose").onclose = () => { draft = null; $("prompt").value = ""; };
+  $("confirm").onclose = () => {
+    confirmFn = null;
+    $("confirm-data").replaceChildren();
+    $("confirm-hint").replaceChildren();
+  };
+  all(".dismiss").forEach(node => node.onclick = () => node.closest("dialog").close());
+  $("new").onclick = () => compose();
+  $("retry").onclick = () => connect();
+  $("notify").onclick = notifications;
+  $("refresh").onclick = () => refresh(true);
+  $("back").onclick = () => history.state?.detail ? history.back() : backToQueue();
+  $("lang").onclick = () => {
+    ru = !ru; translate();
+    if (me) {
+      $("channel").options[0].text = t("all");
+      sections(); paint(); state(online ? "live" : "offline");
+    } else if (gateView) gate(...gateView);
+  };
+  $("tune").onclick = () => {
+    $("filters").hidden = !$("filters").hidden;
+    $("tune").setAttribute("aria-expanded",String(!$("filters").hidden));
+  };
+  $("apply").onclick = () => {
+    criteria = {};
+    for (const id of ["channel","agent"]) {
+      const value = $(id).value.trim();
+      if (value) criteria[id] = value;
+    }
+    browse(true);
+  };
+  $("agent").onkeydown = event => { if (event.key==="Enter") $("apply").click(); };
+  $("reset").onclick = () => {
+    $("channel").value = $("agent").value = "";
+    criteria = {}; filter = "all"; browse(true);
+  };
+  $("prev").onclick = () => { if (pages.length>1) { pages.pop(); browse(); } };
+  $("next").onclick = () => { if (page?.next_before) { pages.push(page.next_before); browse(); } };
+  all("[data-tab]").forEach(node => node.onclick = () => switchTab(node.dataset.tab));
+  all("[data-filter]").forEach(node => node.onclick = () => {
+    filter = node.dataset.filter; browse(true);
+  });
+  window.addEventListener("hashchange", () => {
+    const next = /^#pair=([a-zA-Z0-9_-]{43})$/.exec(location.hash)?.[1];
+    if (location.hash) history.replaceState(null, "", "/");
+    if (!next) return;
+    if (me) { notice("already"); return; }
+    generation++;
+    connect(next);
+  });
+  window.addEventListener("popstate", () => { if (opened) backToQueue(); });
+  window.addEventListener("offline", () => { if (me) problem(new Failure(0)); });
+  window.addEventListener("online", () => { if (me) { refresh(true); subscribe(); } });
+  window.addEventListener("pagehide", () => { if (me) clearPrivate(); });
+  window.addEventListener("pageshow", event => { if (event.persisted) connect(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && me) { refresh(true); subscribe(); }
+  });
+  mobile.addEventListener("change", () => {
+    if (!me) return;
+    if (!mobile.matches && !selected && page?.tasks.length) {
+      selected = page.tasks[0].id; loadDetail(selected);
+    }
+    if (!mobile.matches) opened = false;
+    sections(); paint();
+  });
+  translate(); connect(ticket); ticket = null;
+})();

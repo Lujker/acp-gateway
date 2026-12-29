@@ -143,6 +143,7 @@ async def authorize(c, phone=None, permissions=None):
     )
     assert result.status_code == 200
     assert (await phone.post("/pair/finish", json={})).status_code == 200
+    phone.headers["X-ACP-Device"] = result.json()["id"]
     return result.json()["id"]
 
 
@@ -350,3 +351,19 @@ async def test_new_task_rejects_bad_origin_oversize_and_foreign_session(control)
     c.core.policy.settings.allow_new_sessions = False
     assert (await launch(c)).status_code == 403
     assert c.agent.created == 0
+
+
+async def test_old_tabs_cannot_act_under_a_replaced_browser_session(control):
+    c = control
+    old = await authorize(c)
+    assert (await c.phone.post("/logout", json={})).status_code == 204
+    new = await authorize(c)
+    assert new != old
+    body = op(1, prompt="pending", agent=ADDRESS)
+    assert (await c.phone.post(TASKS, headers={"X-ACP-Device": old}, json=body)).status_code == 401
+    assert (await c.phone.get("/api/v1/tasks", headers={"X-ACP-Device": old})).status_code == 401
+    assert (
+        await c.phone.post("/logout", headers={"X-ACP-Device": old}, json={})
+    ).status_code == 401
+    assert (await c.phone.get("/api/v1/me")).json()["id"] == new
+    assert not c.agent.sent

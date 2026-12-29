@@ -7,6 +7,7 @@ import contextlib
 import re
 import socket
 from contextlib import asynccontextmanager
+from importlib.resources import files
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
@@ -107,6 +108,25 @@ def install_web(owner, reader, origin: str):
     pairings = WebPairings(owner.state.client_devices)
     _owner_routes(owner, pairings, origin)
     web = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
+
+    # Resolve a fixed set of resources at startup, with no user-controlled filesystem paths.
+    def asset(name, mime):
+        content = files("acp_gateway.webui").joinpath(name).read_bytes()
+
+        async def serve():
+            return Response(content, media_type=mime)
+
+        return serve
+
+    for path, mime in (
+        ("/", "text/html"),
+        ("/app.js", "text/javascript"),
+        ("/app.css", "text/css"),
+        ("/mark.svg", "image/svg+xml"),
+    ):
+        web.add_api_route(
+            path, asset(path[1:] or "index.html", mime), methods=["GET"], include_in_schema=False
+        )
 
     @web.exception_handler(RequestValidationError)
     async def invalid(request, exc):
@@ -215,6 +235,13 @@ class WebBoundary:
         if not public:
             device = self.pairings.session(_cookie(Request(scope), _SESSION))
             if device is None:
+                return await reject(401)
+            # A different tab can re-pair this browser under a different grant. Never
+            # let the original tab write as the replacement or display its responses.
+            binding = headers.getlist("x-acp-device")
+            if (binding or (method == "POST" and path.startswith("/control/v1/"))) and binding != [
+                device.id
+            ]:
                 return await reject(401)
             scope = {**scope, "state": {**scope.get("state", {}), "device": device}}
 

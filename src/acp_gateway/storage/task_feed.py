@@ -14,9 +14,15 @@ from acp_gateway.storage.records import Conversation, JobStatus
 _FROM = " FROM jobs j CROSS JOIN sessions s ON s.id=j.session_id "
 _ATTENTION_PROBE = 256
 _PAGE_FROM = _FROM + "LEFT JOIN outbound_deliveries d ON d.job_id=j.id "
-_METADATA = (
-    "SELECT j.id, j.status, j.created_at, j.finished_at, s.channel, s.agent, "
-    "d.state AS delivery" + _PAGE_FROM
+_COLUMNS = (
+    "SELECT j.id, j.status, j.created_at, j.finished_at, s.channel, s.agent, d.state AS delivery"
+)
+_METADATA = _COLUMNS + _PAGE_FROM
+_WITH_PREVIEW = (
+    _COLUMNS
+    + ", CASE WHEN j.status!='running' AND length(p.prompt)<=512 THEN p.prompt END AS preview"
+    + _PAGE_FROM
+    + "LEFT JOIN job_prompts p ON p.job_id=j.id "
 )
 
 
@@ -72,6 +78,7 @@ class TaskFeed:
         status: JobStatus | None = None,
         delivery: str | None = None,
         attention: bool = False,
+        preview: bool = False,
         waiting: frozenset[str] = frozenset(),
         agent: str | None = None,
         computer: str | None = None,
@@ -123,11 +130,21 @@ class TaskFeed:
             condition += " AND j.rowid<?"
             values.append(cursor[0])
         rows = self._conn.execute(
-            _METADATA + "WHERE " + condition + " ORDER BY j.rowid DESC LIMIT ?",
+            (_WITH_PREVIEW if preview else _METADATA)
+            + "WHERE "
+            + condition
+            + " ORDER BY j.rowid DESC LIMIT ?",
             [*values, limit + 1],
         ).fetchall()
+        tasks = [dict(row) for row in rows[:limit]]
+        if preview:
+            for task in tasks:
+                # Redact the complete short text before taking an excerpt.
+                if task["preview"]:
+                    clean = " ".join(redact_text(task["preview"]).split())
+                    task["preview"] = clean[:119] + "…" if len(clean) > 120 else clean
         return {
-            "tasks": [dict(row) for row in rows[:limit]],
+            "tasks": tasks,
             "next_before": rows[limit - 1]["id"] if len(rows) > limit else None,
         }
 

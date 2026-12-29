@@ -88,6 +88,7 @@ class TaskFilter(BaseModel):
     channel: Source | None = None
     status: JobStatus | None = None
     delivery: Delivery | None = None
+    preview: bool = Field(default=False, description="Short saved prompts (results grant required)")
     attention: bool = Field(
         default=False,
         description="Waiting for approval, failed, interrupted or delivery failed/unknown",
@@ -103,6 +104,7 @@ class TaskInfo(BaseModel):
     status: JobStatus
     delivery: Delivery | None
     needs_approval: bool
+    preview: str | None = None
     created_at: datetime
     finished_at: datetime | None
 
@@ -204,10 +206,12 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
         """Return the effective grants of this session without the credential."""
         return request.state.device.describe()
 
-    @router.get("/tasks", response_model=Tasks)
+    @router.get("/tasks", response_model=Tasks, response_model_exclude_unset=True)
     async def tasks(request: Request, filters: Annotated[TaskFilter, Query()]):
         """Newest first. Refresh the first page when a cursor is no longer visible."""
         # A miss and a name outside the grant must be indistinguishable.
+        if filters.preview:
+            _require(request.state.device, "results")
         criteria = filters.model_dump()
         try:
             if filters.agent is not None:
@@ -228,7 +232,7 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
         except LookupError:
             raise HTTPException(404, "invalid cursor, refresh the task list") from None
 
-    @router.get("/tasks/{job_id}", response_model=TaskInfo)
+    @router.get("/tasks/{job_id}", response_model=TaskInfo, response_model_exclude_unset=True)
     async def task(request: Request, job_id: JobId):
         row = feed.task(request.state.device.scope, job_id)
         if row is None:

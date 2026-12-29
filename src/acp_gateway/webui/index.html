@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#090f1a">
+  <title>ACP Gateway</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true">
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13 6 4h12l3 9v7H3zM3 13h5l2 3h4l2-3h5"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M8 21h8m-4-4v4"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M10 18.5h4"/></symbol>
+    <symbol id="i-enter" viewBox="0 0 24 24"><path d="M3 5h18v14H3zM7 10l2 2-2 2m5 0h4"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/></symbol>
+    <symbol id="i-tune" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 8v4m0 4h.01"/><circle cx="12" cy="12" r="9"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 6v5h-5m5 0a8 8 0 1 0-2 7"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M5 16H4a1 1 0 0 1-1-1V5a2 2 0 0 1 2-2h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M19 11a7 7 0 1 0-14 0c0 3-2 4-2 6h18c0-2-2-3-2-6m-9 9a3 3 0 0 0 4 0M12 4V2"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 1 1 10 0v3M12 14v2"/><rect x="4" y="10" width="16" height="11" rx="3"/></symbol>
+    <symbol id="i-reply" viewBox="0 0 24 24"><path d="M5 10h8a7 7 0 0 1 7 7v2M10 5l-5 5 5 5"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m3 11 18-8-7 18-3-7zM11 14l10-11"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M6 9v6m0 0c8 0 12-1 12-6"/></symbol>
+  </svg>
+
+  <header>
+    <div class="top wrap">
+      <div class="brand"><img width="34" height="34" alt="" src="/mark.svg"> ACP Gateway</div>
+      <nav hidden id="nav" data-aria="sections">
+        <button data-tab="tasks"><svg><use href="#i-inbox"/></svg><span data-t="tasks"></span></button>
+        <button data-tab="nodes" id="nodes-tab"><svg><use href="#i-monitor"/></svg><span data-t="nodes"></span></button>
+        <button data-tab="session"><svg><use href="#i-phone"/></svg><span data-t="session"></span></button>
+      </nav>
+      <div class="toolbar">
+        <div id="state" hidden role="status"></div>
+        <button id="refresh" class="square" hidden data-aria="refresh"><svg><use href="#i-refresh"/></svg></button>
+        <button id="notify" class="square" hidden data-aria="notify" aria-pressed="false"><svg><use href="#i-bell"/></svg></button>
+        <button id="lang" data-aria="lang">RU</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <noscript>Enable JavaScript to pair this device. Для привязки включите JavaScript.</noscript>
+    <section id="gate" aria-live="polite">
+      <div class="seal" aria-hidden="true"><div><svg><use href="#i-lock"/></svg></div></div>
+      <h1 id="gate-title">ACP Gateway</h1>
+      <p id="gate-hint"></p>
+      <div id="gate-code" hidden></div>
+      <div id="gate-meta" hidden></div>
+      <button id="retry" class="primary" data-t="retry" hidden></button>
+    </section>
+    <div id="notice" role="alert" hidden></div>
+    <section id="work" hidden>
+      <div class="section-title">
+        <div><h1 data-t="tasks"></h1><p id="scope"></p></div>
+        <button id="new" class="primary" hidden><svg><use href="#i-new"/></svg><span data-t="new"></span></button>
+      </div>
+      <div class="desk">
+        <div id="queue" class="surface">
+          <div class="tabs">
+            <button data-filter="all" data-t="all"></button>
+            <button data-filter="running" data-t="running"></button>
+            <button data-filter="attention" data-t="attention"></button>
+            <button id="tune" class="square" aria-expanded="false" aria-controls="filters" data-aria="filters"><svg><use href="#i-tune"/></svg></button>
+          </div>
+          <div id="filters" hidden>
+            <label><span data-t="channel"></span><select id="channel"></select></label>
+            <label><span data-t="agent"></span><input id="agent" placeholder="home/codex" maxlength="286" autocomplete="off"></label>
+            <button data-t="apply" id="apply"></button>
+            <button data-t="reset" id="reset"></button>
+          </div>
+          <div id="rows" aria-live="polite"></div>
+          <div class="pager" hidden>
+            <button class="square" id="prev" data-aria="prev"><svg><use href="#i-back"/></svg></button>
+            <span id="page"></span>
+            <button class="square" id="next" data-aria="next"><svg><use href="#i-next"/></svg></button>
+          </div>
+        </div>
+        <article class="surface" id="detail">
+          <button id="back"><svg><use href="#i-back"/></svg><span data-t="tasks"></span></button>
+          <div id="turn" tabindex="-1"></div>
+        </article>
+      </div>
+    </section>
+    <section id="computers" hidden>
+      <div class="section-title"><div><h1 data-t="nodes"></h1><p id="node-summary"></p></div></div>
+      <div id="map"></div>
+      <div id="fleet"></div>
+    </section>
+    <section id="settings" hidden>
+      <div class="section-title"><h1 data-t="session"></h1></div>
+      <div id="device" class="surface"></div>
+    </section>
+  </main>
+
+  <dialog id="compose" aria-labelledby="compose-title">
+    <div class="dialog-title"><h2 id="compose-title"></h2><button class="square dismiss" data-aria="close"><svg><use href="#i-close"/></svg></button></div>
+    <label id="target-label"><span data-t="agent"></span><select id="target"></select></label>
+    <p id="reply-target"></p>
+    <label><span data-t="prompt"></span><textarea rows="7" id="prompt" maxlength="6000" autocomplete="off" spellcheck="false"></textarea></label>
+    <p id="compose-hint" data-t="sendHint"></p>
+    <div class="buttons"><button class="dismiss" data-t="close"></button><button class="primary" id="submit"><svg><use href="#i-send"/></svg><span data-t="send"></span></button></div>
+  </dialog>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-hint"></p>
+    <pre id="confirm-data"></pre>
+    <div class="buttons"><button class="dismiss" data-t="back" autofocus></button><button id="accept"></button></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

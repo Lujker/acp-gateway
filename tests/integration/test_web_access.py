@@ -317,3 +317,40 @@ async def test_revoke_during_body_read_and_no_cookie_ambiguity(web):
         "/logout", headers={**POST, "Content-Type": "application/json"}, content=revoke()
     )
     assert response.status_code == 401
+
+
+async def test_public_webview_shell_is_self_contained_and_never_renders_secrets(web):
+    _, ticket = await invite(web)
+    document = await web.phone.get("/")
+    assert document.status_code == 200 and ticket not in document.text
+    assert "ACP Gateway" in document.text and "https://" not in document.text
+    assert "unsafe-inline" not in document.headers["content-security-policy"]
+    assert "default-src 'none'" in document.headers["content-security-policy"]
+    for path, mime in (
+        ("/app.css", "text/css"),
+        ("/app.js", "text/javascript"),
+        ("/mark.svg", "image/svg+xml"),
+    ):
+        asset = await web.phone.get(path)
+        assert asset.status_code == 200 and asset.headers["content-type"].startswith(mime)
+        assert asset.headers["cache-control"] == "no-store" and ticket not in asset.text
+        if path == "/app.js":
+            for bad in (".innerHTML", "eval(", "localStorage", "sessionStorage", "document.cookie"):
+                assert bad not in asset.text
+            assert "history.replaceState" in asset.text
+    for private in ("/index.html", "/web.py", "/static/../web.py", "/app.css.bak"):
+        assert (await web.phone.get(private)).status_code in {401, 404}
+
+
+async def test_short_titles_are_opt_in_and_checked_against_result_scope(web):
+    await paired(web, permissions=["results"], channels=["web"])
+    client = web.phone
+    baseline = (await client.get("/api/v1/tasks")).json()["tasks"]
+    assert "never submitted" not in str(baseline)
+    url = "/api/v1/tasks?preview=true"
+    response = await client.get(url)
+    assert response.status_code == 200
+    assert [r["preview"] for r in response.json()["tasks"]] == ["never submitted"]
+    await client.post("/logout", headers=POST, json={})
+    await paired(web)
+    assert (await client.get(url)).status_code == 403

@@ -252,6 +252,17 @@
             "title": "Needs Approval",
             "type": "boolean"
           },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview"
+          },
           "status": {
             "$ref": "#/components/schemas/JobStatus"
           }
@@ -687,6 +698,18 @@
                 }
               ],
               "title": "Delivery"
+            }
+          },
+          {
+            "description": "Short saved prompts (results grant required)",
+            "in": "query",
+            "name": "preview",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Short saved prompts (results grant required)",
+              "title": "Preview",
+              "type": "boolean"
             }
           },
           {

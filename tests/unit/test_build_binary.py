@@ -17,7 +17,8 @@ MIGRATIONS = {
     "acp_gateway/storage/migrations/" + path.name
     for path in (build_binary.ROOT / "src/acp_gateway/storage/migrations").glob("*.sql")
 }
-REQUIRED = HELPERS | MIGRATIONS | {META + "/METADATA"}
+ASSETS = {"acp_gateway/webui/" + name for name in ("index.html", "app.js", "app.css", "mark.svg")}
+REQUIRED = HELPERS | MIGRATIONS | ASSETS | {META + "/METADATA"}
 
 
 @pytest.mark.parametrize("separator", ["/", "\\"])
@@ -27,7 +28,7 @@ def test_verify_portable_archive_layout(separator):
     build_binary.check_entries(name.replace("/", separator) for name in names)
 
 
-@pytest.mark.parametrize("name", [*sorted(HELPERS), META + "/METADATA", min(MIGRATIONS)])
+@pytest.mark.parametrize("name", [*sorted(HELPERS | ASSETS), META + "/METADATA", min(MIGRATIONS)])
 def test_missing_resource_blocks_packaging(name):
     with pytest.raises(ValueError, match="missing"):
         build_binary.check_entries(REQUIRED - {name})
