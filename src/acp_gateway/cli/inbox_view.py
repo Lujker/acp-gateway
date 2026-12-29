@@ -20,6 +20,7 @@ _WORDS = {
     "relay_parked": ("Connection lost, waiting to resume", "Связь потеряна, ждём восстановления"),
     "relay_resumed": ("Stream restored", "Поток восстановлен"),
     "approval_requested": ("Permission requested", "Запрошено разрешение"),
+    "approval_handoff": ("Decision transferred", "Решение передано другому устройству"),
     "approval_approved": ("Action allowed", "Действие разрешено"),
     "approval_rejected": ("Action declined", "Действие отклонено"),
     "approval_resolved": ("Decision recorded", "Решение сохранено"),
@@ -267,6 +268,18 @@ class InboxView:
             if row.get("needs_approval"):
                 label = self._t("Waiting for human approval", "Ожидает подтверждения")
                 print_line("    " + self._style(label, "33"))
+                for window in row.get("approval_windows") or []:
+                    names = ", ".join(window["channels"]) or self._t(
+                        "No approvers online", "Некому ответить"
+                    )
+                    until = datetime.fromisoformat(window["expires_at"]).astimezone()
+                    stamp = self._t("until ", "до ") + until.strftime("%Y-%m-%d %H:%M:%S")
+                    line = "    " + _safe(names) + "  ·  " + stamp
+                    if _width(line) <= width:
+                        print_line(line)
+                    else:
+                        print_line("    " + _safe(names))
+                        print_line("    " + stamp)
             if row["delivery"]:
                 label = self._t("Delivery", "Доставка")
                 print_line(f"    {label}  {self._status(row['delivery'])}")

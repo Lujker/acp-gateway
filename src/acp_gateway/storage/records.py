@@ -113,3 +113,5 @@ class ApprovalAudit:
     decided_channel: str | None = None
     actor: str | None = None
     reason: str | None = None
+    handoff_to: str | None = None
+    handed_at: datetime | None = None

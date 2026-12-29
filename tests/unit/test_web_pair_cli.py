@@ -76,6 +76,17 @@ def test_link_explicit_and_abort(local, monkeypatch, capsys):
     assert URL in capsys.readouterr().out
 
 
+def test_handoff_requires_explicit_review_and_grant(local, monkeypatch):
+    run, seen = local
+    with pytest.raises(ValueError, match="--approve"):
+        run("--handoff", "--control", "--computer", "home")
+    assert not seen
+    grants = []
+    monkeypatch.setattr("acp_gateway.cli.inbox._pair", lambda *args: grants.append(args[-1]))
+    run("--handoff", "--control", "--approve", "--computer", "home")
+    assert grants[0]["permissions"] == ["results", "control", "approve", "handoff"]
+
+
 def test_pair_rejects_redirect(local, monkeypatch):
     run, seen = local
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)

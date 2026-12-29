@@ -69,6 +69,7 @@ from acp_gateway.core import GatewayError
 from acp_gateway.core.bus import (
     ApprovalRequested,
     ApprovalResolved,
+    ApprovalTransferred,
     DeliveryChanged,
     JobFinished,
     JobProgress,
@@ -309,6 +310,7 @@ class TelegramChannel(
                     and e.conversation.channel == self.name
                 )
                 or (isinstance(e, ApprovalRequested) and e.approver_channel == self.name)
+                or isinstance(e, ApprovalTransferred)
                 or (isinstance(e, ApprovalResolved) and self.name in e.approver_channels)
             )
         )
@@ -616,8 +618,12 @@ class TelegramChannel(
             and chat.id == user.id
         )
 
-    async def _send_payload(self, chat, text, *, markup=None, plain=False):
+    async def _send_payload(self, chat, text, *, markup=None, plain=False, approval_id=None):
         for attempt in range(3):
+            if approval_id and not self.core.approvals.accessible(
+                approval_id, self.name, f"telegram:{chat}"
+            ):
+                return None
             try:
                 return await self.bot.send_message(
                     chat,
@@ -636,7 +642,7 @@ class TelegramChannel(
                     )
                 ):
                     return await self._send_payload(
-                        chat, plain_html(text), markup=markup, plain=True
+                        chat, plain_html(text), markup=markup, plain=True, approval_id=approval_id
                     )
                 raise
             except TelegramRetryAfter as exc:
@@ -645,12 +651,14 @@ class TelegramChannel(
                     raise
                 await asyncio.sleep(exc.retry_after)
 
-    async def _send(self, chat: int, text: str, *, markup=None):
+    async def _send(self, chat: int, text: str, *, markup=None, approval_id=None):
         first = None
         for chunk in system_chunks(text):
             message = await self._send_payload(
-                chat, chunk, markup=markup if first is None else None
+                chat, chunk, markup=markup if first is None else None, approval_id=approval_id
             )
+            if message is None:
+                break
             first = first or message
         return first
 
@@ -1704,13 +1712,25 @@ class TelegramChannel(
             ],
         )
 
-    def _approval_chats(self, approval):
-        conversation = approval.conversation
+    def approval_sessions(self, conversation):
         if conversation.channel == self.name:
             # A chat's own tool requests stay private to it, like its answers.
             chat = int(conversation.key)
-            return (chat,) if chat in self._chats else ()
-        return tuple(self._chats)
+            return frozenset({str(chat)}) if chat in self._chats else frozenset()
+        return frozenset(str(chat) for chat in self._chats)
+
+    def can_answer(self, conversation, sessions, actor):
+        return any(
+            str(chat) in sessions and (actor is None or actor == f"telegram:{chat}")
+            for chat in self._chats
+        )
+
+    def _approval_chats(self, approval):
+        return tuple(
+            chat
+            for chat in self._chats
+            if self.core.approvals.accessible(approval.id, self.name, f"telegram:{chat}")
+        )
 
     async def _callback(self, query: CallbackQuery):
         message = query.message
@@ -1780,11 +1800,13 @@ class TelegramChannel(
                             await self._approval(chat, event.approval)
                         except Exception:
                             self._log.exception("Telegram approval could not be delivered")
-                elif isinstance(event, ApprovalResolved):
+                elif isinstance(event, (ApprovalResolved, ApprovalTransferred)):
+                    outcome = (
+                        "transferred" if isinstance(event, ApprovalTransferred) else event.outcome
+                    )
                     for key, binding in list(self._buttons.items()):
                         if binding[0] == event.approval_id:
-                            del self._buttons[key]
-                            await self._settle_approval_card(key, event.outcome)
+                            await self._settle_approval_card(key, outcome)
             except Exception:
                 self._log.exception(
                     "Telegram event could not be delivered; use /result or /approvals"

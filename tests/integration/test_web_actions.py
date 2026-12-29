@@ -36,6 +36,8 @@ class EchoAgent:
         self.start = asyncio.Event()
         self.start.set()
         self.stop = asyncio.Event()
+        self.finish = asyncio.Event()
+        self.finish.set()
 
     def set_permission_handler(self, handler):
         self.request = handler
@@ -58,7 +60,7 @@ class EchoAgent:
             await self.stop.wait()
             yield TurnFinished(sid, "cancelled")
             return
-        if text in {"ask", "sensitive", "large-id"}:
+        if text in {"ask", "sensitive", "large-id", "masked-allow-only"}:
             raw = {"path": "file.txt"} if text == "ask" else {"token": "secret-fixture"}
             if text == "large-id":
                 raw = {"record": 9007199254740993}
@@ -73,9 +75,10 @@ class EchoAgent:
                         PermissionOption("yes", "OK", "allow_once"),
                         PermissionOption("always", "Always", "allow_always"),
                         PermissionOption("no", "Reject", "reject_once"),
-                    ),
+                    )[: 1 if text == "masked-allow-only" else None],
                 )
             )
+        await self.finish.wait()
         yield MessageChunk(sid, text or "none")
         yield TurnFinished(sid, "end_turn")
 
@@ -128,13 +131,13 @@ async def control():
         await core.close()
 
 
-async def authorize(c, phone=None, permissions=None):
+async def authorize(c, phone=None, permissions=None, *, computer="desk.example.org"):
     phone = phone or c.phone
     if permissions is None:
         permissions = ["control", "results", "approve"]
     grant = {
         "name": "phone",
-        "computer": "desk.example.org",
+        "computer": computer,
         "channels": ["web", "cli"],
         "permissions": permissions,
     }

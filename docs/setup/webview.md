@@ -94,6 +94,7 @@ from the configuration before going back to 0.3.0.
 | `--nodes` | Computer inventory within the grant. |
 | `--control` | Launch an advertised agent on the specified PC and manage jobs started by this same grant. Requires `web`. |
 | `--approve` | One-time decisions for that grant. Requires `--control --results` and policy opt-in. |
+| `--handoff` | Transfer or receive one pending decision. Requires `--approve` on both devices. |
 | `--ttl-minutes` | 1–60, default 15. |
 
 ## Allow actions
@@ -133,6 +134,35 @@ On the 0.5.0 development branch a grant with `--nodes` includes the
 [route map](mesh.md) in **Computers**. Choose a PC to see its current or
 last known path and when it connected or dropped. In the interactive
 terminal inbox, press `m` for the map.
+
+## Open one task on another device
+
+**Copy task link** gives you a URL such as `https://desk.example.org/#task=3419f52be1ab`.
+It contains only the task ID. The destination checks its current grant before showing
+the task, even outside the first page. A link does not pair devices or grant access.
+The list of available approvers and the deadline are a snapshot. Opening a new CLI
+watcher after all original watchers left, or adding a Telegram chat, cannot take
+over an old request.
+
+To pass one decision to a second browser, pair **both** devices with the same
+computer under the web approval policy above. Each device also gains permission
+to launch its own tasks and see results for that scope. Only grant this to devices
+you trust with those actions.
+
+```console
+acpgw devices pair Laptop --computer home --results --control --approve --handoff
+acpgw devices pair Phone --computer home --results --control --approve --handoff
+```
+
+1. Keep both pages online. On the creating device, open the pending decision,
+   choose the recipient, compare its ID in **Device**, and confirm the transfer.
+2. Open the task link on the recipient. Only this device can answer this request
+   now. The original owner can still stop the task or withdraw the request.
+   Withdrawal closes this request without approving it. The agent may continue.
+3. The same deadline applies, capped by both grants. Losing either grant or
+   45 seconds without device control activity makes the transfer unusable.
+   A page refresh after that gap cannot restore it. Restarting clears all grants.
+   Other tasks, follow-ups and future decisions stay with their original owner.
 
 ## Task history
 
@@ -177,7 +207,9 @@ view of the v1 reads. Device names, job IDs and origins are never credentials.
 | --- | --- |
 | `GET /agents` | Currently selectable addresses and new-task policy. |
 | `POST /tasks` | `agent` and `prompt` (1–6000 characters, subject to policy). |
-| `GET /tasks/{id}` | Available actions and pending decisions on an owned job. |
+| `GET /tasks/{id}` | Owned actions, eligible recipients, or the one explicitly transferred decision. |
+| `POST /tasks/{id}/handoff` | Owner submits `approval_id`, `target_id` and the selected current `presence`. |
+| `POST /tasks/{id}/withdraw` | Owner closes the transfer by `approval_id` without authorizing the action. |
 | `POST /tasks/{id}/continue` | A fresh `prompt` against the latest completed turn. |
 | `POST /tasks/{id}/cancel` | Stop the owned job. Completed actions may remain in effect. |
 | `POST /tasks/{id}/decide` | Specific `approval_id` and `decision` of `allow_once` or `reject_once`. |

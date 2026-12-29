@@ -243,3 +243,43 @@ async def test_legacy_relay_full_outbox_never_records_prompt_submission():
             }
         )
     assert not observations
+
+
+def test_v14_upgrade_preserves_requests_and_restart_keeps_no_live_handoff(tmp_path, monkeypatch):
+    import sqlite3
+
+    from acp_gateway.core import GatewayCore
+
+    path = tmp_path / "before-handoff.db"
+    migrations = db._migrations()
+    conv = Conversation("web", "a" * 24 + ".one", "pc/agent")
+    scope = TaskScope(frozenset({"web"}), frozenset(), "pc")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(db, "_migrations", lambda: [m for m in migrations if m[0] <= 14])
+        with closing(Store.open(path)) as store:
+            session = store.add_session(conv, "session", "/local")
+            store.add_job("one", session.id)
+            store._conn.execute(
+                "INSERT INTO job_activity(job_id,kind,approval_id) "
+                "VALUES('one','approval_requested','old')"
+            )
+    with closing(Store.open(path)) as store:
+        store.activity.handoff("one", "old", "b" * 24)
+        with pytest.raises(sqlite3.IntegrityError):
+            store.activity.handoff("one", "old", "c" * 24)
+    with closing(Store.open(path)) as store:
+        assert store.interrupt_running_jobs() == 1
+        assert GatewayCore(store, {}).approvals.pending_count == 0
+        assert not store.approval_audit("one")
+        events = store.task_feed.timeline(scope, "one", nodes=False)
+        assert kinds(events) == [
+            "accepted",
+            "approval_requested",
+            "approval_handoff",
+            "turn_interrupted",
+        ]
+        assert "b" * 24 not in str(events)
+        with pytest.raises(sqlite3.IntegrityError):
+            store.activity.handoff("one", "other", "c" * 24)
+        assert store.prune_jobs(utcnow() + timedelta(days=1)) == 1
+        assert store._conn.execute("SELECT COUNT(*) FROM approval_handoffs").fetchone()[0] == 0

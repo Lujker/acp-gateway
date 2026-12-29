@@ -47,8 +47,16 @@ class Launch(Turn):
     agent: Agent
 
 
-class Decision(Action):
+class Review(Action):
     approval_id: str = Field(pattern=r"^[a-f0-9]{24}$")
+
+
+class Handoff(Review):
+    target_id: str = Field(pattern=r"^[a-f0-9]{24}$")
+    presence: str = Field(pattern=r"^[a-f0-9]{24}$")
+
+
+class Decision(Review):
     decision: Literal["allow_once", "reject_once"]
 
 
@@ -162,6 +170,20 @@ def install_actions(web, owner, devices):
     async def decide(request: Request, job_id: JobId, body: Decision):
         return await perform(
             request, body, lambda op: channel.decide(op, job_id, body.approval_id, body.decision)
+        )
+
+    @router.post("/tasks/{job_id}/handoff")
+    async def handoff(request: Request, job_id: JobId, body: Handoff):
+        return await perform(
+            request,
+            body,
+            lambda op: channel.handoff(op, job_id, body.approval_id, body.target_id, body.presence),
+        )
+
+    @router.post("/tasks/{job_id}/withdraw")
+    async def withdraw(request: Request, job_id: JobId, body: Review):
+        return await perform(
+            request, body, lambda op: channel.withdraw(op, job_id, body.approval_id)
         )
 
     web.include_router(router)

@@ -91,9 +91,14 @@ class ClientDevices:
             1 <= ttl_minutes <= 60
             and set(channels) <= {"cli", "mcp", "telegram", "web"}
             and rights
-            <= ({"results", "nodes", "control", "approve"} if web else {"results", "nodes"})
+            <= (
+                {"results", "nodes", "control", "approve", "handoff"}
+                if web
+                else {"results", "nodes"}
+            )
             and ("control" not in rights or ("web" in channels and computer is not None))
             and ("approve" not in rights or {"control", "results"} <= rights)
+            and ("handoff" not in rights or "approve" in rights)
         ):
             raise PolicyDenied("invalid client grant")
         self.list_active()

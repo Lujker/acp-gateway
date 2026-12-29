@@ -118,7 +118,11 @@ def _devices(owner, gateway, args, view):
             raise ValueError("--control requires --computer and the web channel")
         if args.approve and not (args.control and args.results):
             raise ValueError("--approve requires --control and --results")
-        grant["permissions"].extend(k for k in ("control", "approve") if getattr(args, k))
+        if args.handoff and not args.approve:
+            raise ValueError("--handoff requires --approve")
+        grant["permissions"].extend(
+            k for k in ("control", "approve", "handoff") if getattr(args, k)
+        )
         return _pair(owner, args, view, grant)
     issued = _call(owner, "POST", _SESSIONS, json=grant)
     device = issued["device"]

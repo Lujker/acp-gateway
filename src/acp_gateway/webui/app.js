@@ -3,6 +3,8 @@
 (() => {
   // Clear the one-use fragment before any asynchronous work. It never goes to the server in a URL.
   let ticket = /^#pair=([a-zA-Z0-9_-]{43})$/.exec(location.hash)?.[1];
+  const taskFragment = () => /^#task=([a-zA-Z0-9_-]{1,64})$/.exec(location.hash)?.[1];
+  let linkedTask = taskFragment();
   if (location.hash || location.search) history.replaceState(null, "", "/");
   const $ = id => document.getElementById(id);
   const all = selector => [...document.querySelectorAll(selector)];
@@ -133,6 +135,24 @@
     deviceId: ["Device ID", "ID устройства"], channels: ["Sources", "Каналы"], expires: ["Access until", "Доступ до"],
     results: ["Read answers", "Чтение ответов"], control: ["Manage own tasks", "Свои задачи"],
     approve: ["One-time decisions", "Разовые решения"], list: ["Task list", "Список задач"],
+    handoff: ["Decision handoff","Передача разовых решений"],
+    copyTask: ["Copy task link","Ссылка на задачу"],
+    linkHint: ["The link only opens this task for an authorized device.",
+      "Ссылка открывает задачу только на устройстве с доступом."],
+    reviewers: ["Can answer now", "Могут ответить сейчас"],
+    nobody: ["No active approvers","Нет активных получателей"],
+    sendDecision: ["Transfer decision","Передать решение"],
+    sendHint: ["Only this device will be able to answer. Keep both devices online. You can still withdraw the request or stop your task.",
+      "Ответить сможет только выбранное устройство. Оставьте оба устройства на связи. Вы сможете отозвать запрос или остановить задачу."],
+    onAnother: ["Waiting on another device","Ответ ожидается на другом устройстве"],
+    inactiveTarget: ["Recipient unavailable","Получатель недоступен"],
+    incoming: ["Decision transferred to you","Решение передано вам"],
+    withdraw: ["Withdraw request","Отозвать запрос"],
+    withdrawHint: ["This closes the permission request without granting it. The task may continue.",
+      "Запрос закроется без разрешения на действие. Задача может продолжиться."],
+    withdrawn: ["Request withdrawn","Запрос отозван"],
+    noRecipients: ["Open a second device paired for handoff on this computer.",
+      "Откройте второе устройство с правом передачи для этого ПК."],
     logout: ["Sign out", "Выйти"], signoutHint: ["This device will need a new QR code to reconnect. Running tasks will continue.",
       "Для следующего входа понадобится новый QR-код. Выполняющиеся задачи продолжат работу."],
     signoutFailed: ["Could not confirm sign-out. Revoke this device on the dispatcher.",
@@ -152,6 +172,7 @@
     relay_parked: ["Connection lost, waiting to resume","Связь потеряна, ждём восстановления"],
     relay_resumed: ["Stream restored","Поток восстановлен"],
     approval_requested: ["Permission requested","Запрошено разрешение"],
+    approval_handoff: ["Decision transferred","Решение передано другому устройству"],
     approval_approved: ["Action allowed","Действие разрешено"],
     approval_rejected: ["Action declined","Действие отклонено"],
     approval_resolved: ["Decision recorded","Решение сохранено"],
@@ -294,6 +315,7 @@
       ["scopes",["list", ...g.permissions].map(t).join(" · ")]];
   }
   function clearPrivate(hint = "renew") {
+    linkedTask = null;
     generation++; updateId++; detailId++;
     nextSnapshot = nextInventory = 0;
     clearInterval(pulseTimer); clearTimeout(nextTimer); clearTimeout(expiryTimer);
@@ -341,6 +363,7 @@
     gate("loading");
     try {
       if (token) {
+        linkedTask = null;
         const claim = await request("/pair/claim", {ticket:token});
         token = null;
         pending = true;
@@ -472,9 +495,12 @@
       page = data; roster = agents;
       if (nodes) fleet = nodes.nodes;
       updateNotifications(page.tasks);
-      if (!selected && !mobile.matches) selected = page.tasks[0]?.id;
+      const fromLink = linkedTask;
+      linkedTask = null;
+      if (fromLink) selectTask(fromLink);
+      else if (!selected && !mobile.matches) selected = page.tasks[0]?.id;
       paint();
-      if (openDetail() && selected) await loadDetail(selected, force);
+      if (openDetail() && selected) await loadDetail(selected, force, !!fromLink);
     } catch (err) {
       if (!me || round !== updateId) return;
       if (err.status===404 && pages.at(-1)) {
@@ -571,7 +597,7 @@
     refresh(true);
     scrollTo(0,0);
   }
-  function openTask(id) {
+  function selectTask(id) {
     if (mobile.matches && !opened) {
       listY = scrollY;
       history.pushState({detail:true}, "", "/");
@@ -582,7 +608,10 @@
     $("detail").scrollTop = 0;
     if (opened) scrollTo(0,0);
     $("turn").focus({preventScroll:true});
-    loadDetail(id);
+  }
+  function openTask(id, fromLink = false) {
+    selectTask(id);
+    loadDetail(id, false, fromLink);
   }
   function backToQueue() {
     if (!me) return;
@@ -591,10 +620,11 @@
     scrollTo(0, listY);
     all(".row").find(row => row.dataset.id===selected)?.focus({preventScroll:true});
   }
-  async function loadDetail(id, forceTrail = false) {
+  async function loadDetail(id, forceTrail = false, fromLink = false) {
     const round = ++detailId;
     try {
-      const row = page?.tasks.find(task => task.id===id) || await request("/api/v1/tasks/"+id);
+      const row = (!fromLink && page?.tasks.find(task => task.id===id)) ||
+        await request("/api/v1/tasks/"+id);
       const access = has("control") && row.channel === "web";
       const cached = detail?.row.id === id && detail.row.status === row.status &&
         detail.row.recovered_at === row.recovered_at ? detail.result : null;
@@ -720,6 +750,29 @@
     const id = button(row.id,"copy",() => copy(row.id),"mono");
     id.title = t("copyId");
     meta.append(el("span","source",source(row.channel)),stamp(row.created_at),id);
+    if (/^[A-Za-z0-9_-]{1,64}$/.test(row.id)) {
+      const url = location.origin + "/#task=" + row.id;
+      const link = button("copyTask","branch",async () => {
+        try {
+          await navigator.clipboard.writeText(url);
+          if (!link.isConnected) return;
+          link.setAttribute("aria-live","polite");
+          link.replaceChildren(icon("check"), el("span","",t("copied")));
+          setTimeout(() => {
+            if (link.isConnected) link.replaceChildren(icon("branch"), el("span","",t("copyTask")));
+          }, 2400);
+        }
+        catch {
+          if (!me || selected !== row.id || !link.isConnected) return;
+          const field = el("input","link-text");
+          field.readOnly = true; field.value = url;
+          field.setAttribute("aria-label",t("copyTask"));
+          link.replaceWith(field); field.select();
+        }
+      },"task-link");
+      link.title = t("linkHint");
+      meta.append(link);
+    }
     if (row.delivery) meta.append(el("span",row.delivery,t("delivery")+" · "+t(row.delivery)));
     const items = [head,meta,timeline(row)];
     if (row.recovered_at) {
@@ -737,7 +790,28 @@
     if ((row.status === "interrupted" && !row.recovered_at) || row.delivery === "unknown") {
       items.push(el("p","hint attention",t("noReplay")));
     }
+    for (const window of row.approval_windows || []) {
+      const note = el("div","audience");
+      const names = window.channels.map(source).join(" · ");
+      note.append(el("span","",names ? t("reviewers") : t("nobody")));
+      if (names) note.append(el("strong","",names));
+      if (row.approval_windows.length !== 1 || !(controls?.approvals?.length || controls?.handoffs?.length))
+        note.append(el("span","",deadline(window.expires_at)));
+      items.push(note);
+    }
     for (const decision of controls?.approvals || []) items.push(review(row,decision));
+    for (const transfer of controls?.handoffs || []) {
+      const section = el("section","handoff");
+      const target = "…" + transfer.target_id.slice(-6);
+      section.append(el("h3","",t(transfer.active ? "onAnother" : "inactiveTarget")),
+        el("p","",target + " · " + deadline(transfer.expires_at)));
+      const withdraw = button("withdraw","close",() => confirm("withdraw","withdrawHint",
+        row.agent+" · "+row.id+" → "+target,
+        () => perform("/tasks/"+row.id+"/withdraw",{approval_id:transfer.id},"withdrawn")),"border");
+      withdraw.disabled = !writable();
+      section.append(withdraw);
+      items.push(section);
+    }
     const buttons = el("div","buttons");
     if (controls?.can_continue)
       buttons.append(button("follow","reply",() => compose(row),"border"));
@@ -756,12 +830,16 @@
     if (replacement && replacement.textContent === old?.textContent)
       replacement.focus({preventScroll:true});
   }
+  function deadline(value) {
+    return t("decisionExpiry")+" "+new Date(value).toLocaleString(ru ? "ru-RU" : "en-GB",
+      {day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+  }
   function review(row, decision) {
     const section = el("section","decision");
     const data = decision.input_text;
     const action = [decision.kind, decision.title].filter(Boolean).join(" · ");
-    const caption = t("decisionExpiry")+" "+date(decision.expires_at,true);
-    section.append(el("h3","",t("inspect")),el("div","",action),
+    const caption = deadline(decision.expires_at);
+    section.append(el("h3","",t(decision.delegated ? "incoming" : "inspect")),el("div","",action),
       el("pre","",data),el("small","",caption));
     if (decision.restricted) section.append(el("p","hint",t("hidden")));
     const buttons = el("div","buttons");
@@ -776,6 +854,22 @@
       buttons.append(node);
     }
     section.append(buttons);
+    if (!decision.delegated && decision.choices.length && has("handoff") && controls.handoff_targets) {
+      const targets = el("div","targets");
+      targets.append(el("strong","",t("sendDecision")));
+      if (!controls.handoff_targets.length) targets.append(el("p","hint",t("noRecipients")));
+      for (const target of controls.handoff_targets) {
+        const label = target.name + " · …" + target.id.slice(-6);
+        const send = button(label,"phone",() => confirm("sendDecision","sendHint",
+          target.name+" · "+target.id+"\n"+row.agent+" · "+row.id+"\n"+action+"\n"+data,
+          () => perform("/tasks/"+row.id+"/handoff",{
+            approval_id:decision.id, target_id:target.id, presence:target.presence
+          },"approval_handoff")),"border");
+        send.disabled = !writable() || Date.parse(decision.expires_at)<=Date.now();
+        targets.append(send);
+      }
+      section.append(targets);
+    }
     return section;
   }
   function drawSession() {
@@ -1152,7 +1246,12 @@
   });
   window.addEventListener("hashchange", () => {
     const next = /^#pair=([a-zA-Z0-9_-]{43})$/.exec(location.hash)?.[1];
+    const task = taskFragment();
     if (location.hash) history.replaceState(null, "", "/");
+    if (task && me && !pendingAction && !document.querySelector("dialog[open]")) {
+      openTask(task, true);
+      return;
+    }
     if (!next) return;
     if (me) { notice("already"); return; }
     generation++;

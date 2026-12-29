@@ -37,6 +37,17 @@ class CliChannel(Channel):
     def detach(self, lease: str) -> None:
         self._leases.pop(lease, None)
 
+    def approval_sessions(self, conversation):
+        return frozenset(self._leases)
+
+    def can_answer(self, conversation, sessions, actor):
+        # A local approve command may use another connection for the same
+        # owner only while an original approvals stream is still watching.
+        return any(
+            key in self._leases and (actor is None or self._leases[key] == actor)
+            for key in sessions
+        )
+
     def actor(self, lease: str) -> str:
         if not self._started or lease not in self._leases:
             raise PolicyDenied("a live approvals connection is required")

@@ -28,8 +28,14 @@ def test_complete_id_and_separate_delivery_survive_wrapping(width, lang, capsys,
     monkeypatch.setenv("NO_COLOR", "1")
     view = InboxView(lang, False)
     row = ROW | {"needs_approval": True, "agent": "漢字" * 50 + "\x1b]8;;\x07"}
+    row["approval_windows"] = [
+        {"channels": ["cli", "telegram", "web"], "expires_at": "2026-12-28T15:05:10Z"},
+        {"channels": [], "expires_at": "2026-12-28T15:05:11Z"},
+    ]
     view.page({"tasks": [row], "next_before": row["id"]})
     out = capsys.readouterr().out
+    assert "cli, telegram, web" in out and "2026-12-" in out
+    assert ("No approvers online" if lang == "en" else "Некому ответить") in out
     assert row["id"] in out and "--before" in out
     assert "approval" in out if lang == "en" else "подтверждения" in out
     assert "unknown" in out if lang == "en" else "неизвестно" in out

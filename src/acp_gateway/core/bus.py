@@ -69,6 +69,13 @@ class ApprovalRequested(GatewayEvent):
 
 
 @dataclass(frozen=True)
+class ApprovalTransferred(GatewayEvent):
+    """Retire old cards. Scoped clients receive only a refresh hint."""
+
+    approval_id: str
+
+
+@dataclass(frozen=True)
 class ApprovalResolved(GatewayEvent):
     approval_id: str
     job_id: str

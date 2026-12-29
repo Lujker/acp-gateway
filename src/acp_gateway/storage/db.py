@@ -579,12 +579,15 @@ class Store:
         )
 
     def approval_audit(self, job_id: str | None = None) -> list[ApprovalAudit]:
-        query = "SELECT * FROM approvals_audit"
+        query = (
+            "SELECT a.*, h.target AS handoff_to, h.at AS handed_at "
+            "FROM approvals_audit a LEFT JOIN approval_handoffs h ON h.approval_id=a.id"
+        )
         params = ()
         if job_id is not None:
-            query += " WHERE job_id = ?"
+            query += " WHERE a.job_id = ?"
             params = (job_id,)
-        rows = self._conn.execute(query + " ORDER BY resolved_at, rowid", params).fetchall()
+        rows = self._conn.execute(query + " ORDER BY a.resolved_at, a.rowid", params).fetchall()
         return [
             ApprovalAudit(
                 id=r["id"],
@@ -602,6 +605,8 @@ class Store:
                 decided_channel=r["decided_channel"],
                 actor=r["actor"],
                 reason=r["reason"],
+                handoff_to=r["handoff_to"],
+                handed_at=_dt(r["handed_at"]),
             )
             for r in rows
         ]

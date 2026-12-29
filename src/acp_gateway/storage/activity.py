@@ -29,24 +29,47 @@ class ActivityStore:
     def requested(self, job_id: str, approval_id: str) -> None:
         self._observe(job_id, "approval_requested", None, approval_id)
 
+    def handoff(self, job_id: str, approval_id: str, target: str) -> None:
+        # A transfer changes authority. Never publish it in an open transaction
+        # or when the durable fact could not be committed.
+        if self._conn.in_transaction or not self._insert(
+            job_id, "approval_requested", None, approval_id, target
+        ):
+            raise sqlite3.IntegrityError("handoff not recorded")
+
     def _observe(self, job_id, kind, hops, approval_id):
         # A diagnostic failure cannot change the turn or decide a permission.
         # The authoritative audit and delivery writes still fail closed.
         try:
-            # Store runs on one thread. Never yield with the timeout changed,
-            # even on a constraint violation or a contended WAL write.
-            timeout = self._conn.execute("PRAGMA busy_timeout").fetchone()[0]
-            self._conn.execute("PRAGMA busy_timeout=0")
-            try:
+            self._insert(job_id, kind, hops, approval_id)
+        except sqlite3.Error:
+            get_logger(__name__).warning("could not save job observation")
+
+    def _insert(self, job_id, kind, hops, approval_id, target=None):
+        # Store runs on one thread. Never yield with the timeout changed,
+        # even on a constraint violation or a contended WAL write.
+        timeout = self._conn.execute("PRAGMA busy_timeout").fetchone()[0]
+        self._conn.execute("PRAGMA busy_timeout=0")
+        try:
+            if target is not None:
+                return (
+                    self._conn.execute(
+                        "INSERT INTO approval_handoffs(job_id,approval_id,target) "
+                        "SELECT id,?,? FROM jobs WHERE id=? AND status='running'",
+                        (approval_id, target, job_id),
+                    ).rowcount
+                    == 1
+                )
+            return (
                 self._conn.execute(
                     "INSERT INTO job_activity(job_id,kind,hops,approval_id) "
                     "SELECT id,?,?,? FROM jobs WHERE id=? AND status='running'",
                     (kind, hops, approval_id, job_id),
-                )
-            finally:
-                self._conn.execute(f"PRAGMA busy_timeout={timeout:d}")
-        except sqlite3.Error:
-            get_logger(__name__).warning("could not save job observation")
+                ).rowcount
+                == 1
+            )
+        finally:
+            self._conn.execute(f"PRAGMA busy_timeout={timeout:d}")
 
 
 def _outcome(value: str) -> str:
@@ -64,7 +87,8 @@ def history(conn: sqlite3.Connection, job: dict, *, nodes: bool) -> dict:
     """Consume only a task already resolved through TaskScope."""
     job_id = job["id"]
     rows = conn.execute(
-        "SELECT a.seq, a.kind, a.at, a.hops, d.outcome FROM job_activity a "
+        "SELECT a.seq, CASE WHEN a.is_handoff THEN 'approval_handoff' "
+        "ELSE a.kind END AS kind, a.at, a.hops, d.outcome FROM job_activity a "
         "LEFT JOIN approvals_audit d ON d.id=a.approval_id AND d.job_id=a.job_id "
         "WHERE a.job_id=? ORDER BY a.seq DESC LIMIT ?",
         (job_id, _LIMIT),

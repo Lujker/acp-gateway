@@ -6,12 +6,12 @@ import asyncio
 import secrets
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 from acp_gateway.agents.client import PermissionRequest
 from acp_gateway.channels.base import Channel
-from acp_gateway.core.bus import ApprovalRequested, ApprovalResolved, EventBus
+from acp_gateway.core.bus import ApprovalRequested, ApprovalResolved, ApprovalTransferred, EventBus
 from acp_gateway.core.errors import ApprovalNotFound, PolicyDenied
 from acp_gateway.core.policy import Policy
 from acp_gateway.log import get_logger
@@ -37,11 +37,21 @@ class ApprovalResult:
     reason: str | None = None
 
 
+@dataclass(frozen=True)
+class DecisionTransfer:
+    source: str
+    target: str
+    expires_at: datetime
+    live: Callable[[], bool] = field(repr=False)
+
+
 @dataclass
 class _Pending:
     approval: Approval
     future: asyncio.Future[ApprovalResult]
     deadline: float
+    sessions: dict[str, frozenset[str] | None] = field(repr=False)
+    transfer: DecisionTransfer | None = None
 
 
 class ApprovalManager:
@@ -73,14 +83,110 @@ class ApprovalManager:
             if pending.approval.approver_channels and visible(pending.approval.conversation)
         )
 
-    def pending(self, channel: str) -> list[Approval]:
+    def _available(self, pending: _Pending, name: str, actor: str | None = None) -> bool:
+        if (
+            name not in pending.approval.approver_channels
+            or not self._eligible(name)
+            or asyncio.get_running_loop().time() >= pending.deadline
+            or not self._channels()[name].can_review(pending.approval)
+        ):
+            return False
+        if transfer := pending.transfer:
+            return (
+                name == "web"
+                and (actor is None or actor == "web:" + transfer.target)
+                and transfer.live()
+            )
+        return self._channels()[name].can_answer(
+            pending.approval.conversation, pending.sessions[name], actor
+        )
+
+    def accessible(self, approval_id: str, channel: str, actor: str) -> bool:
+        item = self._pending.get(approval_id)
+        return item is not None and self._available(item, channel, actor)
+
+    def windows(
+        self, visible: Callable[[Conversation], bool], *, channels: frozenset[str]
+    ) -> dict[str, list[dict]]:
+        """Only times and live channels. Device IDs, arguments and leases stay private."""
+        windows: dict[str, list[dict]] = {}
+        for item in self._pending.values():
+            approval = item.approval
+            if not approval.approver_channels or not visible(approval.conversation):
+                continue
+            names = [
+                name
+                for name in approval.approver_channels
+                if name in channels
+                and self._available(item, name)
+                and any(self._policy.option_allowed(o.kind, name) for o in approval.request.options)
+            ]
+            windows.setdefault(approval.job_id, []).append(
+                {
+                    "channels": names,
+                    "expires_at": item.transfer.expires_at
+                    if item.transfer
+                    else approval.expires_at,
+                }
+            )
+        return windows
+
+    def pending(self, channel: str, *, actor: str | None = None) -> list[Approval]:
         if not self._eligible(channel):
             raise PolicyDenied("this channel is not a connected human approver")
+        result = []
+        for item in self._pending.values():
+            if self._available(item, channel, actor):
+                view = self._view(item.approval, channel)
+                if item.transfer:
+                    view = replace(view, expires_at=item.transfer.expires_at)
+                result.append(view)
+        return result
+
+    def transfer(self, job_id: str, approval_id: str, grant: DecisionTransfer) -> None:
+        """No yield between validating both presences, recording and changing the audience."""
+        pending = self._pending.get(approval_id)
+        if not pending or pending.approval.job_id != job_id or pending.transfer:
+            raise ApprovalNotFound("decision not available")
+        conv = pending.approval.conversation
+        if (
+            conv.channel != "web"
+            or not conv.key.startswith(grant.source + ".")
+            or grant.target == grant.source
+            or not self._available(pending, "web", "web:" + grant.source)
+            or not grant.live()
+        ):
+            raise PolicyDenied("handoff unavailable")
+        self._store.activity.handoff(job_id, approval_id, grant.target)
+        pending.transfer = replace(
+            grant, expires_at=min(grant.expires_at, pending.approval.expires_at)
+        )
+        self._bus.publish(ApprovalTransferred(conv, approval_id))
+
+    def transfers(self, job_id: str, source: str) -> list[dict]:
         return [
-            self._view(p.approval, channel)
-            for p in self._pending.values()
-            if channel in p.approval.approver_channels
+            {
+                "id": item.approval.id,
+                "target_id": item.transfer.target,
+                "active": self._available(item, "web"),
+                "expires_at": item.transfer.expires_at,
+            }
+            for item in self._pending.values()
+            if item.approval.job_id == job_id and item.transfer and item.transfer.source == source
         ]
+
+    def withdraw(self, job_id: str, approval_id: str, source: str) -> None:
+        pending = self._pending.get(approval_id)
+        if not (
+            pending
+            and pending.approval.job_id == job_id
+            and pending.transfer
+            and pending.transfer.source == source
+        ):
+            raise ApprovalNotFound("decision not available")
+        self._finish(
+            pending, None, "cancelled", "handoff withdrawn", channel="web", actor="web:" + source
+        )
 
     def _view(self, approval: Approval, channel: str) -> Approval:
         options = tuple(
@@ -103,14 +209,17 @@ class ApprovalManager:
     ) -> ApprovalResult:
         now = utcnow()
         timeout = self._policy.settings.approval_timeout_seconds
-        channels = (
-            ()
+        sessions = (
+            {}
             if automatic is not None
-            else tuple(
-                name
+            else {
+                name: channel.approval_sessions(conversation)
                 for name, channel in self._channels().items()
                 if self._eligible(name) and channel.accepts_approval(conversation)
-            )
+            }
+        )
+        channels = tuple(
+            name for name, audience in sessions.items() if audience is None or audience
         )
         approval = Approval(
             secrets.token_hex(12),
@@ -121,9 +230,11 @@ class ApprovalManager:
             now + timedelta(seconds=timeout),
             channels,
         )
+        channels = tuple(name for name in channels if self._channels()[name].can_review(approval))
+        approval = replace(approval, approver_channels=channels)
         loop = asyncio.get_running_loop()
         self._store.activity.requested(job_id, approval.id)
-        pending = _Pending(approval, loop.create_future(), loop.time() + timeout)
+        pending = _Pending(approval, loop.create_future(), loop.time() + timeout, sessions)
         self._pending[approval.id] = pending
         if self._closed:
             return self._finish(pending, None, "cancelled", "the gateway is stopping")
@@ -178,10 +289,16 @@ class ApprovalManager:
         if asyncio.get_running_loop().time() >= pending.deadline:
             self._reject(pending, "timed_out", "approval timed out")
             raise ApprovalNotFound("approval expired")
+        if not self._available(pending, channel, actor):
+            raise PolicyDenied("this session cannot answer this request")
         option = next(
             (o for o in pending.approval.request.options if o.option_id == option_id), None
         )
-        if option is None or not self._policy.option_allowed(option.kind, channel):
+        if (
+            option is None
+            or not self._policy.option_allowed(option.kind, channel)
+            or not self._channels()[channel].can_review(pending.approval, option.kind)
+        ):
             raise PolicyDenied("this approval option is not permitted")
         self._finish(
             pending,

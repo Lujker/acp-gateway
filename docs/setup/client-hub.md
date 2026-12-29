@@ -38,7 +38,10 @@ terminal. Use `--lang en` or `--lang ru` and set `NO_COLOR` to suppress color.
 parts, with no read receipt implied. For `unknown`, the message may have arrived.
 Read the saved turn by ID. The inbox never resubmits a prompt, acknowledges a
 delivery, or makes an approval decision. A waiting indicator directs you to your
-existing human approval channel.
+existing human approval channel. Pending tasks also include `approval_windows`
+with live channels and their deadline. An empty channel list means nobody can
+answer right now. A read does not open an approval stream. See
+[per-decision browser handoff](webview.md#open-one-task-on-another-device).
 
 ## Follow one task through a disconnect
 

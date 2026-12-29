@@ -44,7 +44,7 @@ _SECURITY = {
 
 class WebGrant(GrantRequest):
     channels: list[Source] = Field(default_factory=lambda: ["web"], min_length=1, max_length=4)
-    permissions: list[WebPermission] = Field(default_factory=list, max_length=4)
+    permissions: list[WebPermission] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode="after")
     def _rights(self):
@@ -52,6 +52,8 @@ class WebGrant(GrantRequest):
             raise ValueError("web control requires one computer and the web channel")
         if "approve" in self.permissions and not {"results", "control"} <= set(self.permissions):
             raise ValueError("review requires control and results")
+        if "handoff" in self.permissions and "approve" not in self.permissions:
+            raise ValueError("handoff requires approval permission")
         return self
 
 

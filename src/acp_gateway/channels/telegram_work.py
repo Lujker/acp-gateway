@@ -109,6 +109,9 @@ class WorkCards:
         await self._approval(chat, approval, page=int(page))
 
     async def _approval(self, chat, approval, *, page=None):
+        actor = f"telegram:{chat}"
+        if not self.core.approvals.accessible(approval.id, self.name, actor):
+            return
         options = tuple(
             o for o in approval.request.options if o.kind in {"allow_once", "reject_once"}
         )
@@ -163,7 +166,10 @@ class WorkCards:
             for i, o in enumerate(options)
         ]
         markup = InlineKeyboardMarkup(inline_keyboard=[decisions, *markup.inline_keyboard])
-        message = await self._send(chat, body, markup=markup)
+        message = await self._send(chat, body, markup=markup, approval_id=approval.id)
+        if message is None:
+            self._panels.discard(tokens)
+            return
         key = (chat, message.message_id)
         self._panels.bind(tokens, message.message_id)
         self._buttons[key] = (approval.id, tuple(o.option_id for o in options))
@@ -174,11 +180,7 @@ class WorkCards:
             self._approval_texts.pop(oldest, None)
             self._panels.retire_message(*oldest)
         # A human can settle another copy while this Bot API send is in flight.
-        try:
-            pending = any(a.id == approval.id for a in self.core.pending_approvals(self.name))
-        except GatewayError:
-            pending = False
-        if not pending:
+        if not self.core.approvals.accessible(approval.id, self.name, actor):
             audits = self.core.store.approval_audit(approval.job_id)
             outcome = next((a.outcome for a in audits if a.id == approval.id), "unavailable")
             await self._settle_approval_card(key, outcome)
@@ -192,6 +194,7 @@ class WorkCards:
             "rejected": "❌ Отклонено",
             "timed_out": "⌛ Срок подтверждения истёк",
             "cancelled": "⏹ Подтверждение отменено",
+            "transferred": "Решение передано другому устройству.",
         }.get(outcome, "Подтверждение уже завершено или недоступно.")
         try:
             await self.bot.edit_message_text(

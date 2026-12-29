@@ -40,6 +40,35 @@ async def requested(telegram, raw):
     return job, approval, task, next(m for m in session.sent if approval_message(m))
 
 
+async def test_chat_added_after_request_cannot_read_or_decide_that_request(telegram):
+    core, channel, _, _ = telegram
+    await feed(channel, 1, "/start")
+    conv = Conversation("cli", "other", "work")
+    record = core.store.add_session(conv, "approval-snapshot", "/work")
+    job = core.store.add_job("approval-snapshot", record.id)
+    req = PermissionRequest(
+        record.acp_session_id,
+        "tool",
+        "Read",
+        "read",
+        {},
+        (PermissionOption("allow", "Allow", "allow_once"),),
+    )
+    task = asyncio.create_task(core.approvals.request(conv, job.id, req))
+    try:
+        await eventually(lambda: bool(channel._buttons))
+        (approval,) = core.pending_approvals("telegram")
+        channel._chats.add(OTHER)
+        assert OTHER not in channel._approval_chats(approval)
+        with pytest.raises(GatewayError):
+            core.resolve_approval(
+                approval.id, "allow", channel="telegram", actor=f"telegram:{OTHER}"
+            )
+    finally:
+        core.approvals.cancel_job(job.id)
+        await task
+
+
 async def test_full_approval_input_pages_are_complete_private_and_settled_once(telegram):
     core, channel, session, _ = telegram
     raw = {"command": "echo " + "<part>" * 700 + " END-OF-COMMAND"}
@@ -320,3 +349,70 @@ async def test_recovery_does_not_offer_new_for_a_changed_route_during_submit(tel
         for item in row
     )
     assert core.active_session(conv).id == record.id and not server.log
+
+
+@pytest.mark.parametrize("in_flight", [False, True])
+async def test_review_handoff_retires_cards_and_checks_each_telegram_send(telegram, in_flight):
+    from acp_gateway.channels.cli import CliChannel
+    from acp_gateway.core.approvals import DecisionTransfer
+
+    core, channel, session, _ = telegram
+
+    class Reviewer(CliChannel):
+        name = "web"
+
+    web = Reviewer()
+    await web.start(core)
+    core.add_channel(web)
+    core.policy.settings.approver_channels.append("web")
+    first = "a" * 24
+    web.attach("web:" + first)
+    await feed(channel, 1, "/start")
+    await feed(channel, 2, "/start", user=OTHER)
+    conv = Conversation("web", first + ".dialogue", "work")
+    record = core.store.add_session(conv, "session", "/local")
+    job = core.store.add_job("job", record.id)
+    req = PermissionRequest(
+        "s",
+        "tool",
+        "Read",
+        "read",
+        {"path": "before.txt"},
+        (PermissionOption("allow", "yes", "allow_once"),),
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = []
+    original = channel._send
+
+    async def delayed(chat, text, **kwargs):
+        if "Подтверждение ·" in text:
+            calls.append(chat)
+            if in_flight and len(calls) == 1:
+                result = await original(chat, text, **kwargs)
+                entered.set()
+                await release.wait()
+                return result
+        return await original(chat, text, **kwargs)
+
+    channel._send = delayed
+    task = asyncio.create_task(core.approvals.request(conv, job.id, req))
+    try:
+        await eventually(lambda: entered.is_set() if in_flight else len(channel._buttons) == 2)
+        (approval,) = core.pending_approvals("web")
+        core.approvals.transfer(
+            job.id,
+            approval.id,
+            DecisionTransfer(first, "b" * 24, approval.expires_at, lambda: True),
+        )
+        release.set()
+        await eventually(
+            lambda: any("Итог:" in m.text for m in session.sent) and not channel._buttons
+        )
+        assert len(calls) == (1 if in_flight else 2)
+        assert not any(approval_message(m) for m in session.sent)
+        assert not task.done()
+    finally:
+        release.set()
+        core.approvals.cancel_job(job.id)
+        await task
+        await web.stop()

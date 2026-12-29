@@ -67,6 +67,11 @@ def add_commands(commands):
         action="store_true",
         help="one-time decisions (requires --control --results and web policy)",
     )
+    pair.add_argument(
+        "--handoff",
+        action="store_true",
+        help="send or receive one pending decision (requires --approve)",
+    )
     pair.add_argument("--lang", choices=("en", "ru"))
     active = actions.add_parser("list", help="list active devices without credentials")
     active.add_argument("--json", action="store_true")

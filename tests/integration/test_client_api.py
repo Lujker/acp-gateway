@@ -451,6 +451,16 @@ async def test_attention_only_exposes_waiting_state_and_cannot_decide(api):
             await client.post(ROOT + "/approvals/" + approval.id, headers=headers)
         ).status_code == 404
         assert not pending.done()
+        app.state.cli.detach(lease)
+        lease = app.state.cli.attach("owner")
+        # A new owner connection must not inherit a closed human session's decisions.
+        assert core.pending_approvals("cli") == []
+        from acp_gateway.core import PolicyDenied
+
+        with pytest.raises(PolicyDenied):
+            core.resolve_approval(approval.id, "reject_once", channel="cli", actor="owner")
+        detail = (await client.get(ROOT + "/tasks/fff", headers=headers)).json()
+        assert detail["approval_windows"][0]["channels"] == []
     finally:
         core.approvals.cancel_job(job.id)
         app.state.cli.detach(lease)
@@ -689,3 +699,35 @@ async def test_mesh_status_never_lists_paths_or_pins_outside_the_grant(api):
     assert [n["node"] for n in data["neighbors"]] == ["mini"]
     assert "private_leaf" not in response.text and "do-not-export" not in response.text
     assert len(report["probes"]) == 4
+
+
+async def test_review_handoff_future_approval_adapter_cannot_break_client_v1(api):
+    from acp_gateway.agents import PermissionOption, PermissionRequest
+
+    client, _, core = api
+    _, headers = await grant(client)
+
+    class FutureHuman(CliChannel):
+        name = "desk"
+
+    other = FutureHuman()
+    core.add_channel(other)
+    core.policy.settings.approver_channels.append("desk")
+    await other.start(core)
+    other.attach("user")
+    req = PermissionRequest(
+        "sid", "t", "read", "read", {}, (PermissionOption("reject", "No", "reject_once"),)
+    )
+    job = core.store.job("fff")
+    pending = asyncio.create_task(core.approvals.request(job.conversation, job.id, req))
+    try:
+        await asyncio.sleep(0)
+        assert core.pending_approvals("desk")
+        result = await client.get(ROOT + "/tasks?attention=true", headers=headers)
+        (task,) = result.json()["tasks"]
+        assert task["needs_approval"] and task["approval_windows"][0]["channels"] == []
+        assert (await client.get(ROOT + "/tasks/fff", headers=headers)).json() == task
+    finally:
+        core.approvals.cancel_job(job.id)
+        await pending
+        await other.stop()

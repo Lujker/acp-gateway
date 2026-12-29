@@ -1,12 +1,14 @@
-"""Human actions for explicitly paired devices. Only the creating grant can write a turn."""
+"""One device owns the turn. It can explicitly delegate one live decision."""
 
 from __future__ import annotations
 
 import json
+import secrets
 import unicodedata
 from dataclasses import dataclass, field
 
 from acp_gateway.channels.base import Channel
+from acp_gateway.core.approvals import DecisionTransfer
 from acp_gateway.core.devices import Device
 from acp_gateway.core.errors import (
     ApprovalNotFound,
@@ -18,12 +20,15 @@ from acp_gateway.core.errors import (
 from acp_gateway.log import redact_text, redact_value
 from acp_gateway.storage import Conversation, JobStatus
 
+_PRESENCE_SECONDS = 45
+
 
 @dataclass
 class Operator:
     device: Device
     last_seen: float
     operations: dict = field(default_factory=dict, repr=False)
+    presence: str = field(default_factory=lambda: secrets.token_hex(12), repr=False)
 
     def owns(self, conversation):
         return (
@@ -97,16 +102,23 @@ class WebChannel(Channel):
                 del self._operators[key]
         now = self.devices.clock()
         op = self._operators.setdefault(device.id, Operator(device, now))
+        if now - op.last_seen >= _PRESENCE_SECONDS:
+            # Keep idempotency receipts, but never resurrect old decisions.
+            op.presence = secrets.token_hex(12)
         op.last_seen = now
         return op
 
+    def _present(self, op: Operator) -> bool:
+        return (
+            self._operators.get(op.device.id) is op
+            and "approve" in op.device.permissions
+            and self.devices.clock() - op.last_seen < _PRESENCE_SECONDS
+            and self.devices.live(op.device)
+        )
+
     def _active(self):
         for op in self._operators.values():
-            if (
-                "approve" in op.device.permissions
-                and self.devices.clock() - op.last_seen < 45
-                and self.devices.live(op.device)
-            ):
+            if self._present(op):
                 yield op
 
     @property
@@ -115,6 +127,21 @@ class WebChannel(Channel):
 
     def accepts_approval(self, conversation) -> bool:
         return any(op.owns(conversation) for op in self._active())
+
+    def approval_sessions(self, conversation):
+        return frozenset(op.presence for op in self._active() if op.owns(conversation))
+
+    def can_review(self, approval, kind=None):
+        choices = _decision(approval)["choices"]
+        return bool(choices) if kind is None else kind in choices
+
+    def can_answer(self, conversation, sessions, actor):
+        return any(
+            op.presence in sessions
+            and op.owns(conversation)
+            and (actor is None or actor == "web:" + op.device.id)
+            for op in self._active()
+        )
 
     def agents(self, op: Operator) -> list[str]:
         # Intersect the live authenticated advertisement with actual configured profiles.
@@ -143,27 +170,88 @@ class WebChannel(Channel):
     def _current(self, job):
         return self.core.store.latest_turn(job.session_id) == job.id
 
-    def _pending(self, op, job):
-        if "approve" not in op.device.permissions or not self.core.policy.can_approve(self):
-            return []
-        return [
-            item
-            for item in self.core.pending_approvals("web")
-            if item.job_id == job.id
-            and item.conversation == job.conversation
-            and op.owns(item.conversation)
-        ]
+    def _review(self, op, job_id):
+        job = self.core.job(job_id)
+        owner = op.owns(job.conversation)
+        pending = []
+        if (
+            op.device.scope.allows(job.conversation)
+            and self._present(op)
+            and self.core.policy.can_approve(self)
+        ):
+            pending = [
+                item
+                for item in self.core.approvals.pending("web", actor="web:" + op.device.id)
+                if item.job_id == job.id and item.conversation == job.conversation
+            ]
+        if not owner and not pending:
+            raise JobNotFound("task not available to this grant")
+        return job, owner, pending
+
+    def _eligible_target(self, source, target, conversation):
+        return (
+            source is not target
+            and source.owns(conversation)
+            and target.device.scope.allows(conversation)
+            and source.device.scope.computer == target.device.scope.computer
+            and all(
+                "handoff" in op.device.permissions and self._present(op) for op in (source, target)
+            )
+        )
 
     def inspect(self, op, job_id):
-        job = self._owned(op, job_id)
+        job, owner, pending = self._review(op, job_id)
         running = job.status == JobStatus.RUNNING
-        return {
-            "can_continue": job.status == JobStatus.COMPLETED
+        data = {
+            "can_continue": owner
+            and job.status == JobStatus.COMPLETED
             and self._current(job)
             and job.conversation.agent in self.agents(op),
-            "can_cancel": running and self.core.policy.settings.allow_cancel,
-            "approvals": [_decision(item) for item in self._pending(op, job)],
+            "can_cancel": owner and running and self.core.policy.settings.allow_cancel,
+            "approvals": [
+                _decision(item) | ({} if owner else {"delegated": True}) for item in pending
+            ],
         }
+        if owner and running and "handoff" in op.device.permissions:
+            data["handoffs"] = self.core.approvals.transfers(job_id, op.device.id)
+            if pending:
+                data["handoff_targets"] = [
+                    {"id": other.device.id, "name": other.device.name, "presence": other.presence}
+                    for other in self._active()
+                    if self._eligible_target(op, other, job.conversation)
+                ]
+        return data
+
+    async def handoff(self, op, job_id, approval_id, target_id, presence):
+        job = self._owned(op, job_id)
+        target = self._operators.get(target_id)
+        if target is None or "handoff" not in op.device.permissions:
+            raise PolicyDenied("target unavailable")
+        original = op.presence
+
+        def live():
+            return (
+                original == op.presence
+                and presence == target.presence
+                and self._eligible_target(op, target, job.conversation)
+            )
+
+        self.core.approvals.transfer(
+            job_id,
+            approval_id,
+            DecisionTransfer(
+                op.device.id,
+                target_id,
+                min(op.device.expires_at, target.device.expires_at),
+                live,
+            ),
+        )
+        return job
+
+    async def withdraw(self, op, job_id, approval_id):
+        job = self._owned(op, job_id)
+        self.core.approvals.withdraw(job_id, approval_id, op.device.id)
+        return job
 
     def _admit(self, op, agent):
         if not self.devices.live(op.device):
@@ -208,8 +296,8 @@ class WebChannel(Channel):
     async def decide(self, op, job_id, approval_id, decision):
         if "approve" not in op.device.permissions:
             raise PolicyDenied("approval grant required")
-        job = self._owned(op, job_id)
-        for item in self._pending(op, job):
+        job, _, pending = self._review(op, job_id)
+        for item in pending:
             if item.id != approval_id:
                 continue
             if decision not in _decision(item)["choices"]:

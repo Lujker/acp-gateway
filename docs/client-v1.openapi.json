@@ -1,6 +1,33 @@
 {
   "components": {
     "schemas": {
+      "ApprovalWindow": {
+        "properties": {
+          "channels": {
+            "items": {
+              "enum": [
+                "cli",
+                "telegram",
+                "web"
+              ],
+              "type": "string"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channels",
+          "expires_at"
+        ],
+        "title": "ApprovalWindow",
+        "type": "object"
+      },
       "ClientError": {
         "properties": {
           "detail": {
@@ -61,7 +88,8 @@
                 "results",
                 "nodes",
                 "control",
-                "approve"
+                "approve",
+                "handoff"
               ],
               "type": "string"
             },
@@ -524,6 +552,7 @@
               "relay_parked",
               "relay_resumed",
               "approval_requested",
+              "approval_handoff",
               "approval_approved",
               "approval_rejected",
               "approval_resolved",
@@ -570,6 +599,20 @@
           "agent": {
             "title": "Agent",
             "type": "string"
+          },
+          "approval_windows": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ApprovalWindow"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Windows"
           },
           "channel": {
             "enum": [

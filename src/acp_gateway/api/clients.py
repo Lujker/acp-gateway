@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import unicodedata
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -19,6 +19,7 @@ from acp_gateway.connectors.protocol import ProbeResult
 from acp_gateway.core.bus import (
     ApprovalRequested,
     ApprovalResolved,
+    ApprovalTransferred,
     DeliveryChanged,
     JobFinished,
     JobStarted,
@@ -30,8 +31,10 @@ from acp_gateway.log import redact_text
 from acp_gateway.storage import JobStatus
 
 Source = Literal["cli", "telegram", "mcp", "web"]
+Approver = Literal["cli", "telegram", "web"]
+_APPROVERS = frozenset(get_args(Approver))
 Permission = Literal["results", "nodes"]
-WebPermission = Literal["results", "nodes", "control", "approve"]
+WebPermission = Literal["results", "nodes", "control", "approve", "handoff"]
 Delivery = Literal["waiting", "pending", "sending", "delivered", "failed", "unknown"]
 Computer = Annotated[str, Field(max_length=253, pattern=rf"^{COMPUTER_REF}$")]
 _IDENTIFIER = r"^[A-Za-z0-9_-]{1,64}$"
@@ -100,6 +103,11 @@ class TaskFilter(BaseModel):
     computer: Computer | None = None
 
 
+class ApprovalWindow(BaseModel):
+    channels: list[Approver]
+    expires_at: datetime
+
+
 class TaskInfo(BaseModel):
     id: str
     channel: Source
@@ -107,6 +115,7 @@ class TaskInfo(BaseModel):
     status: JobStatus
     delivery: Delivery | None
     needs_approval: bool
+    approval_windows: list[ApprovalWindow] | None = None
     preview: str | None = None
     created_at: datetime
     finished_at: datetime | None
@@ -126,6 +135,7 @@ class TaskEvent(BaseModel):
         "relay_parked",
         "relay_resumed",
         "approval_requested",
+        "approval_handoff",
         "approval_approved",
         "approval_rejected",
         "approval_resolved",
@@ -308,10 +318,12 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
             return {"tasks": [], "next_before": None}
         try:
             scope = request.state.device.scope
-            waiting = core.approvals.waiting_jobs(scope.allows)
-            page = feed.page(scope, waiting=waiting, **criteria)
+            waiting = core.approvals.windows(scope.allows, channels=_APPROVERS)
+            page = feed.page(scope, waiting=frozenset(waiting), **criteria)
             for row in page["tasks"]:
                 row["needs_approval"] = row["id"] in waiting
+                if row["needs_approval"]:
+                    row["approval_windows"] = waiting[row["id"]]
             return page
         except LookupError:
             raise HTTPException(404, "invalid cursor, refresh the task list") from None
@@ -321,9 +333,10 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
         row = feed.task(request.state.device.scope, job_id)
         if row is None:
             raise HTTPException(404, "task not found")
-        row["needs_approval"] = job_id in core.approvals.waiting_jobs(
-            request.state.device.scope.allows
-        )
+        waiting = core.approvals.windows(request.state.device.scope.allows, channels=_APPROVERS)
+        row["needs_approval"] = job_id in waiting
+        if row["needs_approval"]:
+            row["approval_windows"] = waiting[job_id]
         return row
 
     @router.get(
@@ -470,6 +483,7 @@ async def _events(bus, devices: ClientDevices, device: Device):
                 ResultRecovered,
                 ApprovalRequested,
                 ApprovalResolved,
+                ApprovalTransferred,
             ),
         ) and device.scope.allows(event.conversation)
 

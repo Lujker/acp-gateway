@@ -51,6 +51,18 @@ class Channel(ABC):
         """A delegated channel can further restrict the human's scope."""
         return True
 
+    def approval_sessions(self, conversation) -> frozenset[str] | None:
+        """Local audience at request time. Never sent to a client or the event bus."""
+        return None
+
+    def can_answer(self, conversation, sessions, actor: str | None) -> bool:
+        """Recheck the original audience and, for a decision, the actual actor."""
+        return self.accepts_approval(conversation)
+
+    def can_review(self, approval, kind: str | None = None) -> bool:
+        """A channel can withhold options that it cannot safely display."""
+        return True
+
     @property
     def connected(self) -> bool:
         """Whether a human or a client is reachable through this channel right now."""

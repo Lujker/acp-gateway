@@ -306,38 +306,35 @@ async def test_blocked_chat_does_not_starve_other_approvers(telegram):
     await core.cancel(job.conversation)
 
 
-async def test_secret_is_redacted_before_truncation_and_blank_text_is_sent(telegram):
+@pytest.mark.parametrize("title_size", [286, 1760])
+async def test_secret_is_redacted_before_truncation_and_blank_text_is_sent(telegram, title_size):
+    from acp_gateway.agents import PermissionOption, PermissionRequest
     from acp_gateway.log import register_secret
 
     core, channel, session, _ = telegram
-    record = core.store.add_session(Conversation("mcp", "t", "work"), "redaction", "/work")
+    await feed(channel, 1, "/start")
+    conv = Conversation("mcp", "t", "work")
+    record = core.store.add_session(conv, "redaction", "/work")
     core.store.add_job("job", record.id)
     leaked = "S3CRETVALUE-" + "abcdefghijklmnop"
     register_secret(leaked)
-    approval = type(
-        "A",
-        (),
-        {
-            "conversation": Conversation("mcp", "t", "work"),
-            "job_id": "job",
-            "id": "approval",
-            "expires_at": datetime.now(UTC),
-            "request": type(
-                "R",
-                (),
-                {
-                    "title": "x" * 1760 + leaked,
-                    "raw_input": {},
-                    "kind": None,
-                    "options": [
-                        type("O", (), {"kind": "allow_once", "name": "Allow", "option_id": "o"})()
-                    ],
-                },
-            )(),
-        },
-    )()
-    await channel._approval(OWNER, approval)
-    assert leaked[:10] not in session.sent[-1].text
+    request = PermissionRequest(
+        "redaction",
+        "tool",
+        "x" * title_size + leaked,
+        None,
+        {"input": "y" * 668 + leaked},
+        (PermissionOption("o", "Allow", "allow_once"),),
+    )
+    pending = asyncio.create_task(core.approvals.request(conv, "job", request))
+    try:
+        await eventually(lambda: bool(channel._buttons))
+        card = next(m for m in session.sent if approval_message(m))
+        assert "x" * 100 in card.text and "y" * 100 in card.text
+        assert leaked[:10] not in card.text
+    finally:
+        core.approvals.cancel_job("job")
+        await pending
     await channel._send(OWNER, " \n ")
     assert session.sent[-1].text == "(empty response)"
 
