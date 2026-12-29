@@ -53,8 +53,14 @@ def add_commands(commands):
             opt.add_argument("--ttl", type=int, help="start within 1-900 seconds (default 120)")
         elif action != "list":
             opt.add_argument("task_id", help="ID printed by offline agent prepare")
+        if action == "show":
+            _add_explain(opt)
         opt.add_argument("--json", action="store_true", help="print machine-readable JSON")
     _add_contact(checks, agent=True)
+
+
+def _add_explain(parser):
+    parser.add_argument("--explain", action="store_true", help="explain one saved check with show")
 
 
 def _add_contact(sub, *, agent):
@@ -93,6 +99,8 @@ def _add_contact(sub, *, agent):
     remote.add_argument("peer", help="pinned ID of the computer sharing the task")
     remote.add_argument("operation", choices=["show", "run", "cancel", "request"])
     remote.add_argument("task_id")
+    if agent:
+        _add_explain(remote)
     remote.add_argument("--json", action="store_true", help="print machine-readable JSON")
     for action in (local, remote):
         action.add_argument(
@@ -160,6 +168,29 @@ def _print_task(task, *, remote=False):
         print_line("Check test-report.json and its permissions. This ID cannot run again.")
 
 
+def _explain(task, *, as_json):
+    from acp_gateway.connectors.offline_evidence import explain_check
+
+    evidence = explain_check(task)
+    if as_json:
+        print_line(json.dumps(evidence, sort_keys=True))
+        return
+    advice = {
+        "check-permission": "Check the grant on the original computer before starting.",
+        "prepare-new-id": "No check ran. Prepare a new ID if still needed.",
+        "read-same-id": "The check may be running or interrupted. Read this ID again with show.",
+        "recorded-only": "This was a past response. A fresh check needs a new ID.",
+        "check-credentials": "Check credentials and trust settings on the original computer.",
+        "check-protocol": "Check the local agent protocol and version.",
+        "check-local-agent": "Check the agent on the original computer.",
+    }
+    print_line(f"{task['task_id']}  {task['computer']}  agent-check  {task['state']}")
+    print_line(f"Last update {_stamp(task['updated_at'])} (source clock).")
+    print_line(f"Admission {evidence['admission']}. Endpoint {evidence['endpoint'] or 'unknown'}.")
+    print_line("Model calls are disabled for this action. Provider availability unverified.")
+    print_line(advice[evidence["next_step"]])
+
+
 def _contact(cfg, args):
     import asyncio
 
@@ -167,6 +198,9 @@ def _contact(cfg, args):
     from acp_gateway.connectors.offline_grant import Grant
     from acp_gateway.connectors.offline_share import exchange, share
 
+    explain = getattr(args, "explain", False)
+    if explain and args.operation != "show":
+        raise ValueError("--explain is only available with agent show")
     links = interfaces(args.link)
     validate_port(args.port)
     agent = args.offline_action == "agent"
@@ -179,7 +213,9 @@ def _contact(cfg, args):
     if not serving:
         command = ("agent-" if agent else "") + args.operation
         result = asyncio.run(exchange(contact, links, args.port, command, args.task_id))
-        if args.json:
+        if explain:
+            _explain(result, as_json=args.json)
+        elif args.json:
             print_line(json.dumps(result, sort_keys=True))
         else:
             _print_task(result, remote=True)
@@ -246,7 +282,9 @@ def run(cfg, args):
         result = offline_agent.execute(cfg, command, alias=getattr(args, "alias", None), **opts)
     else:
         result = execute(cfg, command, **opts)
-    if args.json:
+    if getattr(args, "explain", False):
+        _explain(result, as_json=args.json)
+    elif args.json:
         print_line(json.dumps(result, sort_keys=True))
     elif "enabled" in result:
         if result["enabled"]:

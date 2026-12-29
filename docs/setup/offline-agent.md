@@ -106,6 +106,25 @@ check last updated the record, in UTC (`updated_at` in JSON). For example,
 may have since disconnected. `show` and `list` read the saved status without
 querying the agent or model. Use a new ID for a fresh check.
 
+### Understand a saved check
+
+```console
+acpgw offline agent show CHECK_ID --explain
+acpgw offline agent show CHECK_ID --explain --json
+```
+
+The explanation uses the same saved record and omits the profile name.
+`model_access=disabled` describes this action. It cannot call a model.
+`model_availability=unverified` means the provider's status is unknown.
+The two facts can hold even if the agent answered successfully.
+
+| Admission | Meaning |
+| --- | --- |
+| `pending` | Prepared. Starting still requires permission. |
+| `not-started` | Cancelled or expired before the check. |
+| `reserved` | The ID is committed. A check may still be running or may have stopped. Use `show` again with the same ID. |
+| `completed` | The PC recorded a response or a connection failure. Look at `endpoint` and `next_step`. |
+
 ## 3. Let home read one result
 
 Both of your computers must already be enrolled. Follow the
@@ -135,6 +154,7 @@ names for both devices.
 
 ```console
 acpgw offline agent remote mini show CHECK_ID --link wlan0 192.168.10.0/24 --json
+acpgw offline agent remote mini show CHECK_ID --link wlan0 192.168.10.0/24 --explain --json
 ```
 
 ## 4. Allow one run or cancellation

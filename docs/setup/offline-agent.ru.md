@@ -107,6 +107,25 @@ acpgw offline agent list --json
 читают запись без обращения к агенту или модели. Для новой проверки
 подготовьте новый ID.
 
+### Как разобрать сохранённый результат
+
+```console
+acpgw offline agent show CHECK_ID --explain
+acpgw offline agent show CHECK_ID --explain --json
+```
+
+Объяснение опирается на ту же запись. Имя профиля в него не входит.
+`model_access=disabled` означает, что это действие не может обратиться
+к модели. `model_availability=unverified` означает, что о доступности
+провайдера нет сведений. Оба условия действуют и при успешном ответе агента.
+
+| Допуск | Что известно |
+| --- | --- |
+| `pending` | Задание подготовлено. Для запуска нужно разрешение. |
+| `not-started` | Отмена или истечение срока до начала проверки. |
+| `reserved` | ID закреплён. Проверка может идти или уже прерваться. Повторите `show` с прежним ID. |
+| `completed` | Записан ответ или ошибка связи. См. `endpoint` и `next_step`. |
+
 ## 3. Откройте один результат для home
 
 Оба ваших ПК должны быть привязаны заранее. Выполните
@@ -137,6 +156,7 @@ acpgw offline agent share CHECK_ID --with home --fingerprint HOME_PIN --link eth
 
 ```console
 acpgw offline agent remote mini show CHECK_ID --link wlan0 192.168.10.0/24 --json
+acpgw offline agent remote mini show CHECK_ID --link wlan0 192.168.10.0/24 --explain --json
 ```
 
 ## 4. Разрешите запуск или отмену

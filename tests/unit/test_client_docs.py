@@ -252,7 +252,10 @@ def test_offline_agent_guides_bind_one_profile_and_one_operation(suffix, tmp_pat
         "run",
         "show",
         "list",
+        "show",
+        "show",
         "share",
+        "remote",
         "remote",
         "prepare",
         "share",
@@ -275,13 +278,20 @@ def test_offline_agent_guides_bind_one_profile_and_one_operation(suffix, tmp_pat
         if cmd.agent_action == "share":
             assert cmd.fingerprint == "HOME_PIN" and cmd.peer == "home"
     remote = [a for a in agent if a.agent_action == "remote"]
-    assert [a.operation for a in remote] == ["show", "run", "cancel"]
+    assert [a.operation for a in remote] == ["show", "show", "run", "cancel"]
+    views = [a for a in agent if getattr(a, "explain", False)]
+    assert [(a.agent_action, a.json) for a in views] == [
+        ("show", False),
+        ("show", True),
+        ("remote", True),
+    ]
+    assert all(term in guide for term in ("model_access=disabled", "model_availability=unverified"))
     (sample,) = re.findall(r"\x60{3}json\n(.*?)\x60{3}", guide, re.S)
     task = json.loads(sample)
     assert task["result"]["model"] == "unverified"
     request = offline_wire.request(b"T" * 16, "agent-run", task["task_id"])
     reply = offline_wire.response(request, task)
-    assert offline_wire.unpack(request, reply, remote[1].peer) == task
+    assert offline_wire.unpack(request, reply, remote[2].peer) == task
     for term in (
         "unknown",
         "auth-required",
