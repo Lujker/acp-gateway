@@ -147,6 +147,8 @@
     .kicker { font: bold .81rem/1.5 var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--mint); margin-bottom: 16px }
     .lead p { margin: 18px 0 0; max-width: 46ch }
     .lead a { display: inline-block; margin-top: 18px; font-weight: 620 }
+    .upgrade-note { border-left: 2px solid var(--mint); padding-left: 16px; font-size: .94rem }
+    .upgrade-note a { display: inline; margin: 0 }
     .steps { margin: 0; padding: 0; list-style: none }
     .step p.notice { font-weight: 580; font-size: .88rem; color: var(--mint); margin: 0 }
     .step { padding: 20px 0; border-bottom: 1px solid var(--line) }
@@ -168,7 +170,7 @@
     details[open] summary::after { content: "−" }
     summary:hover { color: var(--mint) }
     details p { padding-bottom: 19px }
-    details code { overflow-wrap: anywhere }
+    details code { display: inline-block; max-width: 100%; overflow-wrap: anywhere }
     .faq details:first-child summary { padding-top: 0 }
     footer { border-top: 1px solid var(--line); padding: 32px 0 42px; font-size: .92rem }
     footer .inline { flex-wrap: wrap; gap: 16px 24px }
@@ -330,14 +332,14 @@
     <section class="hero" aria-labelledby="headline">
       <div class="headline">
         <div class="eyebrow">
-          <a class="badge" href="https://github.com/Lujker/acp-gateway/releases/tag/v0.2.8"><span class="dot"></span>v0.2.8</a>
+          <a class="badge" href="https://github.com/Lujker/acp-gateway/releases/tag/v0.3.0"><span class="dot"></span>v0.3.0</a>
           <span data-ru="Свой сервер · MIT">Self-hosted · MIT</span>
         </div>
         <h1 id="headline"><span data-ru="Ваши агенты">Your agents.</span> <span class="accent" data-ru="в Telegram.">In Telegram.</span></h1>
         <p class="intro" data-ru="Ставьте задачи, проверяйте запросы доступа и читайте ответы с телефона. Агент работает на вашем компьютере.">Send tasks to your computer, approve requests and read results from your phone. The agent runs where your files live.</p>
         <div class="links">
           <a class="btn" href="#setup"><span data-ru="Начать">Get started</span><svg class="icon" aria-hidden="true"><use href="#down"/></svg></a>
-          <a class="text-link inline" href="https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram.md"><span data-ru="Команды бота">Bot commands</span><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="text-link inline" href="https://github.com/Lujker/acp-gateway/blob/v0.3.0/docs/setup/telegram.md"><span data-ru="Команды бота">Bot commands</span><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
       </div>
       <section class="demo" aria-label="Interactive example" data-aria-ru="Интерактивный пример">
@@ -432,7 +434,8 @@
         <div class="kicker" data-ru="Первая установка">Quick start</div>
         <h2 id="setup-heading" data-ru="Подключите первый компьютер">Connect your first computer</h2>
         <p data-ru="Начните с одного владельца, сервера Ubuntu и ПК с Windows и Hermes Desktop. Для этого примера понадобится личный бот Telegram.">Start with one owner, an Ubuntu server and a Windows PC running Hermes Desktop. You’ll also need your own Telegram bot.</p>
-        <a href="https://github.com/Lujker/acp-gateway/blob/ee0f6bd4aec3ff99846c0b63e6172ad8809fa1f8/docs/setup/self-install-pypi.ru.md" data-ru="Пошаговая инструкция →">Full walkthrough in Russian →</a>
+        <a href="https://github.com/Lujker/acp-gateway/blob/v0.3.0/docs/setup/self-install-pypi.ru.md" data-ru="Пошаговая инструкция →">Full walkthrough in Russian →</a>
+        <p class="upgrade-note"><span data-ru="Уже пользуетесь ACP Gateway? Версия 0.3.0 изменит базу при первом запуске. ">Already using ACP Gateway? Version 0.3.0 migrates your database on first startup. </span><a href="https://github.com/Lujker/acp-gateway/blob/v0.3.0/docs/setup/update-0.3.0.ru.md" data-ru="Сначала сохраните копию данных.">Back up your data first.</a></p>
       </div>
       <ol class="steps" role="list">
         <li class="step">
@@ -440,7 +443,7 @@
           <p><span data-ru="Сначала установите ">First install </span><a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a><span data-ru=", затем выполните команды в терминале на обоих устройствах.">, then run these commands in each terminal.</span></p>
           <div class="terminal">
             <div class="row"><span>PowerShell / Bash</span><button type="button" class="copy inline js-only" id="copy-command"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg><span data-ru="Копировать">Copy</span></button></div>
-            <pre><code id="install">uv tool install --python 3.12 "acp-gateway==0.2.8"
+            <pre><code id="install">uv tool install --python 3.12 "acp-gateway==0.3.0"
 uv tool update-shell</code></pre>
           </div>
           <p class="notice" role="status" id="copied"></p>
@@ -452,7 +455,7 @@ uv tool update-shell</code></pre>
         </li>
         <li class="step">
           <h3><span class="n" aria-hidden="true">03</span><span data-ru="Свяжите компьютер с сервером">Pair your PC</span></h3>
-          <p><span data-ru="На ПК запустите ">Run </span><code>acpgw connect</code><span data-ru=", укажите адрес и ID владельца. Сверьте данные в "> on the PC and enter the server address and owner ID. Check the request in </span><code>/pairing</code><span data-ru=", подтвердите подключение и настройте "> before approving it, then configure </span><a href="https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/hermes-attach.md#interactive-setup-development">Hermes</a><span data-ru=". Запустите коннектор.">. Start the connector.</span></p>
+          <p><span data-ru="На ПК запустите ">Run </span><code>acpgw connect</code><span data-ru=", укажите адрес и ID владельца. Сверьте данные в "> on the PC and enter the server address and owner ID. Check the request in </span><code>/pairing</code><span data-ru=", подтвердите подключение и настройте "> before approving it, then configure </span><a href="https://github.com/Lujker/acp-gateway/blob/v0.3.0/docs/setup/hermes-attach.md#interactive-setup-development">Hermes</a><span data-ru=". Запустите коннектор.">. Start the connector.</span></p>
         </li>
         <li class="step">
           <h3><span class="n" aria-hidden="true">04</span><span data-ru="Начните диалог">Start a conversation</span></h3>
@@ -471,9 +474,13 @@ uv tool update-shell</code></pre>
           <summary data-ru="Что делать, если ответ не пришёл?">What if a reply never arrives?</summary>
           <p><span data-ru="Найдите номер задачи в ">Find the job ID in </span><code>/jobs</code><span data-ru=". Проверьте доставку через ">. Check </span><code>/delivery JOB_ID</code><span data-ru=" и запросите сохранённый результат через ">, then retrieve the saved answer with </span><code>/result JOB_ID</code><span data-ru=". Повторная отправка исходного сообщения может запустить задачу ещё раз.">. Resending the original message could start a second job.</span></p>
         </details>
+        <details id="inbox">
+          <summary data-ru="Где увидеть задачи из разных каналов?">Where can I see tasks from all my channels?</summary>
+          <p><span data-ru="На диспетчере выполните ">On the dispatcher, run </span><code>acpgw inbox -i</code><span data-ru=". Центр задач показывает историю Telegram, CLI и MCP. Чтобы найти сбои доставки и запросы на подтверждение, используйте ">. The inbox collects Telegram, CLI and MCP tasks. To find delivery problems and pending approvals, use </span><code>acpgw inbox --attention</code><span data-ru=". Чтение ответа не запускает задание повторно.">. Reading an answer never reruns a task.</span> <a href="https://github.com/Lujker/acp-gateway/blob/v0.3.0/docs/setup/client-hub.md" data-ru="Центр задач" data-guide-ru="https://github.com/Lujker/acp-gateway/blob/v0.3.0/docs/setup/client-hub.ru.md">Inbox guide</a></p>
+        </details>
         <details>
           <summary data-ru="Какие агенты поддерживаются?">Which agents can I use?</summary>
-          <p><span data-ru="Для первого запуска рекомендуем Hermes Desktop. Поддержка управляемых профилей Codex и Claude Code экспериментальная. Для работы нужны локально настроенные агенты и их учётные записи.">Hermes Desktop is the recommended starting point. Managed Codex and Claude Code support is experimental. Set up your agents and their accounts locally.</span> <a href="https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/telegram-agent-profiles.md" data-ru="Профили агентов">Agent profiles</a></p>
+          <p><span data-ru="Для первого запуска рекомендуем Hermes Desktop. Поддержка управляемых профилей Codex и Claude Code экспериментальная. Для работы нужны локально настроенные агенты и их учётные записи.">Hermes Desktop is the recommended starting point. Managed Codex and Claude Code support is experimental. Set up your agents and their accounts locally.</span> <a href="https://github.com/Lujker/acp-gateway/blob/v0.3.0/docs/setup/telegram-agent-profiles.md" data-ru="Профили агентов">Agent profiles</a></p>
         </details>
         <details>
           <summary data-ru="Кто видит сообщения и даёт разрешения?">Who sees messages and approves requests?</summary>
@@ -482,14 +489,15 @@ uv tool update-shell</code></pre>
         <details id="domain">
           <summary data-ru="Можно указать домен вместо IP-адреса?">Can I use a domain instead of an IP address?</summary>
           <p><span data-ru="Да. Настройте DNS и сертификат для домена диспетчера. На ПК в ">Yes. Set up DNS and a certificate for the dispatcher domain. On the PC, run </span><code>acpgw connect</code><span data-ru=" укажите свой домен, например "> and enter your domain, such as </span><code>gw.example.net</code><span data-ru=". Для нестандартного пути введите полный адрес, например ">. For a custom path, enter the full address, such as </span><code>wss://gw.example.net/acpgw/connect</code><span data-ru=". Добавлять ">. Leave off </span><code>/pair</code><span data-ru=" в конце не нужно."> at the end.</span></p>
+          <p><span data-ru="Чтобы обращаться к привязанному ПК по удобному имени, задайте псевдоним в ">To give a paired PC a name, add an alias in </span><code>connector.aliases</code><span data-ru=". Команда ">. Run </span><code>acpgw addresses</code><span data-ru=" покажет имена и адрес WSS без обращения к сети."> to inspect the names and WSS address offline.</span></p>
         </details>
         <details>
           <summary data-ru="Нужно ли открывать порт на компьютере?">Does the PC need an open inbound port?</summary>
-          <p><span data-ru="Нет. Коннектор устанавливает исходящее соединение. Для доступа через интернет настройте защищённый адрес WSS на сервере и сверьте запрос на подключение.">No. The connector opens an outbound connection. For internet access, configure a WSS endpoint on the server and verify the pairing request.</span> <a href="https://github.com/Lujker/acp-gateway/blob/v0.2.8/docs/setup/connector-pairing.md" data-ru="Инструкция по подключению">Pairing guide</a></p>
+          <p><span data-ru="Нет. Коннектор устанавливает исходящее соединение. Для доступа через интернет настройте защищённый адрес WSS на сервере и сверьте запрос на подключение.">No. The connector opens an outbound connection. For internet access, configure a WSS endpoint on the server and verify the pairing request.</span> <a href="https://github.com/Lujker/acp-gateway/blob/v0.3.0/docs/setup/connector-pairing.md" data-ru="Инструкция по подключению">Pairing guide</a></p>
         </details>
         <details>
           <summary data-ru="Как обновить существующую установку?">How do I upgrade an existing installation?</summary>
-          <p><span data-ru="Сохраните резервную копию и обновите диспетчер и коннекторы. Для восстановления соединения после краткого сбоя версия 0.2.8 нужна с обеих сторон.">Back up your data, then upgrade the dispatcher and connectors. Both ends need 0.2.8 to recover streams after short disconnects.</span> <a href="https://github.com/Lujker/acp-gateway/blob/main/docs/setup/update-0.2.8.ru.md" data-ru="Порядок обновления">Upgrade guide in Russian</a></p>
+          <p><span data-ru="Перед первым запуском 0.3.0 сделайте согласованную резервную копию. Схема базы изменится с 10 на 12. Обновите диспетчер, затем коннекторы по одному. Для отката восстановите предыдущую версию и её копию данных.">Take a consistent backup before starting 0.3.0. The database moves from schema 10 to 12. Update the dispatcher first, then one connector at a time. A rollback requires the previous program and its matching backup.</span> <a href="https://github.com/Lujker/acp-gateway/blob/v0.3.0/docs/setup/update-0.3.0.ru.md" data-ru="Порядок обновления">Upgrade guide in Russian</a></p>
         </details>
       </div>
     </section>
@@ -510,6 +518,7 @@ uv tool update-shell</code></pre>
       const root = document.documentElement;
       const all = selector => [...document.querySelectorAll(selector)];
       const translations = all("[data-ru]").map(node => [node, node.textContent]);
+      const guides = all("[data-guide-ru]").map(node => [node, node.href]);
       const labels = all("[data-aria-ru]").map(node => [node, node.getAttribute("aria-label")]);
       const languages = all("[data-lang]");
       const notice = document.getElementById("copied");
@@ -530,6 +539,7 @@ uv tool update-shell</code></pre>
         translations.forEach(([node, en]) => {
           node.textContent = russian ? node.dataset.ru : en;
         });
+        guides.forEach(([node, en]) => { node.href = russian ? node.dataset.guideRu : en; });
         labels.forEach(([node, en]) => {
           node.setAttribute("aria-label", russian ? node.dataset.ariaRu : en);
         });
