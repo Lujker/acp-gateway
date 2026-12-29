@@ -222,6 +222,7 @@ def run(cfg, args):
     elif "enabled" in result:
         if result["enabled"]:
             print_line(f"Enabled on {result['computer']} until {_stamp(result['expires_at'])}")
+            print_line(f"At most {result['remaining_seconds']} seconds remaining on this PC.")
             print_line(f"Private test summary: {result['report_path']}")
             print_line("Prepare a task with acpgw offline prepare")
         else:

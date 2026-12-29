@@ -27,6 +27,11 @@ sequenceDiagram
     Note over PC: delivered
 ```
 
+When upgrading an early connector build, first read about the
+[local journal v2 upgrade](offline.md). The PC checks both UTC and elapsed
+time before transmission, including time spent waiting in the queue.
+Expiry establishes nothing about the arrival of an earlier copy.
+
 ## Enable both ends
 
 [Verify a backup](standby.md) before the first normal start. This branch

@@ -9,6 +9,7 @@ from functools import partial
 
 from acp_gateway.connectors import offline
 from acp_gateway.connectors.offline_publication import RETRY_SECONDS, acknowledge, claim
+from acp_gateway.connectors.offline_storage import persist_reset
 from acp_gateway.connectors.offline_worker import _version
 from acp_gateway.connectors.protocol import ProtocolError
 from acp_gateway.log import get_logger
@@ -19,6 +20,15 @@ class OfflinePublisher:
         self.cfg, self.launch, self.maintenance = cfg, launch, maintenance
         self.owner = offline.enrollment(launch, credential)
         self.active = False
+        self.reset = None
+
+    async def flush_reset(self, stopping):
+        # The next WSS session may have a different _Session but shares this
+        # publisher. Do not retry a report until any observed reset is durable.
+        if self.reset is not None:
+            data = self.cfg.settings.resolved_data_dir()
+            await _disk(stopping, persist_reset, data, self.reset)
+            self.reset = None
 
     def maintenance_status(self):
         return {"pending_requests": int(self.active)}
@@ -58,7 +68,7 @@ class _Session:
     def receive(self, ack):
         if self.pending is None:
             return
-        frame, _, response = self.pending
+        frame, _, response, _ = self.pending
         if (
             not response.done()
             and ack.request == frame.request
@@ -67,7 +77,7 @@ class _Session:
         ):
             response.set_result(ack)
 
-    def _submit(self, loop, peer, stopping, frame):
+    def _submit(self, loop, peer, stopping, frame, budget):
         """Enqueue under the journal lease. Never hold it for a network round trip."""
         queued = Future()
 
@@ -83,11 +93,12 @@ class _Session:
                     and peer.outbox.empty()
                     and self.publisher.maintenance.token is None
                     and frame.epoch == peer.epoch
+                    and budget.live()
                     and frame.report.updated_at <= offline.now() < frame.until
                 ):
                     response = loop.create_future()
-                    sent = peer.enqueue(frame)
-                    self.pending = frame, sent, response
+                    sent = peer.enqueue(frame, offline_budget=budget)
+                    self.pending = frame, sent, response, budget
                     admitted = True
             except (BufferError, ConnectionError):
                 queued.set_result(False)
@@ -116,6 +127,7 @@ class _Session:
         service.active = True
         stopping = threading.Event()
         try:
+            await service.flush_reset(stopping)
             submit = partial(self._submit, asyncio.get_running_loop(), peer, stopping)
             await _disk(
                 stopping, claim, service.cfg, service.owner, peer.epoch, stopping, submit=submit
@@ -123,7 +135,7 @@ class _Session:
             self.warned = False
             if self.pending is None:
                 return False
-            _, sent, response = self.pending
+            _, sent, response, _ = self.pending
             async with asyncio.timeout(10):
                 await sent
                 ack = await response
@@ -136,13 +148,23 @@ class _Session:
         finally:
             stopping.set()
             if self.pending is not None:
-                for future in self.pending[1:]:
+                _, sent, response, budget = self.pending
+                if budget.reset.is_set():
+                    service.reset = budget
+                for future in (sent, response):
                     if not future.done():
                         future.cancel()
                     elif not future.cancelled():
                         future.exception()
                 self.pending = None
-            service.active = False
+            try:
+                await service.flush_reset(stopping)
+            except (OSError, ValueError):
+                if not self.warned:
+                    get_logger(__name__).warning("offline delivery blocked pending clock check")
+                    self.warned = True
+            finally:
+                service.active = False
 
     async def run(self, peer):
         # Poll metadata only. An unchanged file still gets a periodic scan

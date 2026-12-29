@@ -26,6 +26,11 @@ sequenceDiagram
     M-->>H: Recorded status, model unverified
 ```
 
+Before upgrading an early build, see the v2 journal section in
+[Local tasks](offline.md). If elapsed time runs out before the UTC deadline,
+the PC stops the pending check as `cancelled`. Moving the clock back cannot
+extend the elapsed limit.
+
 ## 1. Select the profile on mini
 
 Use a paired connector with a saved connection, its own data directory

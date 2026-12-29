@@ -13,8 +13,8 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from acp_gateway.agents.tls import normalize_fingerprint
-from acp_gateway.connectors import offline
-from acp_gateway.connectors.offline_storage import JournalBusy, journal
+from acp_gateway.connectors import offline, offline_clock
+from acp_gateway.connectors.offline_storage import JournalBusy, journal, persist_reset
 
 if TYPE_CHECKING:
     from acp_gateway.config import AppConfig
@@ -45,6 +45,7 @@ def _current(db, contact, task_id, *, agent=False):
     t = offline.now()
     offline._check_clock(t, policy["last_time"])
     offline._advance(db, t)
+    policy = offline_clock.policy(db)
     if t >= policy["expires"]:
         raise ValueError("offline permission expired")
     if agent:
@@ -77,6 +78,7 @@ class Grant:
     issued: int
     expires: int
     started: float
+    _window: offline_clock.Window
     _marker: bytes
     _last: _Observation
     _closed: Event = field(default_factory=Event)
@@ -115,6 +117,7 @@ class Grant:
         with journal(cfg.settings.resolved_data_dir()) as (db, _):
             row, t, expires = _current(db, contact, task_id, agent=agent)
             started = monotonic()
+            budget = offline_clock.window(db).limit(ttl)
             if agent:
                 from acp_gateway.connectors import offline_agent
 
@@ -136,12 +139,17 @@ class Grant:
                 t,
                 min(expires, t + ttl),
                 started,
+                budget,
                 marker,
                 _Observation(t, 0.0, _stamp(cfg)),
             )
 
     def close(self):
         self._closed.set()
+
+    def persist_reset(self):
+        if self._window.reset.is_set():
+            persist_reset(self.cfg.settings.resolved_data_dir(), self._window)
 
     def live(self):
         with self._lock:
@@ -150,7 +158,8 @@ class Grant:
             t = offline.now()
             elapsed = monotonic() - self.started
             if not (
-                self._last.utc <= t < self.expires
+                self._window.live()
+                and self._last.utc <= t < self.expires
                 and self._last.elapsed <= elapsed < self.expires - self.issued
                 and abs(t - self.issued - elapsed) <= 2
                 and self.contact.pair.current()

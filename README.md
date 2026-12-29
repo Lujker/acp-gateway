@@ -142,6 +142,9 @@ You can [check a specific Goose or Hermes endpoint](docs/setup/offline-agent.md)
 from your other PC without starting a conversation or calling a model.
 You can also [select one outcome for delivery](docs/setup/offline-delivery.md)
 when the secure connection returns.
+If you tried an earlier build of this branch, read the
+[local journal v2 upgrade notes](docs/setup/offline.md) before updating.
+The first access closes old grants and stops pending work.
 
 ## Versions and support
 

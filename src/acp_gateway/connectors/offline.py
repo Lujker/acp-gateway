@@ -9,6 +9,7 @@ import time
 from uuid import uuid4
 
 from acp_gateway.config import load_config
+from acp_gateway.connectors import offline_clock as clock
 from acp_gateway.connectors.control import read_credential
 from acp_gateway.connectors.launch import ConnectorLaunch
 from acp_gateway.connectors.offline_storage import REPORT, checked_counts, journal, read_report
@@ -79,12 +80,7 @@ def _check_clock(t, previous):
 
 def _advance(db, t):
     # A clock rollback must not revive expired work, even after a refused operation.
-    db.execute("UPDATE policy SET last_time=? WHERE last_time<?", (t, t))
-    db.execute(
-        "UPDATE tasks SET state='expired',changed=deadline "
-        "WHERE state IN ('prepared','queued') AND deadline<=?",
-        (t,),
-    )
+    clock.advance(db, t)
     db.execute(
         "DELETE FROM tasks WHERE state NOT IN ('prepared','queued') AND changed<=?",
         (t - RETENTION,),
@@ -92,19 +88,27 @@ def _advance(db, t):
     db.commit()
 
 
-def _at_start(db, previous, deadline, confirm):
+def _at_start(db, previous, row, confirm):
     # A slow check may cross a UTC second. Persist that observation so a
     # crash can't unexpire other work. After each write we must recheck the
     # credentials and deadline before any effect. Bound stalls and clock jumps.
     for _ in range(5):
+        budget = clock.window(db, row)
         target = confirm()
         started = now()
+        live = budget.live()
+        if budget.reset.is_set():
+            clock.fence_reset(db, budget)
         _check_clock(started, previous)
+        if started >= row["deadline"]:
+            _advance(db, started)
+            return started, None, "expired"
+        if not live:
+            _advance(db, started)
+            return started, None, "cancelled"
         if started == previous:
-            return started, target
+            return started, target, None
         _advance(db, started)
-        if started >= deadline:
-            return started, None
         previous = started
     raise ValueError("could not confirm offline access in time, check the original ID")
 
@@ -177,9 +181,9 @@ def _run(cfg, db, directory, row, t, stopping=None, *, verify=None):
         if verify is not None:
             verify()
 
-    started, _ = _at_start(db, t, row["deadline"], confirm)
-    if started >= row["deadline"]:
-        state, values = "expired", {}
+    started, _, closed = _at_start(db, t, row, confirm)
+    if closed:
+        state, values = closed, {}
     else:
         try:
             values = read_report(directory)
@@ -231,19 +235,29 @@ def execute(cfg, command, *, task_id=None, ttl=None):
                 "UPDATE tasks SET state='cancelled',changed=? WHERE state IN ('prepared','queued')",
                 (t,),
             )
-            db.execute("UPDATE policy SET owner=NULL,expires=0,last_time=?", (t,))
+            db.execute(
+                "UPDATE policy SET owner=NULL,expires=0,until_tick=0,last_tick=0,"
+                "generation=NULL,last_time=?",
+                (t,),
+            )
             return {"enabled": False}
         _check_clock(t, policy["last_time"])
         if policy["owner"] is not None and policy["owner"] != owner:
             raise ValueError("offline enrollment changed, disable the old grant first")
         _advance(db, t)
+        policy = clock.policy(db)
         expiry = policy["expires"]
         if command in {"status", "enable"}:
             if command == "enable" and expiry <= t:
                 expiry = t + ttl
-                db.execute("UPDATE policy SET owner=?,expires=?", (owner, expiry))
+                db.execute(
+                    "UPDATE policy SET owner=?,expires=?,until_tick=?,generation=randomblob(16)",
+                    (owner, expiry, policy["last_tick"] + clock.NS * ttl),
+                )
+            remaining = min(max(0, expiry - t), clock.window(db).seconds())
             return {
-                "enabled": expiry > t,
+                "enabled": remaining > 0,
+                "remaining_seconds": remaining,
                 "computer": computer,
                 "expires_at": expiry,
                 "report_path": str(directory / REPORT),
@@ -257,9 +271,9 @@ def execute(cfg, command, *, task_id=None, ttl=None):
                 raise ValueError("offline journal full, wait for retention cleanup")
             task_id = uuid4().hex
             db.execute(
-                "INSERT INTO tasks(id,owner,issued,deadline,changed,state) "
-                "VALUES(?,?,?,?,?,'prepared')",
-                (task_id, owner, t, min(expiry, t + ttl), t),
+                "INSERT INTO tasks(id,owner,issued,deadline,changed,until_tick,state) "
+                "VALUES(?,?,?,?,?,?,'prepared')",
+                (task_id, owner, t, min(expiry, t + ttl), t, clock.window(db).limit(ttl).end),
             )
         if command in {"list", "results"}:
             rows = db.execute(
@@ -310,7 +324,7 @@ def drain_one(cfg, enrollment_at_launch, stopping):
         t = now()
         _check_clock(t, policy["last_time"])
         _advance(db, t)
-        if policy["expires"] <= t or stopping.is_set():
+        if clock.policy(db)["expires"] <= t or stopping.is_set():
             return False
         row = db.execute(
             "SELECT * FROM tasks WHERE state='queued' AND owner=? ORDER BY changed,rowid LIMIT 1",

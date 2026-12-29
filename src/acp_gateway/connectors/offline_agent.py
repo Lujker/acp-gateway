@@ -8,7 +8,7 @@ import time
 from contextlib import ExitStack, contextmanager
 from uuid import uuid4
 
-from acp_gateway.connectors import offline, offline_target
+from acp_gateway.connectors import offline, offline_clock, offline_target
 from acp_gateway.connectors.offline_storage import JournalBusy, journal
 
 MAX_CHECKS = 128
@@ -27,6 +27,7 @@ _SCHEMA = (
         changed INTEGER NOT NULL CHECK(typeof(changed)='integer' AND changed>=issued),
         state TEXT NOT NULL CHECK(state IN
             ('prepared','unknown','expired','cancelled','failed','succeeded')),
+        until_tick INTEGER NOT NULL CHECK(typeof(until_tick)='integer' AND until_tick>0),
         endpoint TEXT,
         CHECK(CASE state
             WHEN 'succeeded' THEN endpoint IS 'reachable'
@@ -101,7 +102,7 @@ def _current(db, owner):
     t = offline.now()
     offline._check_clock(t, policy["last_time"])
     offline._advance(db, t)
-    return t, policy["expires"]
+    return t, offline_clock.policy(db)["expires"]
 
 
 def confirm(cfg, row):
@@ -123,9 +124,18 @@ def _prepare(cfg, db, computer, owner, alias, ttl, t, expiry):
         raise ValueError("agent check journal full, wait for retention cleanup")
     task_id = uuid4().hex
     db.execute(
-        "INSERT INTO offline_agent_checks(id,owner,alias,binding,issued,deadline,changed,state) "
-        "VALUES(?,?,?,?,?,?,?,'prepared')",
-        (task_id, owner, alias, target.binding, t, min(t + ttl, expiry), t),
+        "INSERT INTO offline_agent_checks(id,owner,alias,binding,issued,deadline,changed,"
+        "until_tick,state) VALUES(?,?,?,?,?,?,?,?,'prepared')",
+        (
+            task_id,
+            owner,
+            alias,
+            target.binding,
+            t,
+            min(t + ttl, expiry),
+            t,
+            offline_clock.window(db).limit(ttl).end,
+        ),
     )
     row = load(db, owner, task_id)
     confirm(cfg, row)
@@ -231,11 +241,11 @@ def perform(cfg, identity, command, task_id, *, grant=None, verify=None, enqueue
             fence(db)
             return target
 
-        started, target = offline._at_start(db, t, row["deadline"], validated_target)
-        if started >= row["deadline"]:
+        started, target, closed = offline._at_start(db, t, row, validated_target)
+        if closed:
             db.execute(
-                "UPDATE offline_agent_checks SET state='expired',changed=? WHERE id=?",
-                (started, task_id),
+                "UPDATE offline_agent_checks SET state=?,changed=? WHERE id=?",
+                (closed, started, task_id),
             )
             db.commit()
             return result(db, load(db, owner, task_id))

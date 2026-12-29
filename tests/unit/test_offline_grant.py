@@ -19,6 +19,7 @@ def local(tmp_path, monkeypatch):
     cfg = enrolled(tmp_path)
     clock = SimpleNamespace(utc=1_798_000_000, elapsed=100.25)
     monkeypatch.setattr(offline, "now", lambda: clock.utc)
+    monkeypatch.setattr("acp_gateway.connectors.offline_clock._elapsed_ns", lambda: 10**12)
     monkeypatch.setattr(auth, "monotonic", lambda: clock.elapsed)
     computer, owner = offline._owner(cfg)
     online = [True]

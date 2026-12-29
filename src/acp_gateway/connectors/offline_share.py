@@ -265,3 +265,4 @@ async def share(grant: Grant, links, port):
             # scheduled turn. The closed grant makes them exit before TLS.
             await asyncio.gather(current, return_exceptions=True)
         await asyncio.gather(*listener.acceptors, return_exceptions=True)
+        await asyncio.to_thread(grant.persist_reset)

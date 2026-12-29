@@ -127,7 +127,22 @@ def test_offline_guide_matches_cli_and_default_policy(suffix):
         "results",
         "disable",
     }
-    for term in ("test-report.json", "512", "1024", "900", "unknown", "relay_only", "tasks.lock"):
+    for term in (
+        "test-report.json",
+        "512",
+        "1024",
+        "900",
+        "unknown",
+        "relay_only",
+        "tasks.lock",
+        "remaining_seconds",
+        "v2",
+        "stopped_unconfirmed",
+        "CLOCK_BOOTTIME",
+        "QueryPerformanceCounter",
+        "10:01:58",
+        "10:02:00",
+    ):
         assert term in guide
     for target in re.findall(r"\]\(([^)]+)\)", guide):
         assert (guide_path.parent / target).is_file()
@@ -279,3 +294,22 @@ def test_offline_agent_guides_bind_one_profile_and_one_operation(suffix, tmp_pat
         assert term in guide
     for target in re.findall(r"\]\(([^)]+)\)", guide):
         assert (file.parent / target).is_file()
+
+
+@pytest.mark.parametrize("suffix", ["", ".ru"])
+def test_offline_access_table_documents_settings_that_default_to_off(suffix):
+    guide = (ROOT / "docs" / "setup" / f"offline{suffix}.md").read_text(encoding="utf-8")
+    fields = {
+        "offline_worker": False,
+        "offline_agent_checks": (),
+        "publish_offline_results": False,
+        "accept_offline_results": False,
+        "mesh": None,
+    }
+    settings = Settings().connector
+    for name, value in fields.items():
+        assert getattr(settings, name) == value
+        if name != "mesh":
+            assert any(line.startswith("|") and f"`{name}`" in line for line in guide.splitlines())
+    assert f"(mesh-lan{suffix}.md)" in guide
+    assert "`offline disable`" in guide

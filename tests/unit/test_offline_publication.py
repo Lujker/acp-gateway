@@ -29,6 +29,7 @@ def local(tmp_path, monkeypatch):
     cfg = configure(enrolled(tmp_path))
     clock = [START]
     monkeypatch.setattr(offline, "now", lambda: clock[0])
+    monkeypatch.setattr("acp_gateway.connectors.offline_clock._elapsed_ns", lambda: 10**12)
     offline.execute(cfg, "enable", ttl=3600)
     report(tmp_path)
     return cfg, clock
@@ -294,7 +295,8 @@ def test_local_status_never_replaces_already_admitted_output(local):
     delivery(cfg, "publish", key)
     sent = []
 
-    def submit(frame):
+    def submit(frame, budget):
+        assert budget.live()
         with pytest.raises(JournalBusy):
             delivery(cfg, "stop-delivery", key)
         sent.append(frame)

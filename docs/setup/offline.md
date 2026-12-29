@@ -6,13 +6,32 @@
 Suppose your home PC finished its tests while the dispatcher was offline.
 As the local owner you can save the three counters from a completed report,
 restart the connector and look up the same outcome by ID after the input
-file changes. This action never launches a test, shell or model. No data
-is sent to the dispatcher or to peers by the commands on this page.
+file changes. This action never launches a test, shell or model. The local
+report commands below keep your data on this PC.
 For a short, explicit session on a private LAN, see
 [share one task with your other PC](offline-share.md).
 You can separately [select a result for the dispatcher](offline-delivery.md).
 The same local grant allows an [agent check](offline-agent.md) if you
 explicitly list the profile in `connector.offline_agent_checks`.
+
+> **Earlier builds of this branch.** The first access upgrades the local
+> journal to v2 and closes old grants. Read “Local journal v2 upgrade”
+> below before updating.
+
+## Who gets access
+
+| Action | Required permission | Who sees the result |
+| --- | --- | --- |
+| Read a report | Run `offline enable`, then prepare and run a task on the original PC | The owner on the original PC |
+| Read in the background | Also enable `offline_worker` and queue the specific ID | The result stays on the original PC |
+| Check an agent | List the profile in `offline_agent_checks`, prepare a separate ID and run the check | The PC shows protocol status. No model is called |
+| Share one ID | Verify the fingerprint and open a temporary `share` session | The selected PC can read one outcome. Running and cancelling need separate flags |
+| Deliver a result | Enable `publish_offline_results` on the PC and `accept_offline_results` on the dispatcher, then select a report ID | The dispatcher administrator sees that report summary |
+
+`offline disable` closes the local grant, the second PC's access and future
+send attempts. A copy already handed off may arrive. The connector keeps its
+regular enrollment and [discovery settings](mesh-lan.md). Reading a single
+report locally needs no mesh setup.
 
 ## Try it once
 
@@ -71,6 +90,53 @@ Expect `succeeded` and `{"passed": 47, "failed": 1, "skipped": 2}` under
 failed. Running the same ID again returns its saved outcome. Use `list` to
 find a forgotten ID and `results` to read retained outcomes including
 uncertain ones. Both operations are local.
+
+## How expiry works
+
+When a journal exists, `remaining_seconds` in `offline status --json`
+estimates the maximum whole seconds left on the local grant, rounded up
+at the time of the check. The PC enforces two limits, UTC and elapsed time
+according to its system counter. As soon as either limit is reached, the
+action can no longer start. Closing the app or waiting for the network
+adds no time. The counter readings stay on the PC.
+
+| Event | Outcome |
+| --- | --- |
+| Prepared at 10:00:00 UTC for 120 seconds | Start strictly before 10:02:00 UTC and before 120 seconds have elapsed. |
+| 120 seconds elapsed, the clock still reads 10:01:58 UTC | The PC stops the pending action as `cancelled`. |
+| The clock reads 10:02:00 UTC, only 119 seconds elapsed | The UTC deadline has passed. The state is `expired`. |
+| Admission before expiry, answer later | The result can still be saved and checked by the original ID. |
+
+The connector uses `CLOCK_BOOTTIME` on Linux and `QueryPerformanceCounter`
+on Windows to include time asleep. Physical sleep and reboot tests are
+still pending.
+
+If the counter falls below the saved value, the PC closes the old grant.
+This also applies when UTC moves backwards at the same time. Access stays
+blocked while UTC is below the last recorded time. You can still revoke
+the grant with `offline disable` even if the clock is wrong.
+
+A busy or unavailable journal can prevent durable revocation. Close the
+temporary session, restore access to the journal and check `offline status`.
+Repeat `offline disable` if needed. Before issuing a new grant, check the
+clock and look up the original IDs. Recovery depends on the OS clocks and
+journal integrity. It cannot cover a full rollback, manipulation of both
+clocks or a reboot indistinguishable from normal readings.
+
+### Local journal v2 upgrade
+
+This affects earlier development builds of this branch. The first
+access to a v1 journal, including `status` or the background queue,
+upgrades it to v2. Close old sessions on the PC and keep a consistent
+copy of the directory for comparison before upgrading. An older client
+will no longer open this journal.
+
+Recorded outcomes and `unknown` survive within retention. V1 cannot
+establish time remaining. Pending tasks and agent checks are cancelled,
+temporary access ends and pending deliveries stop. For `stopped_unconfirmed`,
+check the dispatcher for a copy. After checking, enable local work again
+if needed. The separate dispatcher database upgrade is covered in
+[the delivery guide](offline-delivery.md).
 
 ## Queue work for the connector
 

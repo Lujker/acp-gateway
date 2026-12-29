@@ -27,6 +27,11 @@ storage before the PC marks a delivery complete. The dynamic mesh branch
 requires a [consistent backup before migrating to schema 17](setup/standby.md),
 even when delivery is disabled.
 
+An early offline journal upgrades from v1 to v2 on first access, including
+a status check. Previous grants close because elapsed time cannot be
+reconstructed. Review the [transition and recovery guidance](setup/offline.md)
+before updating. Known and unknown outcomes remain available within retention.
+
 [LAN discovery](setup/mesh-lan.md) allows a configured fallback hop to
 change its address on selected local IPv4 interfaces. Each side must
 approve the path and pin its neighbor's certificate. A separate pair key

@@ -6,10 +6,12 @@ import json
 import os
 import sqlite3
 import stat
+import time
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from acp_gateway.connectors import offline_clock
 from acp_gateway.maintenance_worker import lease
 from acp_gateway.storage.local_volume import is_local_volume
 
@@ -233,15 +235,34 @@ def _open_store(directory, *, fresh):
             conn.execute("PRAGMA max_page_count=2048")
             if fresh:
                 conn.executescript(_SCHEMA)
-            if conn.execute("PRAGMA user_version").fetchone() != (1,):
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (1, 2):
                 raise ValueError("unsupported offline journal schema")
             conn.row_factory = sqlite3.Row
             conn.execute("BEGIN IMMEDIATE")
             store = _Journal(conn, fd, fresh=fresh)
+            if version == 1:
+                offline_clock.upgrade(store)
+            offline_clock.fence_reset(store)
             yield store
             store.commit()
     except FileNotFoundError:
         raise ValueError("offline journal files missing") from None
+
+
+def persist_reset(data: Path, budget: offline_clock.Window):
+    """Persist an asynchronous observation off the loop, without replaying work."""
+    if not budget.reset.is_set():
+        return
+    for attempt in range(4):
+        try:
+            with journal(data) as (db, _):
+                offline_clock.fence_reset(db, budget)
+            return
+        except JournalBusy:
+            if attempt == 3:
+                raise
+            time.sleep(0.05 * (2**attempt))
 
 
 def checked_counts(pairs):

@@ -21,6 +21,7 @@ def local(tmp_path, monkeypatch):
     cfg = enrolled(tmp_path)
     clock = [START]
     monkeypatch.setattr(offline, "now", lambda: clock[0])
+    monkeypatch.setattr("acp_gateway.connectors.offline_clock._elapsed_ns", lambda: 10**12)
 
     def op(command, task_id=None, *, ttl=None):
         return offline.execute(cfg, command, task_id=task_id, ttl=ttl)

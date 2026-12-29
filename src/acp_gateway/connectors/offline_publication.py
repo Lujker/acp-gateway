@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from uuid import uuid4
 
-from acp_gateway.connectors import offline
+from acp_gateway.connectors import offline, offline_clock
 from acp_gateway.connectors.launch import ConnectorLaunch
 from acp_gateway.connectors.offline_storage import journal
 from acp_gateway.connectors.protocol import OfflineReport, OfflineSummary
@@ -15,6 +15,7 @@ _TABLE = """
 CREATE TABLE IF NOT EXISTS offline_publication (
     id TEXT NOT NULL PRIMARY KEY,
     until INTEGER NOT NULL CHECK(typeof(until)='integer' AND until>0),
+    until_tick INTEGER NOT NULL CHECK(typeof(until_tick)='integer' AND until_tick>0),
     state TEXT NOT NULL CHECK(state IN
         ('queued','unconfirmed','delivered','stopped','stopped_unconfirmed',
          'expired','expired_unconfirmed','conflict')),
@@ -56,17 +57,7 @@ def _current(db, owner):
     offline._check_clock(t, policy["last_time"])
     offline._advance(db, t)
     db.execute("BEGIN IMMEDIATE")
-    if _exists(db):
-        changed = db.execute(
-            "UPDATE offline_publication SET token=NULL,state=CASE state "
-            "WHEN 'queued' THEN 'expired' ELSE 'expired_unconfirmed' END "
-            "WHERE until<=? AND state IN ('queued','unconfirmed')",
-            (t,),
-        )
-        if changed.rowcount:
-            db.commit()
-            db.execute("BEGIN IMMEDIATE")
-    return t, policy["expires"]
+    return t, offline_clock.policy(db)["expires"]
 
 
 def _check(cfg, row, stopping=None):
@@ -103,9 +94,9 @@ def delivery(cfg, command, task_id, *, ttl=None):
                 db.execute(sql)
             until = min(t + ttl, expires, row["changed"] + offline.RETENTION)
             db.execute(
-                "INSERT INTO offline_publication(id,until,state) VALUES(?,?,'queued') "
-                "ON CONFLICT(id) DO NOTHING",
-                (task_id, until),
+                "INSERT INTO offline_publication(id,until,until_tick,state) "
+                "VALUES(?,?,?,'queued') ON CONFLICT(id) DO NOTHING",
+                (task_id, until, offline_clock.window(db).limit(until - t).end),
             )
         elif not _exists(db):
             return {**info, "delivery": "not_published"}
@@ -146,7 +137,8 @@ def claim(cfg, enrollment, epoch, stopping, *, submit=None):
             return None
         t, expiry = _current(db, owner)
         row = db.execute(
-            "SELECT tasks.*,p.until,p.state AS prior,p.attempted,p.token "
+            "SELECT tasks.*,p.until,p.until_tick AS send_until,p.state AS prior,"
+            "p.attempted,p.token "
             "FROM offline_publication p JOIN tasks USING(id) "
             "WHERE tasks.owner=? AND p.state IN ('queued','unconfirmed') "
             "AND (p.attempted=0 OR p.attempted<=?) ORDER BY p.attempted,p.rowid LIMIT 1",
@@ -156,6 +148,7 @@ def claim(cfg, enrollment, epoch, stopping, *, submit=None):
             return None
         if not t < row["until"] <= expiry:
             raise ValueError("invalid delivery deadline")
+        budget = offline_clock.window(db, {"until_tick": row["send_until"]})
         _check(cfg, row, stopping)
         summary = offline._summary(row, computer)
         del summary["computer"]
@@ -176,11 +169,17 @@ def claim(cfg, enrollment, epoch, stopping, *, submit=None):
         db.commit()
         _check(cfg, row, stopping)
         current = offline.now()
+        live = budget.live()
+        if budget.reset.is_set():
+            offline_clock.fence_reset(db, budget)
         offline._check_clock(current, t)
-        if current >= frame.until:
+        if current >= frame.until or not live:
             _current(db, owner)
             return None
-        if submit is not None and submit(frame) is False:
+        if submit is not None and submit(frame, budget) is False:
+            if budget.reset.is_set():
+                offline_clock.fence_reset(db, budget)
+                return None
             # Positive evidence of non-admission. Keep an older unconfirmed
             # attempt intact, and do not spend a retry slot on a busy writer.
             db.execute(

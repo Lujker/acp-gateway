@@ -29,6 +29,10 @@ sequenceDiagram
     M-->>H: Three counts from the journal
 ```
 
+When upgrading an early build, see the [local journal v2 notes](offline.md).
+A session ends by its own limit or the remaining local grant, whichever
+comes first. Both UTC and elapsed time apply.
+
 ## 1. Prepare both of your computers
 
 Each computer needs a saved enrollment, a local profile and its own key.

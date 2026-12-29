@@ -500,7 +500,7 @@ class RelayPeer:
             "last_stream_error": self.failures.get(alias),
         }
 
-    def enqueue(self, frame):
+    def enqueue(self, frame, *, offline_budget=None):
         """Queue on the event loop. Caller owns the completion future."""
         if self.closed.is_set():
             raise ConnectionError("computer disconnected")
@@ -517,7 +517,9 @@ class RelayPeer:
         deadline = None
         if isinstance(frame, OfflineReport):
             utc = time.time()
-            deadline = (utc, frame.until, time.monotonic() + (frame.until - utc))
+            if offline_budget is None:
+                raise ValueError("missing local offline delivery lifetime")
+            deadline = (utc, frame.until, time.monotonic() + (frame.until - utc), offline_budget)
         self.outbox.put_nowait((payload, size, control, done, deadline))
         if control:
             self.out_controls += 1
@@ -545,10 +547,11 @@ class RelayPeer:
                 # A preceding write may have consumed the entire send window.
                 # Drop just this report. Other traffic must continue normally.
                 if deadline is not None:
-                    submitted, until, limit = deadline
+                    submitted, until, limit, budget = deadline
                     if (
                         done.cancelled()
                         or self.closed.is_set()
+                        or not budget.live()
                         or not submitted <= time.time() < until
                         or time.monotonic() >= limit
                     ):

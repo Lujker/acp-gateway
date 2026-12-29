@@ -8,11 +8,17 @@ from uuid import uuid4
 import pytest
 
 from acp_gateway.config import load_config
+from acp_gateway.connectors import offline_clock
 from acp_gateway.connectors.launch import ConnectorLaunch
 from acp_gateway.connectors.maintenance import ConnectorMaintenance
 from acp_gateway.connectors.protocol import OfflineAck, OfflineReport, ProtocolError, encode_frame
 from acp_gateway.connectors.relay import RelayPeer
 from fakes.offline import TOKEN, enrolled
+
+
+def active_lifetime():
+    t = offline_clock.tick()
+    return offline_clock.Window(t, t + 60 * offline_clock.NS)
 
 
 def message(epoch):
@@ -130,7 +136,7 @@ async def test_drain_cancellation_waits_for_worker_and_fences_unsent_frames(read
     def blocking(cfg, owner, epoch, stopping, *, submit):
         started.set()
         assert release.wait(10)
-        submit(message(epoch))
+        submit(message(epoch), active_lifetime())
 
     monkeypatch.setattr(offline_upload, "claim", blocking)
     token = service.apply("prepare")["token"]
@@ -163,7 +169,7 @@ async def test_ack_only_for_current_queued_packet_and_no_write_after_closure(rea
     acked = []
 
     def choose(cfg, owner, epoch, stopping, *, submit):
-        submit(frame)
+        submit(frame, active_lifetime())
         return frame
 
     def mark(cfg, owner, ack):
@@ -232,7 +238,7 @@ async def test_writer_rechecks_deadline_after_previous_slow_send(change, monkeyp
     first = peer.enqueue(Ping(sequence=0))
     try:
         await asyncio.wait_for(start.wait(), 3)
-        submitted = peer.enqueue(packet)
+        submitted = peer.enqueue(packet, offline_budget=active_lifetime())
         if change == "expiry":
             clock[0] += 1
         elif change == "rollback":

@@ -1032,10 +1032,44 @@ async def test_quality_falls_through_when_faster_route_becomes_unreachable(fleet
             assert not f.agents
 
 
-def discovered_chain(fleet, tmp_path, monkeypatch):
-    """Use the existing synthetic WSS fleet. Never send multicast on the host."""
+def _reserve_links(stack, addresses, used):
+    """Use one OS-assigned port for both protocols and every simulated IP of a node."""
+    import errno
     import ipaddress
     import socket
+    from contextlib import ExitStack
+
+    conflict = {errno.EADDRINUSE, errno.EACCES}
+    if hasattr(errno, "WSAEADDRINUSE"):
+        conflict.update((errno.WSAEADDRINUSE, errno.WSAEACCES))
+    for attempt in range(8):
+        try:
+            with ExitStack() as batch:
+                port = 0
+                sockets = {}
+                for host in addresses:
+                    assert ipaddress.IPv4Address(host).is_loopback
+                    udp = batch.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                    udp.bind((host, port))
+                    port = udp.getsockname()[1]
+                    if port in used:
+                        raise OSError(errno.EADDRINUSE, "another test node has this port")
+                    tcp = batch.enter_context(socket.socket())
+                    tcp.bind((host, port))
+                    sockets[host, port] = tcp, udp
+                stack.enter_context(batch.pop_all())
+                return port, sockets
+        except OSError as exc:
+            # A free UDP port can be taken or reserved for TCP, and vice versa.
+            if attempt == 7 or exc.errno not in conflict:
+                raise
+
+
+@pytest.fixture
+async def discovered_chain(fleet, tmp_path, monkeypatch):
+    """Use the existing synthetic WSS fleet. Never send multicast on the host."""
+    import ipaddress
+    from contextlib import ExitStack
     from itertools import pairwise
 
     from acp_gateway.connectors import mesh_lan
@@ -1049,9 +1083,18 @@ def discovered_chain(fleet, tmp_path, monkeypatch):
     for a, b in pairwise(LONG):
         install(stores[b], a, source=install(stores[a], b))
     hosts = {"work": "127.0.0.2", "entry": "127.0.0.1", "exit": "127.0.0.3"}
-    ports = {f.ports[n]: n for n in LONG[1:]}
+    ports = {}
+    reserved = {}
     queries = []
     listeners = []
+    loop = asyncio.get_running_loop()
+    create = loop.create_server
+
+    async def create_server(protocol_factory, host=None, port=None, **options):
+        if (host, port) not in reserved:
+            return await create(protocol_factory, host, port, **options)
+        tcp, _ = reserved[host, port]
+        return await create(protocol_factory, sock=tcp, **options)
 
     def links(allowed):
         node = allowed[0].name
@@ -1059,9 +1102,8 @@ def discovered_chain(fleet, tmp_path, monkeypatch):
 
     def listen(links, port):
         assert len(links) == 1 and links[0].host == hosts[ports[port]]
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        _, sock = reserved[links[0].host, port]
         sock.setblocking(False)
-        sock.bind((links[0].host, port))
         listeners.append(sock)
         return sock, set(links)
 
@@ -1075,7 +1117,7 @@ def discovered_chain(fleet, tmp_path, monkeypatch):
     monkeypatch.setattr(mesh_lan, "_REFRESH", 0.1)
 
     def link(node):
-        return {"discovery": "lan", "port": f.ports[node]}
+        return {"discovery": "lan", "port": node_ports[node]}
 
     def config(node):
         i = LONG.index(node)
@@ -1087,15 +1129,25 @@ def discovered_chain(fleet, tmp_path, monkeypatch):
             lan_interfaces=[{"name": node}],
         )
 
-    meshes = {node: MeshNetwork(config(node), stores[node], node, f.url) for node in LONG}
-    return meshes, hosts, queries, listeners
+    with ExitStack() as stack, monkeypatch.context() as registration:
+        for node, addresses in (
+            ("entry", (hosts["entry"], "127.0.0.4")),
+            ("exit", (hosts["exit"],)),
+        ):
+            port, sockets = _reserve_links(stack, addresses, ports)
+            ports[port] = node
+            reserved.update(sockets)
+        node_ports = {node: port for port, node in ports.items()}
+        registration.setattr(loop, "create_server", create_server)
+        meshes = {node: MeshNetwork(config(node), stores[node], node, f.url) for node in LONG}
+        yield meshes, hosts, queries, listeners
 
 
 async def test_two_discovered_hops_and_address_change_preserve_one_agent_call(
-    fleet, tmp_path, monkeypatch
+    fleet, discovered_chain
 ):
     f = fleet
-    meshes, hosts, queries, listeners = discovered_chain(f, tmp_path, monkeypatch)
+    meshes, hosts, queries, listeners = discovered_chain
     async with AsyncExitStack() as stack:
         for node in reversed(LONG):
             await stack.enter_async_context(f.running(node, meshes[node]))
@@ -1130,7 +1182,7 @@ async def test_two_discovered_hops_and_address_change_preserve_one_agent_call(
 
 
 async def test_selected_result_crosses_two_discovered_hops_and_survives_lost_ack(
-    fleet, tmp_path, monkeypatch
+    fleet, tmp_path, monkeypatch, discovered_chain
 ):
     """Reuse the synthetic LAN and dispatcher. No traffic on physical interfaces."""
     import json
@@ -1145,7 +1197,7 @@ async def test_selected_result_crosses_two_discovered_hops_and_survives_lost_ack
     from fakes.offline import SAMPLE, enrolled, report
 
     f = fleet
-    meshes, hosts, queries, listeners = discovered_chain(f, tmp_path, monkeypatch)
+    meshes, hosts, queries, listeners = discovered_chain
     f.dispatcher.offline_reports = f.store.offline_reports
     origin = tmp_path / "origin"
     origin.mkdir(mode=0o700)
@@ -1226,3 +1278,39 @@ async def test_selected_result_crosses_two_discovered_hops_and_survives_lost_ack
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
     assert all(s.fileno() < 0 for s in listeners)
+
+
+async def test_discovered_chain_reserves_both_protocols_before_start(discovered_chain):
+    """No other test may take the UDP port or the replacement address during startup."""
+    import socket
+
+    meshes, hosts, _, _ = discovered_chain
+    for node, host in (("entry", hosts["entry"]), ("exit", hosts["exit"]), ("entry", "127.0.0.4")):
+        port = meshes[node].settings.listen.port
+        for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+            with socket.socket(socket.AF_INET, kind) as contender, pytest.raises(OSError):
+                contender.bind((host, port))
+
+
+def test_discovery_reservations_release_partial_batch_on_collision(monkeypatch):
+    import errno
+    import socket
+    from contextlib import ExitStack
+
+    attempted = []
+
+    class FirstTcpBusy(socket.socket):
+        def bind(self, address):
+            attempted.append(self)
+            if len(attempted) == 2:
+                assert self.type == socket.SOCK_STREAM
+                raise OSError(errno.EADDRINUSE, "simulated TCP port collision")
+            super().bind(address)
+
+    with monkeypatch.context() as patch, ExitStack() as stack:
+        patch.setattr(socket, "socket", FirstTcpBusy)
+        port, pairs = _reserve_links(stack, ["127.0.0.1"], {})
+        assert all(sock.fileno() < 0 for sock in attempted[:2])
+        for sock in pairs["127.0.0.1", port]:
+            assert sock.getsockname() == ("127.0.0.1", port)
+    assert all(sock.fileno() < 0 for sock in attempted)
