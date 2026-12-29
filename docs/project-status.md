@@ -2,6 +2,13 @@
 
 [Documentation](README.md) · [Roadmap and current queue](../road-map.md)
 
+## In development · 0.4.0
+
+The [personal WebView](setup/webview.md) has its own optional HTTPS ingress,
+one-time pairing, explicit computer grants and revocation. Test coverage
+uses isolated fixtures. The feature has not been installed on the owner's
+systems or included in the stable release below.
+
 ## ACP Gateway 0.3.0
 
 Published on **2026-12-29** to [GitHub](https://github.com/Lujker/acp-gateway/releases/tag/v0.3.0),

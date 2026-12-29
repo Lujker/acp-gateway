@@ -91,3 +91,22 @@ publish a GitHub or PyPI release.
 Record substantial work in the relevant item journal and update roadmap
 status by evidence. Keep published-version evidence distinct from source
 checks and live acceptance. Do not put test transcripts into the root README.
+
+## Check the personal WebView offline
+
+The optional browser test needs Playwright for Node and an installed Chromium.
+Set `PYTHON` to this project's virtual environment interpreter and, if needed,
+`CHROMIUM` to the browser executable. The fixture uses an in-memory store,
+a simulated agent and ASGI over standard input and output. It intercepts the
+synthetic HTTPS origin. It never opens a dispatcher listener.
+
+```sh
+PYTHON=.venv/bin/python node tests/browser/webview.cjs 1360 820 390 320
+ACPGW_BURST=1 PYTHON=.venv/bin/python node tests/browser/webview.cjs 1360
+```
+
+The second command sends 48 invalidations to each of two tabs over one minute,
+then submits a synthetic task using the remaining request budget. Browser
+screenshots are optional. If desired, set `ACPGW_SCREENSHOTS` to a private
+directory outside the source tree. No pairing links or comparison codes
+belong in published examples.

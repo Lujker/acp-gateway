@@ -104,6 +104,13 @@ client. [OpenAPI](docs/client-v1.openapi.json) describes the available
 requests and events. Run `acpgw addresses` to check the advertised WSS
 address and computer aliases offline.
 
+## In development · 0.4.0
+
+[Pair a browser by QR code](docs/setup/webview.md) to check tasks on your
+phone. Device access expires and can be revoked. Task control requires
+a separate grant for one computer. The published 0.3.0 packages still
+provide the local inbox described above.
+
 ## Versions and support
 
 [What's new in 0.3.0](docs/releases/0.3.0.md) · [Upgrade and rollback](docs/setup/update-0.3.0.ru.md)

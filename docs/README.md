@@ -19,6 +19,7 @@ Historical documents are not current installation instructions.
 | Run the dispatcher in Docker behind the host's reverse proxy, or move a native dispatcher into Docker | [Docker dispatcher (Russian)](setup/vps-docker.ru.md) |
 | Configure autostart | [Services](setup/service.md) |
 | Upgrade to 0.3.0 | [Release notes](releases/0.3.0.md), [published files and checksums](releases/0.3.0-publication.md), [database backup and rollback (Russian)](setup/update-0.3.0.ru.md) |
+| Pair a personal browser on the development branch | [WebView](setup/webview.md), [по-русски](setup/webview.ru.md) |
 | Browse tasks, grant local readers and use domain names | [Personal inbox](setup/client-hub.md), [по-русски](setup/client-hub.ru.md), [OpenAPI](client-v1.openapi.json) |
 | Previous release 0.2.8 | [Release notes](releases/0.2.8.md), [publication and deployment](releases/0.2.8-publication.md) |
 | Connector fixes in 0.2.6 | [Release notes](releases/0.2.6.md), [publication](releases/0.2.6-publication.md) |
