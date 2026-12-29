@@ -89,6 +89,12 @@ No new deployed model/drop/resume scenarios were run during this documentation u
 
 ## Next development
 
+The current working branch follows **P4.22**. [Task history](setup/client-hub.md#follow-one-task-through-a-disconnect)
+and [opt-in result recovery](setup/result-recovery.md) are ready for owner review.
+Both have local fault coverage. Installation, live acceptance and release are separate.
+
+Earlier work still on the backlog includes the following items.
+
 1. **P4.19** has outstanding live checks. See the [checkpoint](plans/p4.19-progress.ru.md). Publishing 0.3.0 does not change installed systems or reopen earlier acceptance.
 2. After P4.19, research **P4.20**: ACP Gateway remains independent, with optional Paperclip integration and its SSH execution path. The first proposed vertical slice observes Home-wsl from Telegram without changing SSH. See the [owner decisions and boundaries](plans/p4.20-paperclip-direction.ru.md).
 3. Direct ACP sessions and prior planned improvements remain; their later priority is not yet decided. Channels become connectors and PC programs become nodes, with compatibility and migration to be designed.

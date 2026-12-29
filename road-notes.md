@@ -3594,3 +3594,13 @@ Live-БД, службы и номер версии не менялись. Дет
 - `pytest tests/unit/test_{job_history,client_docs,web_docs}.py tests/unit/test_inbox_view.py::test_timeline_localized_unknown_delivery_and_hidden_terminal_actions tests/integration/test_mesh_control.py::test_webview_approval_during_second_outage_resumes_one_turn tests/integration/test_upgrade_recovery.py` → WSL 20 passed, Windows 20 passed.
 - Chromium с локальными данными, 320, 360, 390, 1280, 1366 px, RU/EN. Ленивая загрузка, отказ 503, повтор и обновление pending → pending проверены. `node --check`, Ruff, проверка секретов и OpenAPI прошли.
 - Изменения в рабочей ветке, без приёмки, обновления служб и публикации. Следом P4.22.2, сохранение подтверждённого итога на ПК.
+
+<a id="p4222"></a>
+### 2026-12-29 · P4.22.2 · Подтверждённый итог после сбоя · d0277a7
+
+- Опциональная сверка по WSS, схема 14. Коннектор резервирует попытку, хранит до 8192 байт ответа до 24 ч и удаляет текст после квитанции. Сохранены исходный статус, решение и состояние доставки.
+- RED до реализации. Временный pytest с выходом тестового процесса до решения и после разрешения → 2 passed в WSL. До решения нет действия, после решения одна команда, успешная сверка и удаление текста на ПК.
+- `pytest tests/integration/test_receipt_restart.py` → 5 passed в WSL. По 29 связанным модулям WSL 527 passed, Windows с модулем перезапуска 529 passed / 3 skipped (POSIX). Chromium 320, 360 и 1100 px, отзыв и обновление ответа без перезагрузки.
+- Независимое ревью и 5 RED. В один цикл исправлены перезапуск только коннектора, смещение часов, обновление профиля, права родительского каталога и кнопка результата в Telegram.
+- `pytest` с выбором затронутых случаев из `test_receipt_restart.py`, `test_result_recovery.py`, `test_telegram_delivery.py`, `test_client_docs.py`, `test_web_docs.py` → WSL 11 + 7 passed, Windows 17 passed / 1 skipped (POSIX). OpenAPI, Ruff, JavaScript и секреты проверены.
+- Ветка разработки, функция выключена, живой приёмки и публикации нет. Дальше P4.22.3.
