@@ -110,3 +110,10 @@ then submits a synthetic task using the remaining request budget. Browser
 screenshots are optional. If desired, set `ACPGW_SCREENSHOTS` to a private
 directory outside the source tree. No pairing links or comparison codes
 belong in published examples.
+
+For the route examples use widths `1216 412` with the default Russian
+fixture names. Set `ACPGW_FIXTURE_NAMES=en` to give the sample computers
+English display names. This changes only the test data. The real UI
+preserves the owner's display names across language changes. The test
+captures the map alone before and after the language switch, plus a view
+of an offline laptop waiting for recovery.

@@ -104,12 +104,19 @@ client. [OpenAPI](docs/client-v1.openapi.json) describes the available
 requests and events. Run `acpgw addresses` to check the advertised WSS
 address and computer aliases offline.
 
-## In development · 0.4.0
+## In development · 0.4.0 and 0.5.0
 
 [Pair a browser by QR code](docs/setup/webview.md) to check tasks on your
 phone. Device access expires and can be revoked. Task control requires
 a separate grant for one computer. The published 0.3.0 packages still
 provide the local inbox described above.
+
+**0.5.0** adds [trusted connector routes](docs/setup/mesh.md). If a
+computer loses its direct connection, it can reach the same dispatcher
+through neighbors you chose. See which path is in use from your phone
+or press `m` in `acpgw inbox -i`. Mesh is off by default.
+
+![Example connection from the dispatcher through two relays to the home PC](docs/setup/images/mesh.png)
 
 ## Versions and support
 

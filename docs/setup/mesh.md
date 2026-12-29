@@ -1,0 +1,294 @@
+# Reach a computer through trusted connectors
+
+[Русский](mesh.ru.md) · [Pairing](connector-pairing.md) · [WebView](webview.md) · [Documentation](../README.md)
+
+> Development branch 0.5.0. The published 0.3.0 packages do not include
+> these commands. Mesh is disabled by default. Use it only on computers you control.
+
+Suppose your home computer `home` can reach a small server `mini` but cannot
+open a connection to your dispatcher. The PC opens a protected link to `mini`
+and establishes its usual WSS connection to the dispatcher inside that link.
+Tasks travel in the opposite direction. Your agent still runs on `home`,
+which needs no inbound port.
+
+If `mini` is down, the next path in this example uses the office gateway
+`office` and a VPS called `edge`. The map shows the direction of task delivery.
+
+![A task goes from the dispatcher through a VPS and office gateway to a home computer](images/mesh.png)
+
+This example uses fictitious computers and data. The map shows the current
+or last known path for the selected PC. No network discovery takes place.
+
+## How a path is selected
+
+| Event | Connector behavior |
+| --- | --- |
+| Direct WSS works | Connect directly and leave the relays idle. |
+| An address is unreachable or the connection times out | Try shorter paths first. Preserve configuration order for equally long paths. |
+| A neighbor is busy or cannot reach its next hop | Try the next permitted path. |
+| Certificate error, wrong fingerprint, access denial or path refusal | Stop the current selection. Check trust, the exact URL and access rights. |
+| Direct service returns | Keep the working connection. Try direct first on the next reconnect. |
+| The dispatcher itself stops | New work and management are unavailable. There is no automatic standby dispatcher. |
+
+Connections originate at the computers. Each entry in `paths` starts at
+the source PC and ends at the last connector before the dispatcher. Enter
+the **entire** allowed path on each participant. Use one to three relays
+without repeats. Each computer may originate up to six fallback paths.
+One configuration may contain up to 32 paths in total.
+
+## 1. Prepare the computers
+
+Start with two PCs. Both use the same full dispatcher address, such as
+`wss://gateway.example.org/acpgw/connect`. The domain, port and path must
+match. Give the personal WebView a separate hostname. Keep existing
+`config.yaml` settings, including `data_dir`. Place custom `--config` and
+`--env-file` options before the command.
+
+- For computers already paired, use the permanent IDs from `acpgw computers status`.
+  Your actual IDs might look like `pc_…` instead of `home` or `mini`.
+  Display names and the dispatcher's address book aliases do not work here.
+- Each relay is a registered connector with at least one local agent profile.
+  It accepts neighbors only while connected to the dispatcher. Schedule
+  changes to working computers for a maintenance window.
+- Allow incoming connections to the relay's chosen interface only from its
+  neighbors. It needs a reachable TCP port, by default 8768. Set `listen.host`
+  to a specific local IP. For `peers`, use an IP or fully qualified DNS name
+  resolvable by the dialing PC. ACP Gateway does not modify DNS, NAT or firewalls.
+
+**New PC with no direct route.** Prepare its local configuration, set
+`leaf_id: home` inside `connector.mesh` in the example below and create its
+certificate with the name `home`. This name is available only on an originating
+computer without a listener. Keep `home` first in the same path on its neighbors.
+The dispatcher will allocate the real ID later. Neighbors can keep their settings.
+With direct access, you can [pair first](connector-pairing.md) and use the
+assigned ID without a `leaf_id`.
+
+## 2. Verify each neighbor
+
+Run these commands on `home`.
+
+```console
+acpgw mesh init home
+acpgw mesh show
+```
+
+Run these on `mini`.
+
+```console
+acpgw mesh init mini
+acpgw mesh show
+```
+
+`init` creates a private key and a public certificate valid for a year.
+It refuses to overwrite an existing identity. `show` prints the path to
+`identity.crt`, its SHA-256 fingerprint and expiry date. Exchange **only**
+the public certificates. In this example the copy of the certificate from
+`mini` is called `mini.crt` on the home PC, and vice versa. Verify each
+fingerprint over a separate trusted channel. Keep `identity.key`, pairing
+state and dispatcher credentials private.
+
+On `home`, substitute the complete fingerprint displayed on `mini`.
+
+```console
+acpgw mesh trust mini ./mini.crt --fingerprint MINI_SHA256
+```
+
+On `mini`, substitute the fingerprint shown on `home`.
+
+```console
+acpgw mesh trust home ./home.crt --fingerprint HOME_SHA256
+```
+
+## 3. Configure the short path
+
+Add the following settings on `home`. Merge them into any existing
+`connector` section. Uncomment `leaf_id` when pairing without an assigned ID.
+
+```yaml
+connector:
+  mesh:
+    # leaf_id: home
+    paths:
+      - [home, mini]
+    peers:
+      mini: {host: mini.home.arpa, port: 8768}
+```
+
+On `mini`, specify an address of its own network interface. Replace
+the example addresses and names throughout with your own.
+
+```yaml
+connector:
+  mesh:
+    paths:
+      - [home, mini]
+    listen: {host: 192.168.10.8, port: 8768, max_connections: 16}
+```
+
+Configure exactly one `peers` entry for each immediate next hop. The
+last relay opens the dispatcher address from its own local settings.
+A network request cannot supply another destination.
+
+## 4. Check and connect
+
+Run this on each computer with a saved connection.
+
+```console
+acpgw mesh check
+```
+
+To prepare an unpaired computer, supply the endpoint explicitly.
+
+```console
+acpgw mesh check --dispatcher-url wss://gateway.example.org/acpgw/connect
+```
+
+This local check loads certificates, checks keys and neighbors, and lists
+paths in priority order. It does not test reachability or port availability.
+Apply the settings on `mini` at its next scheduled connector start. Once
+it registers, connect `home`.
+
+If `home` has not yet been paired, run
+
+```console
+acpgw connect
+```
+
+Choose owner approval. Enter the **full** WSS address including the path,
+the owner ID and PC display name. Leave the previous ID empty for a new PC.
+Compare both screens and [approve that exact request](connector-pairing.md).
+For a rebind that keeps history, enter the actual previous ID even when
+the mesh path uses a different name. Mesh disables alternative URL discovery.
+If the reply is lost, resume the same request with `acpgw connect`.
+If no local profile exists yet, set up at least one with `acpgw agents configure`
+before starting the connector.
+
+## 5. Add a second path
+
+Check that `office` and `edge` are already paired to this dispatcher.
+Create their own certificates and repeat mutual verification for
+`home ↔ office` and `office ↔ edge`. Non-adjacent computers do not need
+each other's certificates.
+
+Replace the `mesh` block on `home`. Preserve `leaf_id` if you used it
+earlier. Leave `mini` unchanged.
+
+```yaml
+connector:
+  mesh:
+    # leaf_id: home
+    paths:
+      - [home, mini]
+      - [home, office, edge]
+    peers:
+      mini: {host: mini.home.arpa}
+      office: {host: office.example.org}
+```
+
+On `office`, the first path serves the gateway's own connection. The second
+carries the connection from home. This lets the gateway stay registered
+through `edge` even if its own direct link is down.
+
+```yaml
+connector:
+  mesh:
+    paths:
+      - [office, edge]
+      - [home, office, edge]
+    peers:
+      edge: {host: edge.example.org}
+    listen: {host: 192.0.2.10}
+```
+
+Allow the same two paths on `edge`.
+
+```yaml
+connector:
+  mesh:
+    paths:
+      - [office, edge]
+      - [home, office, edge]
+    listen: {host: 192.0.2.20}
+```
+
+Run `acpgw mesh check` on each PC. Apply changes starting at the dispatcher
+end of the chain, first `edge`, then `office`, then `home`. Running connections
+do not reload these files. Account for work on every PC using a relay.
+
+## 6. Test a fallback while keeping the working connection
+
+On `home` with a saved connection, check the path numbers. In this example
+`0` is direct, `1` goes through `mini`, and `2` goes through `office` and `edge`.
+To test the longer path, run
+
+```console
+acpgw mesh check --probe 2
+```
+
+Only `--probe` contacts the network. It checks a single path to the saved
+WSS endpoint using the usual TLS checks, including the saved pin if set.
+Neighbors authenticate each other. The PC's dispatcher credential is never sent.
+The expected response at a protected entry point is `HTTP 401`. It means
+the endpoint is reachable and requires authentication. A proxy can give the
+same response. Registration and agent readiness are separate checks. You
+cannot combine this option with `--dispatcher-url`.
+
+## 7. See how a task travels
+
+On the dispatcher, run
+
+```console
+acpgw inbox --nodes --lang en
+acpgw inbox -i --lang en
+```
+
+Press `m` in the interactive inbox. For a phone, enable the
+[personal WebView](webview.md) and grant computer inventory access.
+
+```console
+acpgw devices pair Phone --nodes --lang en
+```
+
+Open **Computers** and choose a PC. The `--nodes` permission grants
+map access. Task control requires separate permissions. Restrict a grant to
+one PC with `--computer` to hide the names of relays outside its scope.
+The map shows when the PC connected or dropped, an end-to-end round-trip
+time (RTT) when measured, and the number of unavailable paths at connection
+time. Older connectors may have no route report. After a dispatcher restart
+the path will appear only after a new registration.
+
+![A phone shows the last known path while the session waits to reconnect](images/mesh-recovery.png)
+
+When a connection drops, the connector tries to resume existing streams.
+If both sides support recovery, the waiting period is bounded to five
+minutes. After reconnect, the peers have up to 30 seconds to reclaim a
+stream. A process restart or revocation can interrupt this earlier.
+If the outcome is unknown, open the original job by ID and check its status
+or saved answer. Do not blindly resubmit the same command. There is no
+offline task queue or guarantee of execution during an outage.
+
+## Trust and maintenance
+
+Neighbors authenticate each other with TLS 1.3. The inner WSS connection
+independently verifies the dispatcher up to its TLS termination point.
+A reverse proxy terminating TLS is part of the trusted dispatcher.
+Relays can see the path, server address, timing and traffic volume. They can
+delay or interrupt traffic. Forwarding grants no access to the PC's bearer
+credential, task content or human decisions. Treat reported routes as
+diagnostics supplied by the connector. Never use them for authorization.
+
+| Situation | What to check |
+| --- | --- |
+| PC did not connect | Run `mesh check` at each hop. Check identical URLs, clocks, expiry, listener addresses and the nearest relay's registration. |
+| Path refused | Verify the full ordered list of IDs and the fingerprints on both adjacent PCs. Keep TLS checks enabled. |
+| Relay busy | Check active connections and maintenance. `max_connections` accepts 1–64 and defaults to 16. |
+| Lost device | Revoke the PC credential on the dispatcher. Separately withdraw neighbor trust on adjoining PCs, remove affected paths and its `peer-ID.crt` from `data_dir/mesh`. Restart affected connectors to apply changes. |
+| Expiring certificate | Schedule downtime. On the stopped node, secure the old `mesh` directory separately, create a fresh identity with the same ID, then verify neighbors again in both directions. Remove the old trust entry on each neighbor before importing the replacement. |
+| Return to direct only | Verify direct access first. Remove `connector.mesh`, keep the separate dispatcher binding, and restart the connector. Remove new fields before downgrading. |
+
+Deleting a file does not close an existing connection. In case of compromise,
+isolate the affected PC immediately. Do not restore compromised trust from
+backups. Keep private keys in a directory restricted to the connector account.
+
+For background, see the [Python TLS reference](https://docs.python.org/3.12/library/ssl.html)
+and [OWASP TLS guidance](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html).

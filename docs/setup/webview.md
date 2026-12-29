@@ -2,7 +2,7 @@
 
 [Русский](webview.ru.md) · [Local inbox](client-hub.md) · [Documentation](../README.md)
 
-> Development target 0.4.0. Use the dispatcher and CLI from this branch.
+> In development since 0.4.0. Use the dispatcher and CLI from this branch.
 > The public 0.3.0 packages provide local read access only.
 
 Use your phone or desktop browser to see task status, read a saved answer
@@ -128,6 +128,11 @@ The bell enables generic status notifications while the page is open,
 subject to browser support and permission. The local `acpgw inbox -i`
 also provides attention (`a`), running (`w`), preview (`v`) and grant
 details (`i`) shortcuts.
+
+On the 0.5.0 development branch a grant with `--nodes` includes the
+[route map](mesh.md) in **Computers**. Choose a PC to see its current or
+last known path and when it connected or dropped. In the interactive
+terminal inbox, press `m` for the map.
 
 ## Client contract
 

@@ -222,6 +222,12 @@ async function run(send, width) {
   await shot(page,"recovery-"+width);
   if (write) await page.locator("#map").screenshot({
     path:path.join(write,"offline-"+width+".png"),animations:"disabled"});
+  await click("#lang");
+  assert.equal(await page.locator("#route-target").inputValue(),"laptop");
+  await visible(".route-recovery");
+  if (write) await page.locator("#map").screenshot({
+    path:path.join(write,"offline-other-"+width+".png"),animations:"disabled"});
+  await click("#lang");
   await send({kind:"restore"});
   await click("#refresh");
   await page.locator("#route-path.direct").waitFor();

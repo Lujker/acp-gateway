@@ -129,7 +129,10 @@ access to new machines or inbound ports on those PCs. Try
 `/computers id desk.example.org`, `/agent desk.example.org/codex` or
 `/new desk.example.org/codex` in Telegram. Check the ID before submitting work.
 Sessions, access controls and credentials stay bound to the stable ID.
-Each connector still connects directly to the dispatcher.
+Direct WSS is the default. Development version 0.5.0 adds
+[optional paths through trusted connectors](mesh.md). For the selected
+device grant, use `acpgw inbox --nodes` or press `m` in the interactive
+inbox to see the available routes.
 
 ## Client contract
 
@@ -138,7 +141,8 @@ A local process reads `version` (1), `host`, `port` and `token` from its protect
 file. Use a direct loopback connection with `Authorization: Bearer <device-token>`.
 Disable environment proxies and redirect following. Keep the token out of URLs,
 logs, process arguments and browser storage. Browser-origin and forwarded requests
-are rejected. Future WebView and mobile access require a separate sign-in design.
+are rejected here. [Personal WebView](webview.md) uses a separate
+HTTPS listener and a scoped cookie after QR pairing.
 
 | GET under `/api/v1` | Response |
 | --- | --- |
@@ -146,9 +150,17 @@ are rejected. Future WebView and mobile access require a separate sign-in design
 | `/tasks` | Newest first, at most 50 rows, plus `next_before` or null |
 | `/tasks/{job_id}` | One visible task including delivery and `needs_approval` |
 | `/tasks/{job_id}/result` | Saved prompt when retained and completed answer when available. Requires `results` |
-| `/nodes` | Granted computers, names, state and online agents. Requires `nodes` |
+| `/nodes` | Granted computers, names, state, online agents and optional `link`. Requires `nodes` |
 | `/events` | Server-sent refresh hints for visible tasks |
 | `/openapi.json` | The runtime client schema |
+
+In 0.5.0, `link.via` lists relay IDs in outbound order, starting at the PC.
+An empty list means direct, a null list means unknown and a null entry
+hides an out-of-scope relay. `unavailable` counts unavailable paths when
+connecting. `since` is the connection or disconnection time. `latency_ms`
+is the measured round-trip time when online, if available. `recovering`
+indicates parked streams. Disabled computers have no link information.
+Never use a connector's diagnostic report to grant access.
 
 Combine `channel`, `status`, `agent`, `computer`, `delivery` and `attention=true`.
 The last filter includes failed or interrupted turns, pending human decisions and

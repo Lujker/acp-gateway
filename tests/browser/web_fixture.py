@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -93,6 +94,10 @@ async def serve():
         computer, computer_id="retired", display_name="Архив", enabled=False, connected=False
     )
     fleet = [computer, office, edge, laptop, legacy, disabled]
+    if os.getenv("ACPGW_FIXTURE_NAMES") == "en":
+        names = ("Home PC", "Office gateway", "VPS", "Laptop", "Workshop", "Archive")
+        for row, name in zip(fleet, names, strict=True):
+            row["display_name"] = name
     app.state.dispatcher = SimpleNamespace(status=lambda: fleet)
     await core.start()
     try:

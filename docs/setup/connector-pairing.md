@@ -4,6 +4,13 @@ Pairing is for the current owner's computers, not public registration or multi-u
 isolation. The existing owner HTTP API remains loopback-only. No password, copied
 key, YAML edit or certificate fingerprint is needed in the ordinary connector path.
 
+On the 0.5.0 development branch a new PC can also
+[pair through a preconfigured trusted neighbor](mesh.md). This requires
+an explicit `leaf_id` on the originating PC and the full WSS URL. Owner
+approval still assigns the real computer ID. Use the real ID for any
+later rebind. A manually issued credential cannot enroll a new computer
+once mandatory pairing has been activated.
+
 ## Dispatcher owner bootstrap
 
 After configuring the dispatcher listener, run in the trusted local OS account:
