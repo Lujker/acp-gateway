@@ -159,6 +159,10 @@
   }
 
   let me = null, stream = null, pulseTimer, expiryTimer, toastTimer, nextTimer, gateView;
+  // Two tabs share 120 requests/minute. Coalesce hints, with a trailing refresh,
+  // and leave a reserve for decisions even if a selected task falls off the page.
+  const snapshotInterval = 6200, inventoryInterval = 18000;
+  let nextSnapshot = 0, nextInventory = 0;
   let generation = 0, updateId = 0, detailId = 0, pendingAction = false, notify = false;
   let tab = "tasks", filter = "all", pages = [null], criteria = {}, page = null;
   let selected = null, detail = null, controls = null, fleet = [], roster = null;
@@ -217,6 +221,7 @@
   }
   function clearPrivate(hint = "renew") {
     generation++; updateId++; detailId++;
+    nextSnapshot = nextInventory = 0;
     clearInterval(pulseTimer); clearTimeout(nextTimer); clearTimeout(expiryTimer);
     stream?.close(); stream = null;
     me = selected = detail = controls = roster = page = previous = draft = confirmFn = null;
@@ -315,8 +320,7 @@
     source.addEventListener("refresh", event => {
       if (source !== stream) return;
       if (event.data.includes("snapshot") && online && Date.now()-lastSync < 3000) return;
-      clearTimeout(nextTimer);
-      nextTimer = setTimeout(() => refresh(), 250);
+      scheduleRefresh();
     });
     source.onerror = () => {
       if (source !== stream) return;
@@ -363,20 +367,34 @@
     if (pages.at(-1)) params.set("before", pages.at(-1));
     return "/api/v1/tasks?" + params;
   }
+  function scheduleRefresh() {
+    if (!me) return;
+    clearTimeout(nextTimer);
+    const delay = Math.max(100, nextSnapshot-Date.now(), retryAt-Date.now());
+    nextTimer = setTimeout(() => refresh(), delay);
+  }
   async function refresh(force = false) {
-    if (!me || Date.now() < retryAt || (backingOff && !force)) return;
+    if (!me) return;
+    if (Date.now() < retryAt || (!force && (backingOff || Date.now() < nextSnapshot))) {
+      scheduleRefresh();
+      return;
+    }
+    clearTimeout(nextTimer);
+    nextSnapshot = Date.now() + snapshotInterval;
+    const inventory = force || Date.now() >= nextInventory;
     const round = ++updateId;
     backingOff = true;
     if (force) state("sync");
     try {
       const [data, agents, nodes] = await Promise.all([
         request(query()),
-        has("control") ? request("/control/v1/agents") : null,
-        has("nodes") && (tab === "nodes" || force) ? request("/api/v1/nodes") : null
+        has("control") && inventory ? request("/control/v1/agents") : roster,
+        has("nodes") && inventory && tab === "nodes" ? request("/api/v1/nodes") : null
       ]);
       if (round !== updateId || !me) return;
       online = true; lastSync = Date.now(); state("live");
       if ($("notice").dataset.network) { notice(null); delete $("notice").dataset.network; }
+      if (inventory) nextInventory = Date.now()+inventoryInterval;
       page = data; roster = agents;
       if (nodes) fleet = nodes.nodes;
       updateNotifications(page.tasks);
@@ -503,8 +521,9 @@
     try {
       const row = page?.tasks.find(task => task.id===id) || await request("/api/v1/tasks/"+id);
       const access = has("control") && row.channel === "web";
+      const cached = detail?.row.id === id && detail.row.status === row.status ? detail.result : null;
       const [result, rights] = await Promise.all([
-        has("results") && row.status !== "running" ? request("/api/v1/tasks/"+id+"/result") : null,
+        has("results") && row.status !== "running" ? cached || request("/api/v1/tasks/"+id+"/result") : null,
         access ? request("/control/v1/tasks/"+id).catch(err => {
           if (err.status !== 404) throw err;
           return null;
@@ -576,9 +595,10 @@
   }
   function review(row, decision) {
     const section = el("section","decision");
-    const data = JSON.stringify(decision.raw_input, null, 2);
+    const data = decision.input_text;
+    const action = [decision.kind, decision.title].filter(Boolean).join(" · ");
     const caption = t("decisionExpiry")+" "+date(decision.expires_at,true);
-    section.append(el("h3","",t("inspect")),el("div","",decision.title),
+    section.append(el("h3","",t("inspect")),el("div","",action),
       el("pre","",data),el("small","",caption));
     if (decision.restricted) section.append(el("p","hint",t("hidden")));
     const buttons = el("div","buttons");
@@ -586,7 +606,7 @@
       if (!decision.choices.includes(choice)) continue;
       const yes = choice==="allow_once";
       const node = button(choice, yes ? "check" : "close",() => {
-        confirm(choice, row.agent+" · "+row.id+" · "+caption,decision.title+"\n"+data,
+        confirm(choice, row.agent+" · "+row.id+" · "+caption,action+"\n"+data,
           () => perform("/tasks/"+row.id+"/decide",{approval_id:decision.id,decision:choice},"settled"));
       },yes ? "primary" : "border");
       node.disabled = !writable() || Date.parse(decision.expires_at)<Date.now();

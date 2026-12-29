@@ -42,12 +42,24 @@ async function run(send, width) {
   const small = width<775;
   const context = await browser.newContext({locale:small?"en-US":"ru-RU",
     viewport:{width,height:small?844:920},isMobile:small,hasTouch:small,serviceWorkers:"block"});
+  const storm = process.env.ACPGW_BURST === "1";
+  let reads = 0;
+  if (storm) await context.addInitScript(() => {
+    window.EventSource = class extends EventTarget {
+      constructor() {
+        super();
+        window.hint = () => this.dispatchEvent(new MessageEvent("refresh",{data:"changed"}));
+      }
+      close() { window.hint = null; }
+    };
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(7500);
   page.on("pageerror",error => errors.push(error.message));
   page.on("dialog", dialog => { errors.push("unexpected dialog"); dialog.dismiss(); });
   await context.route("**/*",async route => {
     const req=route.request(), url = new URL(req.url());
+    if (req.method()==="GET" && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/control/"))) reads++;
     if (url.origin!==site || url.hash) {
       errors.push("unexpected origin or fragment");
       return route.abort();
@@ -86,6 +98,24 @@ async function run(send, width) {
   await shot(page,"gate-"+width);
   await enroll(false);
   assert.equal(await page.locator(".row").count(),7);
+  if (storm) {
+    const second=await context.newPage();
+    await second.goto(site+"/");
+    for (const tab of [page,second]) await tab.waitForFunction(()=>typeof window.hint==="function");
+    for (let i=0;i<48;i++) {
+      await Promise.all([page.evaluate(()=>window.hint()),second.evaluate(()=>window.hint())]);
+      await new Promise(resolve=>setTimeout(resolve,1250));
+    }
+    assert(reads >= 20 && reads <= 90,"Expected a trailing refresh and a reserve for decisions: "+reads);
+    assert.deepEqual(failures,[]);
+    await click("#new");
+    await page.fill("#prompt","after burst");
+    await click("#submit");
+    await page.locator(".answer pre").filter({hasText:"after burst"}).waitFor();
+    await context.close();
+    console.log("OK two tabs, 96 change events in one minute,",reads,"reads and a new turn");
+    return;
+  }
   await shot(page,"tasks-"+width);
   if (small) await click(".row");
   await visible(".answer");
@@ -107,13 +137,19 @@ async function run(send, width) {
   await shot(page,"device-"+width);
   await click('[data-tab="tasks"]');
   await click("#new");
-  await page.fill("#prompt","ask");
+  await page.fill("#prompt","large-id");
   await shot(page,"compose-"+width);
   await click("#submit");
   await visible(".decision");
+  for (const selector of [".decision pre",".decision"]) {
+    assert((await page.locator(selector).textContent()).includes("9007199254740993"));
+  }
+  assert((await page.locator(".decision").textContent()).includes("read · Inspect"));
   await shot(page,"decision-"+width);
   await click(".decision .primary");
   await visible("#confirm");
+  const disclosed = await page.locator("#confirm-data").textContent();
+  assert(disclosed.includes("read · Inspect") && disclosed.includes("9007199254740993"));
   await click("#accept");
   await page.getByText("yes",{exact:true}).waitFor();
   await click("#turn > .buttons button");

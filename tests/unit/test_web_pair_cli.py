@@ -84,3 +84,20 @@ def test_pair_rejects_redirect(local, monkeypatch):
     with pytest.raises(ValueError, match="terminal"):
         run()
     assert not seen
+
+
+def test_uncertain_confirmation_warns_owner(local, monkeypatch, capsys):
+    run, _ = local
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+
+    def interrupted(client, method, path, **kwargs):
+        if path == "/client-sessions/pair":
+            return {"id": KEY, "url": URL}
+        raise httpx.ReadTimeout("timeout")
+
+    monkeypatch.setattr("acp_gateway.cli.inbox._call", interrupted)
+    with pytest.raises(httpx.ReadTimeout):
+        run()
+    output = capsys.readouterr().out
+    assert "devices list" in output and "revoke" in output and URL not in output

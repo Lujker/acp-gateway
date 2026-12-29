@@ -36,6 +36,9 @@ class WebPairings:
         self.devices = devices
         self._pending: dict[str, _Invitation] = {}
         self._sessions: dict[bytes, Device] = {}
+        # The local terminal can lose a confirmation response just as a phone
+        # collects the cookie. Keep cancellation valid for the life of that grant.
+        self._collected: dict[str, Device] = {}
 
     def _sweep(self) -> None:
         now = self.devices.clock()
@@ -45,6 +48,9 @@ class WebPairings:
         for key, device in tuple(self._sessions.items()):
             if not self.devices.live(device):
                 del self._sessions[key]
+        for key, device in tuple(self._collected.items()):
+            if not self.devices.live(device):
+                del self._collected[key]
 
     def invite(self, grant: dict) -> tuple[str, str]:
         self._sweep()
@@ -60,6 +66,8 @@ class WebPairings:
         return key, ticket
 
     def cancel(self, key: str) -> bool:
+        if device := self._collected.pop(key, None):
+            return self.devices.revoke(device.id)
         item = self._pending.pop(key, None)
         if item and item.approved:
             self.devices.revoke(item.approved.id)
@@ -106,6 +114,7 @@ class WebPairings:
                     # Rotate credentials on privilege change, never promote the claim cookie.
                     raw = secrets.token_urlsafe(32)
                     self._sessions[_digest(raw)] = device
+                    self._collected[item.id] = device
                     return device, raw
                 break
         raise PolicyDenied("invitation unavailable")
@@ -120,3 +129,4 @@ class WebPairings:
         for device in self._sessions.values():
             self.devices.revoke(device.id)
         self._sessions.clear()
+        self._collected.clear()

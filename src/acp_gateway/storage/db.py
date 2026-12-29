@@ -447,6 +447,14 @@ class Store:
         ).fetchone()
         return self._job(row) if row else None
 
+    def latest_turn(self, session_id: int) -> str | None:
+        """Compare within one dialogue by insertion order, including same-second turns."""
+        row = self._conn.execute(
+            "SELECT id FROM jobs WHERE session_id=? ORDER BY rowid DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        return row[0] if row else None
+
     def job_history_cursor(self, job_id, channel, key, agent=None):
         row = self._conn.execute(
             "SELECT j.created_at, j.id, s.agent FROM jobs j "

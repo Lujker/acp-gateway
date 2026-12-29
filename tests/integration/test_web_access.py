@@ -354,3 +354,15 @@ async def test_short_titles_are_opt_in_and_checked_against_result_scope(web):
     await client.post("/logout", headers=POST, json={})
     await paired(web)
     assert (await client.get(url)).status_code == 403
+
+
+async def test_lost_owner_confirmation_cancels_even_after_pickup(web):
+    pair_id, ticket = await invite(web)
+    code = await claim(web, ticket)
+    assert (await confirm(web, pair_id, code)).status_code == 200
+    assert (await finish(web)).status_code == 200
+    assert (await web.phone.get("/api/v1/me")).status_code == 200
+    # The CLI timed out reading the successful response. Cancel the invitation.
+    assert (await web.owner.delete(f"{PAIR}/{pair_id}")).status_code == 204
+    assert (await web.phone.get("/api/v1/me")).status_code == 401
+    assert not web.app.state.client_devices.list_active()

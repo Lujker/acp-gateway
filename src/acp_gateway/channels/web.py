@@ -37,27 +37,36 @@ def _decision(approval):
     """Offer allow-once only if the entire requested action can be inspected."""
     request = approval.request
     title = request.title or ""
+    kind = request.kind or ""
     raw = redact_value(request.raw_input)
-    shown = json.dumps(raw, ensure_ascii=False, indent=2)
-    truncated = len(shown) > 8192 or len(title) > 256
+    try:
+        shown = json.dumps(raw, ensure_ascii=False, indent=2, allow_nan=False)
+    except (ValueError, TypeError, RecursionError):
+        shown = ""
+    truncated = len(shown) > 8192 or len(title) > 256 or len(kind) > 96 or not shown
+    unsafe = any(unicodedata.category(c) in {"Cf", "Cs"} for c in title + kind + shown)
     masked = (
         raw != request.raw_input
         or raw is None
         or title != redact_text(title)
         or truncated
-        or any(unicodedata.category(c) in {"Cf", "Cs"} for c in title + shown)
+        or not kind
+        or kind != redact_text(kind)
+        or unsafe
     )
     choices = []
-    for kind in ("allow_once", "reject_once"):
-        options = [opt for opt in request.options if opt.kind == kind]
-        if len(options) != 1 or (kind == "allow_once" and masked):
+    for option_kind in ("allow_once", "reject_once"):
+        options = [opt for opt in request.options if opt.kind == option_kind]
+        if len(options) != 1 or (option_kind == "allow_once" and masked):
             continue
         if sum(o.option_id == options[0].option_id for o in request.options) == 1:
-            choices.append(kind)
+            choices.append(option_kind)
     return {
         "id": approval.id,
-        "title": redact_text(title)[:256],
-        "raw_input": None if truncated else raw,
+        "title": "" if unsafe else redact_text(title)[:256],
+        "kind": "" if unsafe else redact_text(kind)[:96],
+        # Pass the inspected representation verbatim. JS numbers can round large integers.
+        "input_text": "" if truncated or unsafe else shown,
         "restricted": masked,
         "choices": choices,
         "expires_at": approval.expires_at,
@@ -132,9 +141,7 @@ class WebChannel(Channel):
         return job
 
     def _current(self, job):
-        c = job.conversation
-        latest = self.core.store.job_history(c.channel, c.key, agent=c.agent, limit=1)
-        return bool(latest and latest[0].id == job.id)
+        return self.core.store.latest_turn(job.session_id) == job.id
 
     def _pending(self, op, job):
         if "approve" not in op.device.permissions or not self.core.policy.can_approve(self):

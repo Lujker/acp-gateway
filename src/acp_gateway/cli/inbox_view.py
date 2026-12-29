@@ -30,6 +30,10 @@ _WORDS = {
     "invalid": ("Choose an available action.", "Выберите действие из списка."),
     "missing": ("Task no longer visible.", "Задача больше недоступна."),
     "denied": ("This client can only read the list.", "Клиенту доступен только список."),
+    "pair_unknown": (
+        "Confirmation uncertain. Check acpgw devices list and revoke the device if needed.",
+        "Нет подтверждения. Проверьте acpgw devices list и при необходимости отзовите доступ.",
+    ),
     "expired": ("List changed. Returning to newest.", "Список изменился. Открываю свежие задачи."),
 }
 

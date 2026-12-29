@@ -1,6 +1,8 @@
 """Real device grants, admission, authorization, jobs and audit with a memory-only agent."""
 
 import asyncio
+import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import httpx
@@ -56,8 +58,10 @@ class EchoAgent:
             await self.stop.wait()
             yield TurnFinished(sid, "cancelled")
             return
-        if text in {"ask", "sensitive"}:
+        if text in {"ask", "sensitive", "large-id"}:
             raw = {"path": "file.txt"} if text == "ask" else {"token": "secret-fixture"}
+            if text == "large-id":
+                raw = {"record": 9007199254740993}
             text = await self.request(
                 PermissionRequest(
                     sid,
@@ -182,7 +186,11 @@ async def test_web_access_never_silently_grants_control(control):
     assert not c.agent.sent
 
 
-async def test_start_reconcile_and_continue_with_fresh_job_only(control):
+async def test_start_reconcile_and_continue_with_fresh_job_only(control, monkeypatch):
+    stamp = datetime(2026, 12, 29, tzinfo=UTC)
+    monkeypatch.setattr("acp_gateway.storage.db.utcnow", lambda: stamp)
+    ids = iter(["ffffffffff", "1111111111", "0000000000"])
+    monkeypatch.setattr("acp_gateway.core.gateway._new_job_id", lambda: next(ids))
     c = control
     await authorize(c)
     assert (await c.phone.get(API + "/agents")).json()["agents"] == ["home/codex"]
@@ -223,7 +231,7 @@ async def test_simultaneous_send_and_revoke_while_opening(control):
     c.agent.start.set()
     assert (await pending).status_code == 401
     assert not c.agent.sent and c.agent.created == 1
-    assert c.core.store.job_history("web", device) == []
+    assert c.core.store.job_history("web", device + "." + op(1)["request_id"]) == []
 
 
 async def test_cancel_only_the_issuing_device_job(control):
@@ -251,7 +259,7 @@ async def test_decisions_are_scoped_single_use_and_audited(control, choice, answ
     await authorize(c, c.other)
     job = (await launch(c, "ask")).json()["job_id"]
     approval = await wait_approval(c, job)
-    assert approval["raw_input"] == {"path": "file.txt"}
+    assert json.loads(approval["input_text"]) == {"path": "file.txt"}
     assert set(approval["choices"]) == {"allow_once", "reject_once"}
     assert "native-" not in str(approval)
     payload = op(2, approval_id=approval["id"], decision=choice)
@@ -367,3 +375,13 @@ async def test_old_tabs_cannot_act_under_a_replaced_browser_session(control):
     ).status_code == 401
     assert (await c.phone.get("/api/v1/me")).json()["id"] == new
     assert not c.agent.sent
+
+
+async def test_exact_display_of_large_numeric_approval_id(control):
+    await authorize(control)
+    job = (await launch(control, "large-id")).json()["job_id"]
+    approval = await wait_approval(control, job)
+    assert approval["kind"] == "read"
+    assert '"record": 9007199254740993' in approval["input_text"]
+    assert "raw_input" not in approval and "allow_once" in approval["choices"]
+    await control.core.cancel_job(job)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import sys
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 
 import httpx
 
@@ -80,15 +80,19 @@ def _pair(owner, args, view, grant):
     key = invite["id"]
     if not re.fullmatch(r"[a-f0-9]{24}", key):
         raise ValueError("invalid invitation ID")
+    confirming = False
     try:
         code = view.pair(invite["url"], grant, link=args.link)
         if not re.fullmatch(r"[0-9]{6}", code):
             raise ValueError("pairing cancelled")
+        confirming = True
         device = _call(owner, "POST", f"{base}/{key}/confirm", json={"code": code})
-    except BaseException:
-        # The single-use invitation expires even if the owner disconnects.
-        with suppress(ValueError, httpx.HTTPError):
+    except BaseException as exc:
+        try:
             _call(owner, "DELETE", f"{base}/{key}")
+        except (ValueError, httpx.HTTPError):
+            if confirming and not isinstance(exc, RequestError):
+                view.notice("pair_unknown")
         raise
     view.devices(device)
 
