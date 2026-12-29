@@ -9,8 +9,12 @@ def test_service_arguments_refresh_preserves_selected_paths_and_restores_on_fail
     tmp_path, monkeypatch
 ):
     from acp_gateway import service, service_update
+    from acp_gateway.cli import connection_service
     from acp_gateway.cli.connection_service import apply_connection_settings
 
+    # Exercise the mocked systemd rollback on every OS. Never inspect a real
+    # Windows scheduled task to decide if the synthetic Linux unit exists.
+    monkeypatch.setattr(connection_service, "sys", SimpleNamespace(platform="linux"))
     config = tmp_path / "selected.yaml"
     env = tmp_path / "custom.env"
     config.write_bytes(b"old-config")

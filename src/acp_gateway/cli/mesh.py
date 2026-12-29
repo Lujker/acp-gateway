@@ -9,10 +9,12 @@ def add_commands(commands):
     mesh = commands.add_parser("mesh", help="manage trusted connector routes offline")
     actions = mesh.add_subparsers(dest="mesh_action", required=True)
     init = actions.add_parser("init", help="create a private key and a public mesh certificate")
-    init.add_argument("computer_id", help="this computer's enrolled ID")
+    init.add_argument(
+        "computer_id", help="enrolled ID or the preconfigured leaf_id on a new computer"
+    )
     actions.add_parser("show", help="show this computer's public identity and expiry")
     trust = actions.add_parser("trust", help="pin one neighbor's public mesh certificate")
-    trust.add_argument("computer_id", help="neighbor's computer ID")
+    trust.add_argument("computer_id", help="neighbor's enrolled ID or configured leaf_id")
     trust.add_argument("certificate", type=Path, help="copy of the neighbor's identity.crt")
     trust.add_argument("--fingerprint", required=True, help="SHA-256 verified out of band")
     check = actions.add_parser("check", help="validate local mesh settings and identities offline")
@@ -44,10 +46,14 @@ def run(cfg, args):
         from acp_gateway.connectors.launch import ConnectorLaunch
 
         launch = ConnectorLaunch.from_saved(cfg)
-        if launch.computer_id != node:
+        if config.local_node(launch.computer_id) != node:
             raise ValueError("mesh identity differs from the saved computer ID")
         url = launch.dispatcher_url
+        if launch.computer_id != node:
+            print_line(f"Registered computer {launch.computer_id} · local leaf {node}")
     endpoint = public_endpoint(url, "/connect")
+    if config.leaf_id and config.leaf_id != node:
+        raise ValueError("leaf_id differs from the local mesh certificate")
     inbound, outbound = config.neighbors(node)
     routes = config.routes(node)
     store.contexts(node, inbound, outbound)

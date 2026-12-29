@@ -67,7 +67,8 @@ class ConnectorLaunch:
             from acp_gateway.connectors.addresses import public_endpoint
 
             url = public_endpoint(url, "/connect")
-            config.settings.connector.mesh.routes(args.computer_id)
+            mesh = config.settings.connector.mesh
+            mesh.routes(mesh.local_node(args.computer_id))
         parts = validate_url(url)
         fingerprint = args.tls_fingerprint
         if fingerprint is not None:

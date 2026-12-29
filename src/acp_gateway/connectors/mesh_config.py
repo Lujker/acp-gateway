@@ -58,6 +58,9 @@ class Listener(_Endpoint):
 class MeshSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    # A new computer has no dispatcher ID until the owner approves pairing.
+    # A pre-pinned name is meaningful only on the originating link.
+    leaf_id: Node | None = None
     paths: tuple[Route, ...] = Field(min_length=1, max_length=32)
     peers: dict[Node, Neighbor] = Field(default_factory=dict, max_length=32)
     listen: Listener | None = None
@@ -68,7 +71,14 @@ class MeshSettings(BaseModel):
             raise ValueError("duplicate mesh path")
         if any(len(set(path)) != len(path) for path in self.paths):
             raise ValueError("a mesh path cannot contain a loop")
+        if self.leaf_id and (self.listen or any(p[0] != self.leaf_id for p in self.paths)):
+            raise ValueError("leaf_id is only valid on an originating computer without a listener")
         return self
+
+    def local_node(self, computer_id: str) -> str:
+        if self.leaf_id and any(computer_id in path[1:] for path in self.paths):
+            raise ValueError("the enrolled computer cannot be a relay on its own path")
+        return self.leaf_id or computer_id
 
     def neighbors(self, node: str) -> tuple[set[str], set[str]]:
         incoming, outgoing = set(), set()

@@ -88,7 +88,8 @@ class MeshNetwork:
         maintenance=None,
     ):
         self.url = public_endpoint(url, "/connect")
-        self.node = node
+        self.computer_id = node
+        node = self.node = settings.local_node(node)
         self.settings = settings
         self.routes = settings.routes(node)
         self.contexts = identity.contexts(node, *settings.neighbors(node))

@@ -8,8 +8,8 @@ import os
 import secrets
 import ssl
 import stat
-from contextlib import contextmanager
-from functools import wraps
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from functools import partial, wraps
 from pathlib import Path
 
 from filelock import FileLock, Timeout
@@ -51,23 +51,52 @@ def private_read(path):
             raise ValueError("invalid pairing state file") from None
 
 
-async def pairing_rpc(url, payload, *, allow_ws=False):
+@asynccontextmanager
+async def _transport(url, parts, mesh):
+    if mesh is not None and (parts.scheme != "wss" or url != mesh.url):
+        raise ValueError("mesh pairing requires the exact WSS connector URL")
+    endpoint = url.rstrip("/") + "/pair"
+    tls = ssl.create_default_context() if parts.scheme == "wss" else None
+    routes = mesh.routes if mesh else ()
+    for index, path in enumerate((None, *routes)):
+        async with AsyncExitStack() as stack:
+            options = {}
+            try:
+                if path:
+                    options["sock"] = await stack.enter_async_context(mesh.socket(path))
+                    options["server_hostname"] = parts.hostname
+                ws = await stack.enter_async_context(
+                    _NoRedirectConnect(
+                        endpoint,
+                        **options,
+                        ssl=tls,
+                        proxy=None,
+                        max_size=4096,
+                        max_queue=1,
+                        compression=None,
+                        open_timeout=5,
+                        close_timeout=1,
+                        logger=_WIRE_LOG,
+                    )
+                )
+            except ssl.SSLError:
+                raise
+            except OSError:
+                if index == len(routes):
+                    raise
+                continue
+            # A request or acknowledgement may have reached the dispatcher
+            # after this point. Only explicit resumption may send it again.
+            yield ws
+            return
+
+
+async def pairing_rpc(url, payload, *, allow_ws=False, mesh=None):
     parts = validate_url(url)
     if parts.scheme == "ws" and not allow_ws:
         raise ValueError("plaintext WS pairing requires explicit consent")
-    endpoint = url.rstrip("/") + "/pair"
     try:
-        async with _NoRedirectConnect(
-            endpoint,
-            ssl=ssl.create_default_context() if parts.scheme == "wss" else None,
-            proxy=None,
-            max_size=4096,
-            max_queue=1,
-            compression=None,
-            open_timeout=5,
-            close_timeout=1,
-            logger=_WIRE_LOG,
-        ) as ws:
+        async with _transport(url, parts, mesh) as ws:
             async with asyncio.timeout(5):
                 await ws.send(json.dumps(payload))
                 result = json.loads(await ws.recv())
@@ -122,9 +151,29 @@ def _locked_sync(method):
 
 
 class PairingClient:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, settings=None):
         self.path = path
         self.rpc = pairing_rpc
+        self.mesh = settings.connector.mesh if settings is not None else None
+        self.data_dir = settings.resolved_data_dir() if self.mesh else None
+
+    def _rpc_for(self, url, target):
+        if self.mesh is None:
+            return self.rpc
+
+        from acp_gateway.connectors.mesh import MeshNetwork
+        from acp_gateway.connectors.mesh_identity import MeshIdentity
+
+        if not url.startswith("wss://") or not validate_url(url).path:
+            raise ValueError("mesh pairing requires the full WSS connector URL including its path")
+        config = self.mesh
+        if not target and not config.leaf_id:
+            raise ValueError("configure connector.mesh.leaf_id before pairing a new computer")
+        identity = MeshIdentity(self.data_dir)
+        mesh = MeshNetwork(config, identity, target or config.leaf_id, url)
+        if mesh.url != url:
+            raise ValueError("use the exact WSS connector URL shown by mesh check")
+        return partial(self.rpc, mesh=mesh)
 
     def load(self):
         state = private_read(self.path)
@@ -143,9 +192,10 @@ class PairingClient:
         parts = validate_url(url)
         if parts.scheme == "ws" and not allow_ws:
             raise ValueError("plaintext WS pairing requires explicit consent")
+        rpc = self._rpc_for(url, target)
         candidates = (
             [url]
-            if parts.path and parts.path != "/"
+            if self.mesh is not None or (parts.path and parts.path != "/")
             else [url.rstrip("/") + p for p in ("/connect", "/acpgw/connect", "/")]
         )
         if self.path.exists():
@@ -176,7 +226,7 @@ class PairingClient:
             return state["request"]
         for candidate in candidates:
             try:
-                result = await self.rpc(
+                result = await rpc(
                     candidate,
                     {
                         "action": "request",
@@ -203,9 +253,8 @@ class PairingClient:
         if request is None:
             raise ValueError("resume the request before checking approval")
         auth = {"request_id": request["request_id"], "device_code": state["device_code"]}
-        result = await self.rpc(
-            state["url"], {"action": "claim", **auth}, allow_ws=state["allow_ws"]
-        )
+        rpc = self._rpc_for(state["url"], state.get("target"))
+        result = await rpc(state["url"], {"action": "claim", **auth}, allow_ws=state["allow_ws"])
         if result.get("status") not in {"issued", "active"}:
             return result
         token = result.get("credential", "")
@@ -216,12 +265,17 @@ class PairingClient:
         register_secret(token)
         if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", result.get("computer_id", "")):
             raise ValueError("invalid computer response")
+        expected = state.get("target") or state.get("issuance", {}).get("computer_id")
+        if expected and result["computer_id"] != expected:
+            raise ValueError("pairing response did not match the confirmed target")
+        if self.mesh is not None:
+            self.mesh.local_node(result["computer_id"])
         token_file = self.path.with_name(request["request_id"] + ".key")
         private_write(token_file, (token + "\n").encode())
         state["token_file"] = token_file.name
         state["issuance"] = {"computer_id": result["computer_id"], "token_file": token_file.name}
         self.save(state)
-        acknowledgement = await self.rpc(
+        acknowledgement = await rpc(
             state["url"], {"action": "ack", **auth, "credential": token}, allow_ws=state["allow_ws"]
         )
         if (
@@ -243,7 +297,8 @@ class PairingClient:
     async def cancel(self):
         state = self.load()
         if "request" in state:
-            await self.rpc(
+            rpc = self._rpc_for(state["url"], state.get("target"))
+            await rpc(
                 state["url"],
                 {
                     "action": "cancel",

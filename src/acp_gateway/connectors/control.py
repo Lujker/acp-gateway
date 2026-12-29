@@ -603,7 +603,13 @@ async def connect_control(
     _dial: _RelayDial | None = None,
 ):
     parts = validate_url(url)
-    route = f"{_dial.unavailable};{','.join(_dial.path)}" if _dial else f"0;{hello.computer_id}"
+    # Only the registered ID appears in dispatcher reports. The optional
+    # pre-enrollment name is local to the authenticated mesh route.
+    route = (
+        f"{_dial.unavailable};{hello.computer_id},{','.join(_dial.path[1:])}"
+        if _dial
+        else f"0;{hello.computer_id}"
+    )
     if fingerprint is not None and parts.scheme != "wss":
         raise ValueError("a TLS fingerprint requires a wss:// dispatcher URL")
     fingerprint = normalize_pin(fingerprint) if fingerprint is not None else None
@@ -776,7 +782,7 @@ async def _run_connection(url, *, mesh=None, **options):
     if mesh is None:
         return await _serve_connection(url, **options)
     if (
-        mesh.node != options["hello"].computer_id
+        mesh.computer_id != options["hello"].computer_id
         or not url.startswith("wss://")
         or public_endpoint(url, "/connect") != mesh.url
     ):
@@ -794,7 +800,7 @@ async def _run_connection(url, *, mesh=None, **options):
                         "all configured dispatcher paths unavailable"
                     ) from None
                 get_logger(__name__).info(
-                    "dispatcher path unavailable", computer_id=mesh.node, via=path[1:]
+                    "dispatcher path unavailable", computer_id=mesh.computer_id, via=path[1:]
                 )
 
 

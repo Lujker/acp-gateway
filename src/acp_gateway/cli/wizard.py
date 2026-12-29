@@ -644,7 +644,7 @@ def _profiles(prompts, raw, values, role, *, allow_empty=False):
         raw.setdefault("connector", {})["enabled"] = True
 
 
-def _connection(prompts, state, *, pairing_path=None):
+def _connection(prompts, state, *, pairing_path=None, settings=None):
     from acp_gateway.connectors.pairing_client import PairingClient
 
     method = prompts.choice(
@@ -654,7 +654,12 @@ def _connection(prompts, state, *, pairing_path=None):
         return _legacy_connection(prompts, state)
     if pairing_path is None:
         raise ValueError("a persistent pairing path is required")
-    client = PairingClient(pairing_path)
+    client = PairingClient(pairing_path, settings=settings)
+    if client.mesh:
+        print(
+            "Mesh pairing uses the full WSS connector URL including its path. "
+            "Owner approval is required even with a trusted neighbor."
+        )
     saved = client.load() if pairing_path.exists() else {}
     if saved:
         import time
@@ -696,6 +701,8 @@ def _connection(prompts, state, *, pairing_path=None):
     )
     allow_ws = False
     if urlsplit(url).scheme == "ws":
+        if client.mesh:
+            raise ValueError("Mesh requires WSS even if plaintext was previously allowed")
         print(
             "WARNING: WS exposes applicant secrets, device credentials and conversations. "
             "Pairing does not encrypt them."
@@ -1056,7 +1063,12 @@ def check_connections(cfg, state):
                 "Server TCP reachable. Credentials and TLS are checked when the connector starts."
             )
         except OSError:
-            print("Server TCP unreachable; verify URL, port and firewall.")
+            if cfg.settings.connector.mesh:
+                print(
+                    "Direct server TCP unreachable. Mesh routes are checked at connector startup."
+                )
+            else:
+                print("Server TCP unreachable; verify URL, port and firewall.")
     if cfg.settings.telegram.enabled:
         secret = cfg.secrets.get(cfg.settings.telegram.token_env)
         try:
@@ -1280,6 +1292,9 @@ def wizard(
         state["connection"] = _connection(
             prompts,
             previous,
+            settings=Settings.model_validate(raw)
+            if raw.get("connector", {}).get("mesh") is not None
+            else None,
             pairing_path=config_file.parent
             / ("." + config_file.name + ".pairing")
             / "pending.json",
@@ -1296,6 +1311,9 @@ def wizard(
         state["connection"] = _connection(
             prompts,
             previous,
+            settings=Settings.model_validate(raw)
+            if raw.get("connector", {}).get("mesh") is not None
+            else None,
             pairing_path=config_file.parent
             / ("." + config_file.name + ".pairing")
             / "pending.json",
