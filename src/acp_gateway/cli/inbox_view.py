@@ -32,6 +32,7 @@ _WORDS = {
     "turn_failed": ("Turn failed", "Ошибка при обработке реплики"),
     "turn_interrupted": ("Turn interrupted, outcome unknown", "Реплика прервана, исход неизвестен"),
     "result_saved": ("Response saved", "Ответ сохранён"),
+    "result_recovered": ("Response recovered from PC", "Ответ ПК восстановлен"),
     "delivery_pending": ("Delivery queued", "Сообщение в очереди"),
     "delivery_sending": ("Sending message", "Отправка сообщения"),
     "delivery_delivered": ("Delivery confirmed", "Доставка подтверждена"),
@@ -193,6 +194,8 @@ class InboxView:
                 print_line("    " + self._style(created, "2"))
             if row.get("preview"):
                 print_line("    " + _column(_safe(row["preview"]), max(10, width - 4)).rstrip())
+            if row.get("recovered_at"):
+                print_line("    " + self._style(self._word("result_recovered"), "32"))
             if row.get("needs_approval"):
                 label = self._t("Waiting for human approval", "Ожидает подтверждения")
                 print_line("    " + self._style(label, "33"))
@@ -237,7 +240,10 @@ class InboxView:
                 )
                 label += "  ·  " + path
             lines(label, "  ")
-        if any(e["kind"] in {"turn_interrupted", "delivery_unknown"} for e in data["events"]):
+        seen = {e["kind"] for e in data["events"]}
+        if "delivery_unknown" in seen or (
+            "turn_interrupted" in seen and "result_recovered" not in seen
+        ):
             lines(
                 self._t(
                     "Check the original task. Do not resend.",
@@ -250,6 +256,8 @@ class InboxView:
             return
         self._title(self._t("Task ", "Задача ") + _safe(data["id"]))
         print_line(self._status(data["status"]))
+        if data.get("recovered_at"):
+            print_line(self._word("result_recovered") + "  " + _local(data["recovered_at"]))
         for key, label in [
             ("prompt", self._t("Question", "Запрос")),
             ("answer", self._t("Saved answer", "Сохранённый ответ")),

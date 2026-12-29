@@ -99,6 +99,7 @@ class WebSettings(_Section):
 
 class ConnectorSettings(_Section):
     mesh: MeshSettings | None = None
+    result_recovery: bool = False
     enabled: bool = False
     remote_profiles: bool = False
     profile_operation: str | None = None

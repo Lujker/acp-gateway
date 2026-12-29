@@ -458,3 +458,30 @@ async def test_watch_observes_claim_and_both_delivery_outcomes(telegram, monkeyp
         await channel._deliver_result(journal.due(channel.namespace))
         assert observed == ["sending", "pending", "sending", "delivered"]
         assert sum(answer_body(m.text) == "private text" for m in session.sent) == 1
+
+
+async def test_only_the_original_chat_can_request_a_recovered_turn(telegram):
+    from fakes.receipts import recovered
+
+    core, channel, session, server = telegram
+    job = recovered(core.store, "telegram", str(OWNER), "work")
+    await feed(channel, 1, f"/result {job}", user=OTHER)
+    assert not any("answer from PC" in m.text for m in session.sent)
+    await feed(channel, 2, f"/result {job}")
+    await eventually(lambda: any(answer_body(m.text) == "answer from PC" for m in session.sent))
+    assert not server.log and not core.store.deliveries.due(channel.namespace)
+
+
+async def test_recovered_result_button_uses_the_same_ownership_as_command(telegram):
+    from fakes.receipts import recovered
+
+    core, channel, session, server = telegram
+    job = recovered(core.store, "telegram", str(OWNER), "work")
+    await feed(channel, 1, f"/job {job}")
+    card = session.sent[-1]
+    action = button(card, "Результат").callback_data
+    await click(channel, 2, card, action, user=OTHER)
+    assert not any("answer from PC" in m.text for m in session.sent)
+    await click(channel, 3, card, action)
+    await eventually(lambda: any(answer_body(m.text) == "answer from PC" for m in session.sent))
+    assert not server.log and not core.store.deliveries.due(channel.namespace)

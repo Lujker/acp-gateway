@@ -82,6 +82,14 @@ def state(job):
 
 
 class Dashboard:
+    def _requested_result(self, chat, job):
+        # Both callers verify ownership first. Do not use this for automatic delivery.
+        recovered = (
+            self.core.store.recovery.saved(job.id) if job.status.value == "interrupted" else None
+        )
+        if not self._queue_delivery(chat, recovered or job.answer or job.error or state(job), job):
+            raise GatewayError("Доставка занята. Повторите позже.")
+
     async def _dashboard(self, chat, command, argument):
         if command == "/diagnostics":
             await self._diagnostic_panel(chat, argument)
@@ -171,11 +179,12 @@ class Dashboard:
             self._history_arguments(history)
             job = self.core.owned_job(job_id, channel="telegram", key=str(chat))
             if command == "/result":
-                if not self._queue_delivery(chat, job.answer or job.error or state(job), job):
-                    raise GatewayError("Доставка занята. Повторите позже.")
+                self._requested_result(chat, job)
             else:
                 delivery = self.core.store.deliveries.get(self.namespace, job.id)
                 lines = [f"Доставка · {job.id}", f"Задача: {state(job)}"]
+                if job.status.value == "interrupted" and self.core.store.recovery.saved(job.id):
+                    lines.append("Ответ восстановлен с ПК. Показана исходная доставка.")
                 if delivery:
                     status, hint = {
                         "waiting": (

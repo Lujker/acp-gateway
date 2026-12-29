@@ -205,7 +205,14 @@ def run(config, args):
 
             idle_cleanup = asyncio.create_task(watch_idle(managers))
             provisioning = asyncio.create_task(ensure_updater())
+            receipts = None
+            expiry = None
             try:
+                if config.settings.connector.result_recovery:
+                    from acp_gateway.connectors.receipts import ReceiptJournal
+
+                    receipts = ReceiptJournal(directory / "result-recovery" / "turns.db")
+                    expiry = asyncio.create_task(receipts.cleanup())
                 await run_connector(
                     launch.dispatcher_url,
                     credential=credential,
@@ -220,12 +227,17 @@ def run(config, args):
                     ),
                     shell_handler=shell_request,
                     runtime_handler=runtime_request,
+                    receipt_journal=receipts,
                 )
             except asyncio.CancelledError:
                 if not stopping:
                     raise
                 get_logger(__name__).info("computer connector stopped")
             finally:
+                if expiry is not None:
+                    expiry.cancel()
+                    await asyncio.gather(expiry, return_exceptions=True)
+                    receipts.close()
                 idle_cleanup.cancel()
                 with suppress(asyncio.CancelledError):
                     await idle_cleanup

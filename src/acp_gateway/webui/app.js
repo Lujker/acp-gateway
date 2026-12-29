@@ -133,6 +133,9 @@
     turn_failed: ["Turn failed","Ошибка при обработке реплики"],
     turn_interrupted: ["Turn interrupted, outcome unknown","Реплика прервана, исход неизвестен"],
     result_saved: ["Response saved","Ответ сохранён"],
+    result_recovered: ["Response recovered from PC","Ответ восстановлен с ПК"],
+    recoveredHint: ["The dispatcher was interrupted. The PC returned the final answer. The request was not repeated.",
+      "Связь с диспетчером прервалась. ПК вернул готовый ответ. Повторного запуска не было."],
     delivery_pending: ["Delivery queued","Сообщение в очереди"],
     delivery_sending: ["Sending message","Отправка сообщения"],
     delivery_delivered: ["Delivery confirmed","Доставка подтверждена"],
@@ -382,7 +385,7 @@
     if (me) toast("inApp");
   }
   function updateNotifications(rows) {
-    const snapshot = new Map(rows.map(row => [row.id, row.needs_approval ? "needs" : row.status]));
+    const snapshot = new Map(rows.map(row => [row.id, row.needs_approval ? "needs" : row.recovered_at || row.status]));
     let change;
     if (notify && previous && pages.length === 1) {
       for (const [id, value] of snapshot) {
@@ -514,6 +517,7 @@
       foot.append(el("span","agent mono",row.preview ? row.agent : row.id),
         el("span", "source", source(row.channel)));
       item.append(head,el("span","row-title",title),foot);
+      if (row.recovered_at) item.append(el("span","recovered",t("result_recovered")));
       if (["failed","unknown"].includes(row.delivery))
         item.append(el("span","attention",t("delivery") + " · " + t(row.delivery)));
       item.onclick = () => openTask(row.id);
@@ -561,7 +565,8 @@
     try {
       const row = page?.tasks.find(task => task.id===id) || await request("/api/v1/tasks/"+id);
       const access = has("control") && row.channel === "web";
-      const cached = detail?.row.id === id && detail.row.status === row.status ? detail.result : null;
+      const cached = detail?.row.id === id && detail.row.status === row.status &&
+        detail.row.recovered_at === row.recovered_at ? detail.result : null;
       const [result, rights] = await Promise.all([
         has("results") && row.status !== "running" ? cached || request("/api/v1/tasks/"+id+"/result") : null,
         access ? request("/control/v1/tasks/"+id).catch(err => {
@@ -596,7 +601,7 @@
     section.append(label,el("pre","prose",value));
     return section;
   }
-  const trailKey = row => [row.status, row.delivery, row.needs_approval].join("/");
+  const trailKey = row => [row.status, row.delivery, row.needs_approval,row.recovered_at].join("/");
   async function loadTimeline(trail, row) {
     trail.loading = true;
     trail.error = false;
@@ -651,7 +656,7 @@
       const warning = ["delivery_unknown","turn_interrupted","relay_parked","approval_unavailable",
         "approval_timed_out","approval_rejected","approval_policy_denied"].includes(event.kind);
       const failed = ["turn_failed","delivery_failed"].includes(event.kind);
-      const good = ["delivery_delivered","relay_resumed","result_saved"].includes(event.kind);
+      const good = ["delivery_delivered","relay_resumed","result_saved","result_recovered"].includes(event.kind);
       item.className = failed ? "bad" : warning ? "warn" : good ? "good" : "";
       const when = el("time","",event.at ? new Date(event.at).toLocaleString(ru ? "ru-RU" : "en-GB",{
         day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit", second:"2-digit"
@@ -686,6 +691,11 @@
     meta.append(el("span","source",source(row.channel)),stamp(row.created_at),id);
     if (row.delivery) meta.append(el("span",row.delivery,t("delivery")+" · "+t(row.delivery)));
     const items = [head,meta,timeline(row)];
+    if (row.recovered_at) {
+      const recorded = el("p","hint recovered",t("recoveredHint")+" ");
+      recorded.append(stamp(row.recovered_at));
+      items.push(recorded);
+    }
     if (result?.prompt) items.push(block("question","prompt",result.prompt,"enter"));
     if (result?.answer) items.push(block("answer","answer",result.answer,"reply"));
     else {
@@ -693,7 +703,7 @@
         : has("results") ? "noResult" : "noRead";
       if (!controls?.approvals?.length) items.push(el("p","hint",t(hint)));
     }
-    if (row.status === "interrupted" || row.delivery === "unknown") {
+    if ((row.status === "interrupted" && !row.recovered_at) || row.delivery === "unknown") {
       items.push(el("p","hint attention",t("noReplay")));
     }
     for (const decision of controls?.approvals || []) items.push(review(row,decision));

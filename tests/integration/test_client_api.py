@@ -602,3 +602,37 @@ async def test_timeline_uses_metadata_grant_and_hides_routes_and_private_data(ap
     assert (await client.delete("/client-sessions/" + device["id"])).status_code == 204
     assert (await client.get(url, headers=nodes)).status_code == 401
     assert core.store.job("fff").status == JobStatus.RUNNING
+
+
+async def test_recovered_result_is_scoped_separately_from_status_and_delivery(api):
+    from acp_gateway.api.clients import _events
+    from acp_gateway.core.bus import ResultRecovered
+    from fakes.receipts import recovered
+
+    client, app, core = api
+    jid = recovered(core.store, "cli", "private-thread", "home/codex")
+    _, basic = await grant(client, computer="home")
+    _, reader = await grant(client, computer="home", permissions=["results"])
+    _, other = await grant(client, computer="work", permissions=["results"])
+    route = ROOT + "/tasks/" + jid
+    meta = await client.get(route, headers=basic)
+    assert meta.json()["recovered_at"] and meta.json()["status"] == "interrupted"
+    assert "answer from PC" not in meta.text and "internal-" not in meta.text
+    assert (await client.get(route + "/result", headers=basic)).status_code == 403
+    assert (await client.get(route + "/result", headers=other)).status_code == 404
+    assert (await client.get(route + "/timeline", headers=other)).status_code == 404
+    result = await client.get(route + "/result", headers=reader)
+    assert result.json()["answer"] == "answer from PC" and result.json()["recovered_at"]
+    assert "internal-" not in result.text
+    assert (await client.get("/jobs/" + jid)).json()["recovered"]
+    devices = app.state.client_devices
+    grant_state = devices.authenticate(basic["Authorization"].encode())
+    events = _events(core.bus, devices, grant_state)
+    try:
+        assert "snapshot" in await anext(events)
+        core.bus.publish(ResultRecovered(core.job("fff").conversation))
+        core.bus.publish(ResultRecovered(core.job(jid).conversation))
+        hint = await asyncio.wait_for(anext(events), 2)
+        assert "changed" in hint and "answer" not in hint and jid not in hint
+    finally:
+        await events.aclose()

@@ -929,10 +929,7 @@ class TelegramChannel(
                     await self.core.cancel_job(job.id)
                     await self._job_panel(chat, job.id)
                 elif action == "result":
-                    if not self._queue_delivery(
-                        chat, job.answer or job.error or job.status.value, job
-                    ):
-                        raise GatewayError("Доставка занята. Повторите позже.")
+                    self._requested_result(chat, job)
                 else:
                     await self._job_panel(chat, job.id)
             else:

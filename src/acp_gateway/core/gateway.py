@@ -31,6 +31,7 @@ from acp_gateway.agents import (
     SessionFenced,
     SessionInterrupted,
     SessionNotFound,
+    TransportDisconnected,
 )
 from acp_gateway.agents.client import PermissionRequest
 from acp_gateway.agents.events import MessageChunk, ModelObserved, SessionInfoUpdated, TurnFinished
@@ -233,6 +234,7 @@ class GatewayCore:
             jobs = self.store.prune_jobs(
                 now - self._job_retention, limit=self._retention.batch_size
             )
+            self.store.recovery.expire()
             approvals = 0
             if self._retention.approval_audit_days is not None:
                 approvals = self.store.prune_approval_audit(
@@ -1235,6 +1237,7 @@ class GatewayCore:
             options = {}
             if isinstance(client, AgentClient):
                 options["on_link"] = partial(self.store.activity.link, job.id)
+                options["job_id"] = job.id
             async with contextlib.aclosing(
                 client.prompt(job.acp_session_id, text, cwd=cwd, **options)
             ) as events:
@@ -1277,6 +1280,12 @@ class GatewayCore:
                 error = run.notice or STOPPED_EARLY.get(finished.stop_reason)
             else:
                 error = "the turn ended without a result"
+        except TransportDisconnected as exc:
+            # Losing a connector with a reserved ticket is ambiguous even
+            # when the dispatcher stayed up. Never ACK away its only result.
+            if not run.cancel_requested and self.store.recovery.has_attempt(job.id):
+                status = JobStatus.INTERRUPTED
+            error = str(exc)
         except (AgentError, GatewayError) as exc:
             error = str(exc)
         except asyncio.CancelledError:

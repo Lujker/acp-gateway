@@ -117,11 +117,15 @@ class McpChannel(Channel):
 
         def result(job: Job):
             # No partial answers, thoughts, tool data or usage reach the LLM channel.
+            recovered = (
+                core.store.recovery.saved(job.id) if job.status.value == "interrupted" else None
+            )
             return {
                 "job_id": job.id,
                 "session_id": job.session_id,
                 "status": job.status.value,
-                "answer": job.answer if job.status.finished else None,
+                "answer": (recovered or job.answer) if job.status.finished else None,
+                **({"recovered": True} if recovered else {}),
                 "stop_reason": job.stop_reason if job.status.finished else None,
                 "error": job.error if job.status.finished else None,
             }

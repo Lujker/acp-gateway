@@ -92,6 +92,8 @@ def configured_app(config: AppConfig):
                 store.computers,
                 connect_path=config.settings.connector.connect_path,
                 pairing=pairing,
+                result_store=store.recovery if config.settings.connector.result_recovery else None,
+                max_answer_chars=config.settings.policy.max_response_length,
             )
             if config.settings.connector.enabled
             else None
@@ -117,10 +119,14 @@ def configured_app(config: AppConfig):
         )
         if dispatcher is not None:
             from acp_gateway.connectors.catalog import ConnectorCatalog
+            from acp_gateway.core.bus import ResultRecovered
 
             catalog = ConnectorCatalog(core, dispatcher, pin_dir=data_dir / "pins")
             catalog.restore()
             dispatcher.on_registration = catalog.registered
+            dispatcher.on_recovered = lambda job_id: core.bus.publish(
+                ResultRecovered(core.job(job_id).conversation)
+            )
         cli = CliChannel()
         core.add_channel(cli)
         if config.settings.telegram.enabled:

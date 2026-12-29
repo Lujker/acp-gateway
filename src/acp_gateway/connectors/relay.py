@@ -33,6 +33,8 @@ from acp_gateway.connectors.protocol import (
     ProfilesResponse,
     ProfilesResult,
     ProtocolError,
+    ReceiptReply,
+    ReceiptRequest,
     Resume,
     Resumed,
     RuntimeRequest,
@@ -111,6 +113,7 @@ class _Link:
         self.peer: RelayPeer | None = peer
         self.alias, self.stream, self.epoch = alias, stream, peer.epoch
         self.resumable = peer.stream_resume
+        self.receipts = bool(peer.reconciler or peer.local_receipts)
         self.inbox = _Inbox()
         self.closed = self.inbox.closed
         self.established = False
@@ -164,7 +167,10 @@ class _Link:
                 await peer.send(Data(**self.route, message=message))
                 return
             # Envelope margin; the writer still enforces the exact frame bound.
+            ticket = self._ticket(message) if isinstance(self, RelayTransport) else None
             size = len(json.dumps(message, ensure_ascii=False).encode()) + 512
+            if ticket:
+                size += len(ticket.model_dump_json().encode())
             if size > MAX_DATA_BYTES:
                 raise ProtocolError("ACP relay message exceeds limits")
             if (
@@ -173,14 +179,14 @@ class _Link:
             ):
                 raise BufferError("relay replay buffer overflow")
             self.sent += 1
-            self.unacked.append((self.sent, message, size))
+            self.unacked.append((self.sent, message, size, ticket))
             self.unacked_bytes += size
             if isinstance(self, RelayTransport):
                 self._queued(message)
             if peer is None:
                 return  # Parked: replayed after the computer reconnects.
             try:
-                await peer.send(Data(**self.route, seq=self.sent, message=message))
+                await peer.send(Data(**self.route, seq=self.sent, message=message, ticket=ticket))
             except ConnectionError:
                 if self.closed.is_set():
                     raise
@@ -200,8 +206,8 @@ class _Link:
                 self._observe("relay_resumed")
             if resumed:
                 await peer.send(Resumed(**self.route, received=self.received))
-            for seq, message, _ in list(self.unacked):
-                await peer.send(Data(**self.route, seq=seq, message=message))
+            for seq, message, _, ticket in list(self.unacked):
+                await peer.send(Data(**self.route, seq=seq, message=message, ticket=ticket))
 
     def halt(self, code=None):
         raise NotImplementedError
@@ -281,17 +287,32 @@ class RelayTransport(_Link):
         self.opened = asyncio.get_running_loop().create_future()
         self._observers: dict[str, Callable[[str, int | None], None]] = {}
         self._active: set[str] = set()
+        self._jobs: dict[str, str] = {}
 
-    def observe_turn(self, session_id: str, observer):
+    def observe_turn(self, session_id: str, observer, job_id=None):
         """Associate only the prompt on this exact stream with its dispatcher job."""
         self._observers[session_id] = observer
+        if job_id is not None:
+            self._jobs[session_id] = job_id
 
         def detach():
             if self._observers.get(session_id) is observer:
                 self._observers.pop(session_id)
                 self._active.discard(session_id)
+                self._jobs.pop(session_id, None)
 
         return detach
+
+    def _ticket(self, message):
+        if not self.receipts or message.get("method") != "session/prompt":
+            return None
+        params = message.get("params")
+        session = params.get("sessionId") if isinstance(params, dict) else None
+        if not isinstance(session, str) or session not in self._jobs:
+            return None  # non-job traffic has no dispatcher result to restore
+        if self.peer is None or self.peer.reconciler is None:
+            raise ProtocolError("cannot reserve a new job on a parked stream")
+        return self.peer.reconciler.reserve(self.stream, self.alias, session, self._jobs[session])
 
     def _queued(self, message):
         if message.get("method") != "session/prompt":
@@ -390,6 +411,8 @@ class RelayPeer:
         runtime_diagnostics=False,
         runtime_handler=None,
         stream_resume=False,
+        reconciler=None,
+        local_receipts=None,
         parking: StreamParking | None = None,
         on_park: Callable[[list[_Link]], None] | None = None,
         pending_resume: StreamParking | None = None,
@@ -415,6 +438,7 @@ class RelayPeer:
         self.runtime_workers = set()
         # Resume is opt-in per connection; old peers keep close-on-drop streams.
         self.stream_resume = stream_resume
+        self.reconciler, self.local_receipts = reconciler, local_receipts
         self.parking = parking  # computer side: streams this connection may reclaim
         self.on_park = on_park if stream_resume else None
         self.pending_resume = pending_resume if stream_resume else None  # dispatcher side
@@ -580,6 +604,10 @@ class RelayPeer:
         writer = asyncio.create_task(self._write())
         reader = asyncio.create_task(self._read())
         self.ready.set()
+        if self.reconciler:
+            task = asyncio.create_task(self.reconciler.run(self))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
         if self.pending_resume is not None and len(self.pending_resume):
             task = asyncio.create_task(self._resume_parked(self.pending_resume))
             self.tasks.add(task)
@@ -600,6 +628,16 @@ class RelayPeer:
     async def _read(self):
         async for payload in self.connection:
             frame = decode_frame(payload)
+            if isinstance(frame, (ReceiptRequest, ReceiptReply)):
+                if frame.epoch != self.epoch:
+                    raise ProtocolError("invalid result receipt epoch")
+                if isinstance(frame, ReceiptRequest) and self.local_receipts is not None:
+                    await self.send(self.local_receipts.reply(frame))
+                elif isinstance(frame, ReceiptReply) and self.reconciler is not None:
+                    self.reconciler.receive(frame)
+                else:
+                    raise ProtocolError("unnegotiated result receipt or invalid direction")
+                continue
             if isinstance(frame, (RuntimeRequest, RuntimeResponse)):
                 if not self.runtime_inventory or frame.epoch != self.epoch:
                     raise ProtocolError("unnegotiated runtime inventory or invalid epoch")
@@ -801,9 +839,11 @@ class RelayPeer:
                     raise ProtocolError("agent data before stream acknowledgement")
                 if not stream.accept(frame.seq):
                     continue  # Replayed after resume; already delivered.
+                if frame.ticket and (self.local_receipts is None or not stream.receipts):
+                    raise ProtocolError("unnegotiated result ticket")
                 try:
                     stream.inbox.offer(
-                        frame.message,
+                        (frame.message, frame.ticket) if frame.ticket else frame.message,
                         len(payload.encode() if isinstance(payload, str) else payload),
                     )
                 except BufferError:
@@ -843,7 +883,12 @@ class RelayPeer:
             raise ProtocolError("invalid stream resume")
         self.seen.add(frame.stream)
         link = self.parking.take(frame.stream) if self.parking is not None else None
-        if link is None or link.alias != frame.alias or link.closed.is_set():
+        if (
+            link is None
+            or link.alias != frame.alias
+            or link.closed.is_set()
+            or link.receipts != bool(self.local_receipts)
+        ):
             if link is not None:
                 link.halt("unavailable")
             await self.send(Close(**route, code="unavailable"))
@@ -863,6 +908,10 @@ class RelayPeer:
             raise ProtocolError("unexpected stream resume")
         parking = link.parking
         if link.closed.is_set() or parking is None or parking.take(frame.stream) is not link:
+            await self.send(Close(**route, code="closed"))
+            return
+        if link.receipts != bool(self.reconciler):
+            link.halt("unavailable")
             await self.send(Close(**route, code="closed"))
             return
         link.acked(frame.received)
@@ -988,6 +1037,8 @@ class RelayPeer:
                 result = await self.profiles_handler(request)
             if result.status == "ok":
                 self.aliases = frozenset(a.alias for a in result.agents)
+                if self.local_receipts is not None:
+                    self.local_receipts.update_profiles(result.agents)
             await self.send(
                 ProfilesResponse(epoch=self.epoch, request=request.request, result=result)
             )
@@ -1076,15 +1127,25 @@ class RelayPeer:
                 transport = await self.local_factory(stream.alias)
             await self.send(Opened(**stream.route))
             stream.established = True
+            capture = (
+                self.local_receipts.capture(stream.alias, stream_id)
+                if self.local_receipts
+                else None
+            )
 
             async def to_agent():
                 while (message := await stream.inbox.receive()) is not None:
+                    if isinstance(message, tuple):
+                        message, ticket = message
+                        capture.start(message, ticket)
                     await transport.send(message)
 
             async def from_agent():
                 while (message := await transport.receive()) is not None:
                     if not _acceptable(message):
                         raise LocalPolicyError("invalid agent response")
+                    if capture:
+                        capture.observe(message)
                     # Parked streams keep draining the agent into the replay buffer.
                     await stream.deliver(message)
 

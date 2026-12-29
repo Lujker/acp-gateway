@@ -14,9 +14,13 @@ from acp_gateway.storage.records import Conversation, JobStatus
 # against current grants and filters. No rowid is persisted or sent to a client.
 _FROM = " FROM jobs j CROSS JOIN sessions s ON s.id=j.session_id "
 _ATTENTION_PROBE = 256
-_PAGE_FROM = _FROM + "LEFT JOIN outbound_deliveries d ON d.job_id=j.id "
+_PAGE_FROM = (
+    _FROM + "LEFT JOIN outbound_deliveries d ON d.job_id=j.id "
+    "LEFT JOIN job_recovery r ON r.job_id=j.id "
+)
 _COLUMNS = (
-    "SELECT j.id, j.status, j.created_at, j.finished_at, s.channel, s.agent, d.state AS delivery"
+    "SELECT j.id, j.status, j.created_at, j.finished_at, s.channel, s.agent, "
+    "d.state AS delivery, r.recovered_at"
 )
 _METADATA = _COLUMNS + _PAGE_FROM
 _WITH_PREVIEW = (
@@ -63,6 +67,13 @@ class TaskScope:
             condition += " AND substr(s.agent,1,length(?))=?"
             values.extend((prefix, prefix))
         return condition, values
+
+
+def _public(row):
+    task = dict(row)
+    if task.get("recovered_at") is None:
+        task.pop("recovered_at", None)
+    return task
 
 
 class TaskFeed:
@@ -137,7 +148,7 @@ class TaskFeed:
             + " ORDER BY j.rowid DESC LIMIT ?",
             [*values, limit + 1],
         ).fetchall()
-        tasks = [dict(row) for row in rows[:limit]]
+        tasks = [_public(row) for row in rows[:limit]]
         if preview:
             for task in tasks:
                 # Redact the complete short text before taking an excerpt.
@@ -179,13 +190,13 @@ class TaskFeed:
         row = self._conn.execute(
             _METADATA + "WHERE j.id=? AND " + condition, [job_id, *values]
         ).fetchone()
-        return dict(row) if row else None
+        return _public(row) if row else None
 
     def timeline(self, scope: TaskScope, job_id: str, *, nodes: bool = False) -> dict | None:
         condition, values = scope.where()
         job = self._conn.execute(
             _COLUMNS
-            + ", j.answer <> '' AS has_result, j.activity_truncated"
+            + ", j.answer <> '' AS has_result, j.activity_truncated, r.after_seq"
             + _PAGE_FROM
             + "WHERE j.id=? AND "
             + condition,
@@ -197,16 +208,17 @@ class TaskFeed:
         condition, values = scope.where()
         row = self._conn.execute(
             "SELECT j.id, j.status, "
-            "CASE WHEN j.status='completed' THEN j.answer END AS answer, "
+            "CASE WHEN j.status='completed' THEN j.answer "
+            "WHEN j.status='interrupted' THEN r.answer END AS answer, r.recovered_at, "
             "CASE WHEN j.status!='running' THEN p.prompt END AS prompt"
             + _FROM
-            + "LEFT JOIN job_prompts p ON p.job_id=j.id WHERE j.id=? AND "
-            + condition,
+            + "LEFT JOIN job_recovery r ON r.job_id=j.id "
+            "LEFT JOIN job_prompts p ON p.job_id=j.id WHERE j.id=? AND " + condition,
             [job_id, *values],
         ).fetchone()
         if row is None:
             return None
-        result = dict(row)
+        result = _public(row)
         for key in ("answer", "prompt"):
             if result[key] is not None:
                 result[key] = redact_text(result[key])

@@ -53,6 +53,11 @@ class JobFinished(GatewayEvent):
 
 
 @dataclass(frozen=True)
+class ResultRecovered(GatewayEvent):
+    """A read-only refresh hint. No answer, delivery, command or live approval."""
+
+
+@dataclass(frozen=True)
 class DeliveryChanged(GatewayEvent):
     """Refresh delivery state from the journal. Never carry the response or ACK."""
 

@@ -145,3 +145,19 @@ async def test_mcp_authentication_host_bounds_and_safe_validation(running):
             assert result.isError and "secret-input" not in str(result.content)
         forbidden = await session.call_tool("work_approve", {"option_id": "allow_once"})
         assert forbidden.isError
+
+
+async def test_recovered_turn_is_readable_only_in_its_original_thread(running):
+    from contextlib import closing
+
+    from acp_gateway.storage import Store
+    from fakes.receipts import recovered
+
+    with closing(Store.open_in(running[1].parent / "data")) as store:
+        job = recovered(store, "mcp", "one", "work")
+    async with connection(running) as session:
+        forbidden = await session.call_tool("work_result", {"job_id": job, "thread": "other"})
+        assert forbidden.isError and "answer from PC" not in str(forbidden)
+        found = await call(session, "result", job_id=job, thread="one")
+        assert found["status"] == "interrupted" and found["answer"] == "answer from PC"
+        assert found["recovered"]

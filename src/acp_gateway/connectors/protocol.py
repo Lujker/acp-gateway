@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator,
 
 MAX_FRAME_BYTES = 65_536
 MAX_DATA_BYTES = 1_048_576
+MAX_RECEIPT_BYTES = 8192
+RECEIPT_TTL = 86400
 ComputerId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 AgentAlias = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 
@@ -70,6 +72,7 @@ class Welcome(_Frame):
     agent_profiles: Literal[1] | None = None
     agent_discovery: Literal[1] | None = None
     stream_resume: Literal[1] | None = None
+    result_recovery: Literal[1] | None = None
     shell_operations: Literal[1] | None = None
     runtime_inventory: Literal[1] | None = None
     runtime_diagnostics: Literal[1] | None = None
@@ -427,11 +430,49 @@ class Opened(_StreamFrame):
 RelaySequence = Annotated[int, Field(ge=0, le=2**53 - 1)]
 
 
+class TurnTicket(_Model):
+    """Opaque turn binding, outside ACP. No prompt, owner key or native session ID."""
+
+    job_id: Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
+    attempt: UUID
+    origin: UUID
+    stream: UUID
+    alias: AgentAlias
+    session_tag: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+    until: Annotated[int, Field(gt=0, le=2**53 - 1)]
+
+
+class ReceiptRequest(_Frame):
+    type: Literal["receipt_request"] = "receipt_request"
+    epoch: UUID
+    request: UUID
+    ticket: TurnTicket
+    action: Literal["read", "ack"]
+
+
+class ReceiptReply(_Frame):
+    type: Literal["receipt_reply"] = "receipt_reply"
+    epoch: UUID
+    request: UUID
+    ticket: TurnTicket
+    state: Literal["ready", "missing", "pending", "unknown", "acked"]
+    answer: str | None = Field(default=None, min_length=1, max_length=MAX_RECEIPT_BYTES, repr=False)
+
+    @model_validator(mode="after")
+    def bounded_answer(self):
+        if (self.state == "ready") != (self.answer is not None) or (
+            self.answer is not None and len(self.answer.encode()) > MAX_RECEIPT_BYTES
+        ):
+            raise ValueError("invalid result receipt")
+        return self
+
+
 class Data(_StreamFrame):
     type: Literal["data"] = "data"
     # Present only when stream resume is negotiated; starts at 1 per direction.
     seq: Annotated[int, Field(ge=1, le=2**53 - 1)] | None = None
     message: dict[str, Any]
+    ticket: TurnTicket | None = None
 
 
 class Ack(_StreamFrame):
@@ -469,6 +510,8 @@ ControlFrame = (
     | Open
     | Opened
     | Data
+    | ReceiptRequest
+    | ReceiptReply
     | Close
     | Ack
     | Resume

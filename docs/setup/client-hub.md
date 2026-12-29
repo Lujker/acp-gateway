@@ -2,7 +2,9 @@
 
 [Русский](client-hub.ru.md) · [Documentation](../README.md) · [OpenAPI](../client-v1.openapi.json)
 
-> **Available in 0.3.0.** Use matching client and dispatcher versions.
+> The inbox is available in 0.3.0. Task history and
+> [PC result recovery](result-recovery.md) require the development branch.
+> Use matching client and dispatcher versions.
 > Before upgrading an existing dispatcher, read the
 > [database backup and rollback guide](update-0.3.0.ru.md).
 
@@ -59,7 +61,7 @@ no visible report. History never copies today's route to older jobs. Legacy
 delivery times may be unknown. Expiring an audit also removes its decision
 from history. Job retention removes all associated history.
 
-The first dispatcher start migrates the database to schema 13. Keep a consistent
+The first dispatcher start migrates the database to schema 14. Keep a consistent
 pre-upgrade backup before rollout. To roll back, restore the matching database
 and application together. Check pending deliveries before resuming the sender.
 
@@ -174,7 +176,7 @@ HTTPS listener and a scoped cookie after QR pairing.
 | `/me` | Device ID, effective sources, computer restriction, permissions and expiry |
 | `/tasks` | Newest first, at most 50 rows, plus `next_before` or null |
 | `/tasks/{job_id}` | One visible task including delivery and `needs_approval` |
-| `/tasks/{job_id}/result` | Saved prompt when retained and completed answer when available. Requires `results` |
+| `/tasks/{job_id}/result` | Retained prompt and saved answer, including a confirmed PC result tagged with `recovered_at`. Requires `results` |
 | `/tasks/{job_id}/timeline` | Status-only history, scoped like the list. Events have `source`, `kind`, nullable `at` and optional `hops`. Check `truncated` before assuming completeness |
 | `/nodes` | Granted computers, names, state, online agents and optional `link`. Requires `nodes` |
 | `/events` | Server-sent refresh hints for visible tasks |

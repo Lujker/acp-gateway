@@ -67,3 +67,13 @@ def test_quick_starts_use_valid_flags_addresses_and_relative_links(filename):
         if anchor:
             headings = re.findall(r"^#+ (.+)$", target.read_text(encoding="utf-8"), re.M)
             assert anchor in ["-".join(title.lower().split()) for title in headings]
+
+
+@pytest.mark.parametrize("suffix", ["", ".ru"])
+def test_opt_in_result_recovery_instructions_use_the_real_settings(suffix):
+    guide = (ROOT / "docs" / "setup" / f"result-recovery{suffix}.md").read_text(encoding="utf-8")
+    (example,) = re.findall(r"\x60{3}yaml\n(.*?)\x60{3}", guide, re.S)
+    assert Settings.model_validate(yaml.safe_load(example)).connector.result_recovery
+    assert not Settings().connector.result_recovery
+    for word in ("4096", "8192", "24", "WSS", "recovered_at", "result_recovered", "interrupted"):
+        assert word in guide

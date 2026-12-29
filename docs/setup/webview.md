@@ -142,6 +142,8 @@ without reading any prompts or answers. Relay counts, when granted, come
 from the connector at the time of the event. The panel loads on demand.
 The [terminal view](client-hub.md#follow-one-task-through-a-disconnect)
 shows the same facts. History never reissues or acknowledges a task.
+If [PC result recovery](result-recovery.md) is enabled, an interrupted task
+can also show when the dispatcher received the final answer after a restart.
 
 ## Client contract
 

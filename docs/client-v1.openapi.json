@@ -265,6 +265,18 @@
             ],
             "title": "Prompt"
           },
+          "recovered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovered At"
+          },
           "status": {
             "$ref": "#/components/schemas/JobStatus"
           }
@@ -324,6 +336,7 @@
               "turn_failed",
               "turn_interrupted",
               "result_saved",
+              "result_recovered",
               "delivery_pending",
               "delivery_sending",
               "delivery_delivered",
@@ -422,6 +435,18 @@
               }
             ],
             "title": "Preview"
+          },
+          "recovered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovered At"
           },
           "status": {
             "$ref": "#/components/schemas/JobStatus"

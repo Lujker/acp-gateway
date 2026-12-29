@@ -21,6 +21,7 @@ from acp_gateway.core.bus import (
     DeliveryChanged,
     JobFinished,
     JobStarted,
+    ResultRecovered,
 )
 from acp_gateway.core.devices import ClientDevices, Device
 from acp_gateway.core.errors import RateLimited
@@ -108,6 +109,7 @@ class TaskInfo(BaseModel):
     preview: str | None = None
     created_at: datetime
     finished_at: datetime | None
+    recovered_at: datetime | None = None
 
 
 class Tasks(BaseModel):
@@ -135,6 +137,7 @@ class TaskEvent(BaseModel):
         "turn_failed",
         "turn_interrupted",
         "result_saved",
+        "result_recovered",
         "delivery_pending",
         "delivery_sending",
         "delivery_delivered",
@@ -158,6 +161,7 @@ class Result(BaseModel):
     status: JobStatus
     prompt: str | None
     answer: str | None
+    recovered_at: datetime | None = None
 
 
 class NodeLink(BaseModel):
@@ -303,7 +307,7 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
             raise HTTPException(404, "task not found")
         return data
 
-    @router.get("/tasks/{job_id}/result", response_model=Result)
+    @router.get("/tasks/{job_id}/result", response_model=Result, response_model_exclude_unset=True)
     async def result(request: Request, job_id: JobId):
         """Read a saved turn. Does not resubmit, dispatch or acknowledge it."""
         device = request.state.device
@@ -403,7 +407,15 @@ async def _events(bus, devices: ClientDevices, device: Device):
         if isinstance(event, ApprovalResolved) and not event.approver_channels:
             return False
         return isinstance(
-            event, (JobStarted, JobFinished, DeliveryChanged, ApprovalRequested, ApprovalResolved)
+            event,
+            (
+                JobStarted,
+                JobFinished,
+                DeliveryChanged,
+                ResultRecovered,
+                ApprovalRequested,
+                ApprovalResolved,
+            ),
         ) and device.scope.allows(event.conversation)
 
     if not devices.live(device) or len(device.streams) >= 2:

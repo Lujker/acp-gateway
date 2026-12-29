@@ -828,6 +828,7 @@ class AgentClient:
         *,
         cwd: str | None = None,
         on_link: Callable[[str, int | None], None] | None = None,
+        job_id: str | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """Run one turn; yields events and always ends with :class:`TurnFinished`.
 
@@ -892,7 +893,7 @@ class AgentClient:
         self._turns[session_id] = queue
         transport = self._transport
         observe = getattr(transport, "observe_turn", None)
-        detach = observe(session_id, on_link) if observe and on_link else None
+        detach = observe(session_id, on_link, job_id) if observe and on_link else None
         request = asyncio.ensure_future(
             self._conn.prompt(
                 session_id=session_id, prompt=[TextContentBlock(type="text", text=text)]

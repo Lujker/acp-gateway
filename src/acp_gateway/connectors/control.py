@@ -43,6 +43,7 @@ from acp_gateway.connectors.protocol import (
     decode_frame,
     encode_frame,
 )
+from acp_gateway.connectors.reconcile import Reconciler
 from acp_gateway.connectors.relay import RESUME_GRACE, RESUME_WINDOW, RelayPeer, StreamParking
 from acp_gateway.log import get_logger, register_secret
 
@@ -86,6 +87,8 @@ class ControlDispatcher:
         connect_path: str = "/connect",
         max_connections: int = 64,
         pairing=None,
+        result_store=None,
+        max_answer_chars=100_000,
     ):
         if not 5 <= heartbeat_seconds <= 300:
             raise ValueError("heartbeat must be between 5 and 300 seconds")
@@ -93,12 +96,14 @@ class ControlDispatcher:
 
         self.pairing = PairingIngress(pairing) if pairing is not None else None
         self.registry = registry
+        self.result_store, self.max_answer_chars = result_store, max_answer_chars
         self.connect_path = validate_connect_path(connect_path)
         self.heartbeat_seconds = heartbeat_seconds
         if not 1 <= max_connections <= 1024:
             raise ValueError("ingress connection limit must be between 1 and 1024")
         self.max_connections = max_connections
         self.on_registration = None
+        self.on_recovered = None
         self.active: dict[str, Registration] = {}
         # An enrolled connector reports its own path. Never use these labels for
         # forwarding, authorization or determining the target computer.
@@ -338,6 +343,7 @@ class ControlDispatcher:
                 update_inventory and request.headers.get("X-ACP-Update-Operations") == "1"
             )
             stream_resume = request.headers.get("X-ACP-Stream-Resume") == "1"
+            recovery = request.headers.get("X-ACP-Result-Recovery") == "1"
             shell_operations = request.headers.get("X-ACP-Shell-Operations") == "1"
             runtime_inventory = request.headers.get("X-ACP-Runtime-Inventory") == "1"
             runtime_diagnostics = (
@@ -365,6 +371,7 @@ class ControlDispatcher:
         connection.agent_discovery = agent_discovery
         connection.update_operations = update_operations
         connection.stream_resume = stream_resume
+        connection.result_recovery = stream_resume and recovery and self.result_store is not None
         connection.shell_operations = shell_operations
         connection.runtime_inventory = runtime_inventory
         connection.runtime_diagnostics = runtime_diagnostics
@@ -403,6 +410,18 @@ class ControlDispatcher:
                 identity, uuid4(), generation, tuple(frame.agents), connection
             )
             stream_resume = getattr(connection, "stream_resume", False)
+            reconciler = None
+            if getattr(connection, "result_recovery", False):
+                reconciler = Reconciler(
+                    self.result_store,
+                    registration,
+                    current=lambda: (
+                        self.active.get(identity) is registration
+                        and self.registry.grant_valid(identity, generation)
+                    ),
+                    max_chars=self.max_answer_chars,
+                    on_recovered=self.on_recovered,
+                )
             registration.relay = RelayPeer(
                 connection,
                 registration.connection_id,
@@ -415,6 +434,7 @@ class ControlDispatcher:
                 runtime_inventory=getattr(connection, "runtime_inventory", False),
                 runtime_diagnostics=getattr(connection, "runtime_diagnostics", False),
                 stream_resume=stream_resume,
+                reconciler=reconciler,
                 on_park=lambda links, r=registration: self._park(r, links),
             )
             self.active[identity] = registration
@@ -448,6 +468,7 @@ class ControlDispatcher:
                         agent_profiles=1 if registration.relay.agent_profiles else None,
                         agent_discovery=1 if registration.relay.agent_discovery else None,
                         stream_resume=1 if registration.relay.stream_resume else None,
+                        result_recovery=1 if reconciler is not None else None,
                         shell_operations=1 if registration.relay.shell_operations else None,
                         runtime_inventory=1 if registration.relay.runtime_inventory else None,
                         runtime_diagnostics=1 if registration.relay.runtime_diagnostics else None,
@@ -645,12 +666,15 @@ async def connect_control(
     agent_profiles=False,
     agent_discovery=False,
     stream_resume=False,
+    result_recovery=False,
     shell_operations=False,
     runtime_inventory=False,
     runtime_diagnostics=False,
     _dial: _RelayDial | None = None,
 ):
     parts = validate_url(url)
+    if result_recovery and (not stream_resume or parts.scheme != "wss"):
+        raise ConnectorAccessError("result recovery requires WSS and stream resume")
     # Only the registered ID appears in dispatcher reports. The optional
     # pre-enrollment name is local to the authenticated mesh route.
     route = (
@@ -672,6 +696,7 @@ async def connect_control(
                 **({"X-ACP-Agent-Profiles": "1"} if agent_profiles else {}),
                 **({"X-ACP-Agent-Discovery": "1"} if agent_discovery else {}),
                 **({"X-ACP-Stream-Resume": "1"} if stream_resume else {}),
+                **({"X-ACP-Result-Recovery": "1"} if result_recovery else {}),
                 **({"X-ACP-Shell-Operations": "1"} if shell_operations else {}),
                 **({"X-ACP-Runtime-Inventory": "1"} if runtime_inventory else {}),
                 **({"X-ACP-Diagnostics": "1"} if runtime_diagnostics else {}),
@@ -726,6 +751,8 @@ async def connect_control(
             raise ProtocolError("unsolicited discovery negotiation")
         if welcome.stream_resume is not None and not stream_resume:
             raise ProtocolError("unsolicited stream resume negotiation")
+        if welcome.result_recovery is not None and not (result_recovery and welcome.stream_resume):
+            raise ProtocolError("unsolicited result recovery negotiation")
         if welcome.shell_operations is not None and not shell_operations:
             raise ProtocolError("unsolicited shell negotiation")
         if welcome.runtime_inventory is not None and not runtime_inventory:
@@ -763,6 +790,7 @@ async def run_connector(
     shell_handler=None,
     runtime_handler=None,
     mesh: MeshNetwork | None = None,
+    receipt_journal=None,
 ):
     delays = (1, 2, 5, 10, 30)
     attempt = 0
@@ -783,6 +811,7 @@ async def run_connector(
                     profiles_handler=profiles_handler,
                     shell_handler=shell_handler,
                     runtime_handler=runtime_handler,
+                    receipt_journal=receipt_journal,
                     parking=parking,
                 )
             except ConnectorUnavailable as exc:
@@ -843,6 +872,7 @@ async def _serve_connection(
     shell_handler=None,
     runtime_handler=None,
     parking: StreamParking | None = None,
+    receipt_journal=None,
 ):
     connection, welcome = await connect_control(
         url,
@@ -855,6 +885,7 @@ async def _serve_connection(
         agent_profiles=profiles_handler is not None,
         agent_discovery=profiles_handler is not None,
         stream_resume=parking is not None,
+        result_recovery=receipt_journal is not None,
         shell_operations=shell_handler is not None,
         runtime_inventory=runtime_handler is not None,
         runtime_diagnostics=runtime_handler is not None,
@@ -896,6 +927,9 @@ async def _serve_connection(
             runtime_diagnostics=welcome.runtime_diagnostics == 1,
             runtime_handler=runtime_handler,
             stream_resume=stream_resume,
+            local_receipts=receipt_journal.bind(hello, url, credential)
+            if welcome.result_recovery == 1
+            else None,
             parking=parking if stream_resume else None,
             on_park=parking.park if stream_resume else None,
         )

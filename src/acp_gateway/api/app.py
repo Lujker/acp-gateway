@@ -401,7 +401,11 @@ def create_app(
 
     @app.get("/jobs/{job_id}")
     async def job(job_id: str, wait: Wait = 0):
-        return jsonable_encoder(await core.wait(job_id, wait))
+        record = await core.wait(job_id, wait)
+        data = jsonable_encoder(record)
+        if record.status.value == "interrupted" and (saved := core.store.recovery.saved(job_id)):
+            data.update(answer=saved, recovered=True)
+        return data
 
     @app.post("/jobs/{job_id}/cancel")
     async def cancel_job(job_id: str):

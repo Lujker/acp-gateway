@@ -64,7 +64,7 @@ def history(conn: sqlite3.Connection, job: dict, *, nodes: bool) -> dict:
     """Consume only a task already resolved through TaskScope."""
     job_id = job["id"]
     rows = conn.execute(
-        "SELECT a.kind, a.at, a.hops, d.outcome FROM job_activity a "
+        "SELECT a.seq, a.kind, a.at, a.hops, d.outcome FROM job_activity a "
         "LEFT JOIN approvals_audit d ON d.id=a.approval_id AND d.job_id=a.job_id "
         "WHERE a.job_id=? ORDER BY a.seq DESC LIMIT ?",
         (job_id, _LIMIT),
@@ -103,6 +103,11 @@ def history(conn: sqlite3.Connection, job: dict, *, nodes: bool) -> dict:
             events.append(_event("result_saved", job["finished_at"]))
     if job["delivery"] not in (None, "waiting") and not delivery:
         delivery.append(_event("delivery_" + job["delivery"], None))
+    if job["recovered_at"]:
+        before = sum(
+            r["kind"].startswith("delivery_") and r["seq"] <= job["after_seq"] for r in rows
+        )
+        delivery.insert(before, _event("result_recovered", job["recovered_at"]))
     events.extend(delivery)
     return {
         "id": job_id,
