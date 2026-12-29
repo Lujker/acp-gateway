@@ -10,12 +10,15 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 import httpx
-from websockets.exceptions import InvalidHandshake, InvalidStatus
+from websockets.exceptions import InvalidHandshake
 
 from acp_gateway.agents.transport import _NoRedirectConnect
 from acp_gateway.cli.console import print_line
+from acp_gateway.connectors.mesh_probes import measure_route, wss_check
+from acp_gateway.connectors.mesh_probes import probe_route as probe_route
 
 _RESULTS = {
+    "probe-unsupported": "Update this relay to support low-priority checks.",
     "auth-required": "The WSS endpoint requested authentication. No computer login was attempted.",
     "web-ready": "The personal WebView responded.",
     "dns": "Check the DNS record for this hostname.",
@@ -27,6 +30,9 @@ _RESULTS = {
     "unavailable": "The upstream is unavailable. Check the dispatcher and proxy.",
     "timeout": "Connection timed out. Check reachability and proxy timeouts.",
     "relay-denied": "Neighbor authentication or path rejected. Check certificates and full paths.",
+    "relay-busy": "Relay busy. Wait for capacity or check planned maintenance.",
+    "exit-down": "The last relay cannot reach the dispatcher. Check its upstream address.",
+    "peer-down": "A neighbor cannot be reached. Check the listener and DNS on that segment.",
     "relay-down": "A relay is unavailable, busy or unable to reach the next hop.",
     "unreachable": "Check the network and configured listener.",
 }
@@ -45,28 +51,6 @@ async def _web(url):
         return response.status_code, "web-ready" if ok else "wrong-response"
 
 
-async def _wss(url, *, options=None):
-    if options is None:
-        options = {"ssl": ssl.create_default_context()}
-    try:
-        connection = await _NoRedirectConnect(
-            url,
-            **options,
-            proxy=None,
-            compression=None,
-            open_timeout=5,
-            close_timeout=1,
-            max_size=4096,
-            max_queue=1,
-            ping_interval=None,
-        )
-    except InvalidStatus as exc:
-        status = exc.response.status_code
-        return status, "auth-required" if status == 401 else "wrong-response"
-    await connection.close()
-    return 101, "unexpected-accept"
-
-
 async def _check(url):
     parts = urlsplit(url)
     started = monotonic()
@@ -77,7 +61,9 @@ async def _check(url):
                 socket.getaddrinfo, parts.hostname, parts.port or 443, type=socket.SOCK_STREAM
             )
             report["dns"] = "ok"
-            status, result = await (_wss(url) if parts.scheme == "wss" else _web(url))
+            status, result = await (
+                wss_check(url, connect=_NoRedirectConnect) if parts.scheme == "wss" else _web(url)
+            )
             report["tls"] = "ok"
             report["status"] = status
             report["result"] = (
@@ -127,49 +113,13 @@ def check_ingress(settings, *, as_json=False):
     return int(not success)
 
 
-async def probe_route(mesh, index: int, fingerprint: str | None):
-    """Check only the selected WSS transport. No credentials, registration or fallback."""
-    from contextlib import AsyncExitStack
-
-    from acp_gateway.agents.errors import AgentError, TLSFingerprintMismatch
-    from acp_gateway.connectors.control import _RelayDial, _transport_options
-    from acp_gateway.connectors.mesh import MeshRefused, MeshUnavailable
-
-    if not 0 <= index <= len(mesh.routes):
-        raise ValueError("choose a path number listed by mesh check")
-    try:
-        async with asyncio.timeout(22), AsyncExitStack() as stack:
-            dial = _RelayDial(mesh, mesh.routes[index - 1], index, stack) if index else None
-            options = await _transport_options(urlsplit(mesh.url), fingerprint, dial)
-            status, result = await _wss(mesh.url, options=options)
-            if status == 404:
-                return status, "wrong-path"
-            if status >= 500:
-                return status, "unavailable"
-            return status, result
-    except MeshRefused:
-        return None, "relay-denied"
-    except MeshUnavailable:
-        return None, "relay-down"
-    except InvalidHandshake:
-        return None, "wrong-response"
-    except (OSError, AgentError) as exc:
-        # The certificate probe wraps network failures in AgentUnavailable.
-        # Report only the category and never the exception or its arguments.
-        cause = exc.__cause__ if isinstance(exc, AgentError) and exc.__cause__ else exc
-        if isinstance(cause, (TLSFingerprintMismatch, ssl.SSLCertVerificationError)):
-            return None, "certificate"
-        if isinstance(cause, ssl.SSLError):
-            return None, "tls"
-        if isinstance(cause, socket.gaierror):
-            return None, "dns"
-        if isinstance(cause, TimeoutError):
-            return None, "timeout"
-        return None, "unreachable"
-
-
 def check_route(mesh, index: int, fingerprint: str | None):
-    status, result = asyncio.run(probe_route(mesh, index, fingerprint))
+    started = monotonic()
+    status, result, hop = asyncio.run(measure_route(mesh, index, fingerprint))
+    elapsed = max(1, round((monotonic() - started) * 1000))
+    print_line(f"Transport check · {elapsed} ms · no agent login")
+    if hop is not None:
+        print_line(f"Hop {hop} · {mesh.routes[index - 1][hop]}")
     print_line(f"Path {index}  ·  " + (f"HTTP {status}" if status else "No HTTP response"))
     print_line(_RESULTS[result])
     return int(result != "auth-required")

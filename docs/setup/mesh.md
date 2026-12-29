@@ -206,6 +206,8 @@ earlier. Leave `mini` unchanged.
 connector:
   mesh:
     # leaf_id: home
+    # report_health: true
+    # probe_interval_seconds: 120
     paths:
       - [home, mini]
       - [home, office, edge]
@@ -254,13 +256,43 @@ To test the longer path, run
 acpgw mesh check --probe 2
 ```
 
-Only `--probe` contacts the network. It checks a single path to the saved
+In `mesh check`, only `--probe` contacts the network. It checks one path to the saved
 WSS endpoint using the usual TLS checks, including the saved pin if set.
 Neighbors authenticate each other. The PC's dispatcher credential is never sent.
 The expected response at a protected entry point is `HTTP 401`. It means
 the endpoint is reachable and requires authentication. A proxy can give the
 same response. Registration and agent readiness are separate checks. You
 cannot combine this option with `--dispatcher-url`.
+
+### Mesh diagnostics
+
+Both settings in the example are off by default. Enable them per computer.
+Reports require a dispatcher that confirms support. An older dispatcher
+continues normal operation without them.
+
+- `report_health: true` reports relay occupancy, last refusal and certificate
+  expiry for this node and visible neighbors without additional connections.
+  Reports exclude keys and certificate fingerprints.
+- `probe_interval_seconds: 120` also enables rotating checks of configured
+  standby paths. Use zero to disable checks or 60–3600 seconds between
+  starts. Each check uses one path, skipping the working one. Direct WSS
+  is a standby when connected via a relay. Each relay admits one check at a
+  time. The check yields its slot to new work. It stops at a relay that
+  cannot distinguish checks from work. Older relays still forward normal traffic.
+
+The dispatcher keeps the latest report in memory and estimates check times
+relative to receipt. Reports normally arrive every 30 seconds. Disconnects
+and 90 seconds of silence mark a report stale. Individual checks go stale
+after 15 minutes. A check includes TLS setup and the endpoint response.
+RTT measures round trips on an established connection.
+
+| Observation | What to check |
+|---|---|
+| Relay busy | Check active connections and maintenance at that hop. |
+| Trust or path refused | Compare paths, neighbor pins, clocks and certificate dates. |
+| Exit offline | Check the dispatcher's reachability from the last relay. |
+| Cause unknown | Older relays may return a generic failure. Check each segment. |
+| Stream overflow | Inspect the task history and stored result. Other streams may still work. |
 
 ## 7. See how a task travels
 
@@ -285,6 +317,9 @@ The map shows when the PC connected or dropped, an end-to-end round-trip
 time (RTT) when measured, and the number of unavailable paths at connection
 time. Older connectors may have no route report. After a dispatcher restart
 the path will appear only after a new registration.
+Expand **Mesh diagnostics** below the map. A single-PC grant hides other
+nodes' certificates and standby paths through hidden neighbors. Reports are
+the connector's observations. They cannot change the trusted address list.
 
 ![A phone shows the last known path while the session waits to reconnect](images/mesh-recovery.png)
 

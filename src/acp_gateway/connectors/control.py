@@ -29,6 +29,7 @@ from acp_gateway.agents.tls import fingerprint_of, pin_certificate
 from acp_gateway.agents.transport import _NoRedirectConnect
 from acp_gateway.connectors.addresses import mesh_endpoint
 from acp_gateway.connectors.mesh import MeshNetwork, MeshRefused
+from acp_gateway.connectors.mesh_health import ReceivedHealth, monitor
 from acp_gateway.connectors.mesh_report import ReportedRoute
 from acp_gateway.connectors.protocol import (
     MAX_DATA_BYTES,
@@ -46,6 +47,7 @@ from acp_gateway.connectors.protocol import (
 from acp_gateway.connectors.reconcile import Reconciler
 from acp_gateway.connectors.relay import RESUME_GRACE, RESUME_WINDOW, RelayPeer, StreamParking
 from acp_gateway.log import get_logger, register_secret
+from acp_gateway.storage.records import utcnow
 
 # Library DEBUG traces include handshake headers. Never enable wire tracing.
 _WIRE_LOG = logging.getLogger("acp_gateway.connectors.wire")
@@ -110,6 +112,8 @@ class ControlDispatcher:
         # forwarding, authorization or determining the target computer.
         self._paths: dict[str, tuple[int, ReportedRoute]] = {}
         self._relay_roles: dict[str, int] = {}
+        self._health: dict[str, tuple[int, ReceivedHealth]] = {}
+        self._overflow: dict[str, tuple[int, str]] = {}
         # Streams of a dropped connection, waiting for the same computer to return.
         self.parked: dict[str, StreamParking] = {}
         self._closing: set[asyncio.Task] = set()
@@ -134,6 +138,12 @@ class ControlDispatcher:
             previous = self._paths.get(computer)
             if row["enabled"] and self._relay_roles.get(computer) == generation:
                 row["role"] = "relay"
+            health = self._health.get(computer)
+            if row["enabled"] and health and health[0] == generation:
+                row["health"] = health[1].export(utcnow(), online=row["connected"])
+            overflow = self._overflow.get(computer)
+            if row["enabled"] and overflow and overflow[0] == generation:
+                row["last_overflow_at"] = overflow[1]
             row["route"] = (
                 previous[1].export()
                 if previous and row["enabled"] and previous[0] == generation
@@ -197,6 +207,8 @@ class ControlDispatcher:
         if self.active.get(identity) is registration:
             self._paths.pop(identity, None)
             self._relay_roles.pop(identity, None)
+            self._health.pop(identity, None)
+            self._overflow.pop(identity, None)
         parking = self.parked.get(identity)
         if parking is not None and parking.generation == registration.generation:
             self._drop_parked(identity)
@@ -204,6 +216,8 @@ class ControlDispatcher:
     def _access_changed(self, computer_id):
         self._paths.pop(computer_id, None)
         self._relay_roles.pop(computer_id, None)
+        self._health.pop(computer_id, None)
+        self._overflow.pop(computer_id, None)
         self._drop_parked(computer_id)
         registration = self.active.get(computer_id)
         if registration is not None and not registration.relay.closed.is_set():
@@ -342,6 +356,9 @@ class ControlDispatcher:
             identity = request.headers.get("X-ACP-Computer", "")
             authorization = request.headers.get("Authorization", "")
             report = request.headers.get("X-ACP-Route")
+            # First-generation dedicated relays reserve all extra X-ACP-*
+            # headers for worker-only capabilities. Negotiate outside that set.
+            health = request.headers.get("ACP-Mesh-Health") == "1"
             update_inventory = request.headers.get("X-ACP-Update-Inventory") == "1"
             agent_profiles = request.headers.get("X-ACP-Agent-Profiles") == "1"
             agent_discovery = agent_profiles and request.headers.get("X-ACP-Agent-Discovery") == "1"
@@ -380,6 +397,7 @@ class ControlDispatcher:
             for name in request.headers
         )
         connection.update_inventory = update_inventory
+        connection.mesh_health = health
         connection.agent_profiles = agent_profiles
         connection.agent_discovery = agent_discovery
         connection.update_operations = update_operations
@@ -443,11 +461,31 @@ class ControlDispatcher:
                     max_chars=self.max_answer_chars,
                     on_recovered=self.on_recovered,
                 )
+
+            def receive_health(status):
+                if (
+                    self.active.get(identity) is registration
+                    and not registration.relay.closed.is_set()
+                ):
+                    if any(identity in sample.via for sample in status.probes):
+                        raise ProtocolError("self-referencing mesh path")
+                    self._health[identity] = (generation, ReceivedHealth(status, utcnow()))
+
+            def record_overflow(at):
+                if (
+                    self.active.get(identity) is registration
+                    and not registration.relay.closed.is_set()
+                ):
+                    self._overflow[identity] = (generation, at)
+
+            health = getattr(connection, "mesh_health", False)
             registration.relay = RelayPeer(
                 connection,
                 registration.connection_id,
                 [agent.alias for agent in frame.agents],
                 relay_only=relay_only,
+                on_mesh_health=receive_health if health else None,
+                on_overflow=record_overflow,
                 update_inventory=connection.update_inventory,
                 update_operations=connection.update_operations,
                 agent_profiles=getattr(connection, "agent_profiles", False),
@@ -473,7 +511,9 @@ class ControlDispatcher:
                 identity, registration.connection_id, [agent.alias for agent in frame.agents]
             )
             route = getattr(connection, "reported_route", None)
+            self._health.pop(identity, None)
             if relay_only:
+                self._overflow.pop(identity, None)
                 self._relay_roles[identity] = generation
             else:
                 self._relay_roles.pop(identity, None)
@@ -488,6 +528,7 @@ class ControlDispatcher:
                 encode_frame(
                     Welcome(
                         role=frame.role,
+                        mesh_health=1 if health else None,
                         connection_id=registration.connection_id,
                         heartbeat_seconds=self.heartbeat_seconds,
                         update_inventory=1 if registration.relay.update_inventory else None,
@@ -648,9 +689,12 @@ class _RelayDial:
     path: tuple[str, ...]
     unavailable: int
     stack: contextlib.AsyncExitStack
+    probe: bool = False
 
     def socket(self):
-        return self.mesh.socket(self.path)
+        return (
+            self.mesh.socket(self.path, probe=True) if self.probe else self.mesh.socket(self.path)
+        )
 
 
 async def _transport_options(parts, fingerprint, _dial):
@@ -697,9 +741,12 @@ async def connect_control(
     shell_operations=False,
     runtime_inventory=False,
     runtime_diagnostics=False,
+    mesh_health=False,
     _dial: _RelayDial | None = None,
 ):
     parts = validate_url(url)
+    if mesh_health and parts.scheme != "wss":
+        raise ConnectorAccessError("mesh status requires WSS")
     if hello.role == "relay" and (
         parts.scheme != "wss"
         or any(
@@ -735,6 +782,7 @@ async def connect_control(
                 "Authorization": f"Bearer {credential}",
                 "X-ACP-Computer": hello.computer_id,
                 "X-ACP-Route": route,
+                **({"ACP-Mesh-Health": "1"} if mesh_health else {}),
                 **({"X-ACP-Update-Inventory": "1"} if update_inventory else {}),
                 **({"X-ACP-Update-Operations": "1"} if update_operations else {}),
                 **({"X-ACP-Agent-Profiles": "1"} if agent_profiles else {}),
@@ -787,6 +835,8 @@ async def connect_control(
             raise ProtocolError("dispatcher did not welcome this computer")
         if welcome.role != hello.role:
             raise ProtocolError("dispatcher did not confirm the requested computer role")
+        if welcome.mesh_health is not None and not mesh_health:
+            raise ProtocolError("unsolicited mesh status negotiation")
         if welcome.update_inventory is not None and not update_inventory:
             raise ProtocolError("unsolicited update inventory negotiation")
         if welcome.update_operations is not None and not update_operations:
@@ -940,6 +990,9 @@ async def _serve_connection(
         shell_operations=shell_handler is not None,
         runtime_inventory=runtime_handler is not None,
         runtime_diagnostics=runtime_handler is not None,
+        mesh_health=bool(
+            mesh and (mesh.settings.report_health or mesh.settings.probe_interval_seconds)
+        ),
     )
     stream_resume = parking is not None and welcome.stream_resume == 1
     if parking is not None:
@@ -986,6 +1039,10 @@ async def _serve_connection(
             on_park=parking.park if stream_resume else None,
         )
         async with mesh.forwarding() if mesh else contextlib.nullcontext():
+            if mesh and welcome.mesh_health == 1:
+                current = mesh.routes.index(dial.path) + 1 if dial else 0
+                watcher = asyncio.create_task(monitor(mesh, peer, current, fingerprint))
+                peer.tasks.add(watcher)
             await peer.run()
     except ProtocolError:
         raise ConnectorAccessError("dispatcher protocol rejected; correct configuration") from None

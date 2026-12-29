@@ -73,6 +73,7 @@ class Welcome(_Frame):
     type: Literal["welcome"] = "welcome"
     role: Literal["relay"] | None = None
     connection_id: UUID
+    mesh_health: Literal[1] | None = None
     heartbeat_seconds: Annotated[int, Field(ge=5, le=300)] = 20
     update_inventory: Literal[1] | None = None
     update_operations: Literal[1] | None = None
@@ -83,6 +84,79 @@ class Welcome(_Frame):
     shell_operations: Literal[1] | None = None
     runtime_inventory: Literal[1] | None = None
     runtime_diagnostics: Literal[1] | None = None
+
+
+ProbeResult = Literal[
+    "auth-required",
+    "relay-busy",
+    "relay-denied",
+    "relay-down",
+    "exit-down",
+    "peer-down",
+    "probe-unsupported",
+    "wrong-path",
+    "unavailable",
+    "wrong-response",
+    "unexpected-accept",
+    "certificate",
+    "tls",
+    "dns",
+    "timeout",
+    "unreachable",
+]
+EvidenceAge = Annotated[int, Field(ge=0, le=86400)]
+Expiry = Annotated[int, Field(ge=0, le=4102444800)]
+
+
+class NeighborCertificate(_Model):
+    node: ComputerId
+    certificate: Expiry
+
+
+class ProbeSample(_Model):
+    via: list[ComputerId] = Field(max_length=3)
+    result: ProbeResult
+    hop: int | None = Field(default=None, ge=1, le=3)
+    elapsed_ms: int = Field(ge=1, le=60000)
+    age: EvidenceAge
+
+    @model_validator(mode="after")
+    def valid_path(self):
+        if len(set(self.via)) != len(self.via):
+            raise ValueError("repeated node")
+        if self.hop is not None and (
+            self.hop > len(self.via)
+            or self.result not in {"relay-busy", "peer-down", "exit-down", "probe-unsupported"}
+            or (self.result == "exit-down" and self.hop != len(self.via))
+        ):
+            raise ValueError("invalid reported segment")
+        return self
+
+
+class HealthStatus(_Model):
+    certificate: Expiry
+    active: int = Field(ge=0, le=64)
+    capacity: int = Field(ge=0, le=64)
+    busy_age: EvidenceAge | None = None
+    refused_age: EvidenceAge | None = None
+    neighbors: list[NeighborCertificate] = Field(max_length=64)
+    probes: list[ProbeSample] = Field(max_length=7)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if self.active > self.capacity or len({n.node for n in self.neighbors}) != len(
+            self.neighbors
+        ):
+            raise ValueError("invalid relay status")
+        if len({tuple(p.via) for p in self.probes}) != len(self.probes):
+            raise ValueError("repeated path")
+        return self
+
+
+class MeshHealth(_Frame):
+    type: Literal["mesh_health"] = "mesh_health"
+    epoch: UUID
+    status: HealthStatus
 
 
 class RuntimeSessionRef(_Model):
@@ -511,6 +585,7 @@ class Close(_StreamFrame):
 ControlFrame = (
     Hello
     | Welcome
+    | MeshHealth
     | Ping
     | Pong
     | Error

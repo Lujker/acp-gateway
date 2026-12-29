@@ -27,6 +27,14 @@ def test_mesh_guide_routes_and_commands(suffix, first_pair):
     initial, mini, home, office, edge = topology(source, first_pair=first_pair)
     dedicated = topology(source.replace("# relay_only:", "relay_only:"), first_pair=first_pair)[1]
     assert dedicated.relay_only and not mini.relay_only and dedicated.listen == mini.listen
+    monitored = topology(
+        source.replace("# probe_interval_seconds:", "probe_interval_seconds:").replace(
+            "# report_health:", "report_health:"
+        ),
+        first_pair=first_pair,
+    )[2]
+    assert monitored.report_health and monitored.probe_interval_seconds == 120
+    assert not home.report_health and home.probe_interval_seconds == 0
     computer = "pc_generated" if first_pair else "home"
     for leaf in [initial, home]:
         assert leaf.local_node(computer) == "home"

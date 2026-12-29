@@ -91,6 +91,104 @@
         "title": "JobStatus",
         "type": "string"
       },
+      "LinkHealth": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "integer"
+          },
+          "busy_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Busy At"
+          },
+          "capacity": {
+            "title": "Capacity",
+            "type": "integer"
+          },
+          "certificate": {
+            "format": "date-time",
+            "title": "Certificate",
+            "type": "string"
+          },
+          "neighbors": {
+            "items": {
+              "$ref": "#/components/schemas/Neighbor"
+            },
+            "maxItems": 64,
+            "title": "Neighbors",
+            "type": "array"
+          },
+          "probes": {
+            "items": {
+              "$ref": "#/components/schemas/PathCheck"
+            },
+            "maxItems": 7,
+            "title": "Probes",
+            "type": "array"
+          },
+          "refused_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refused At"
+          },
+          "reported_at": {
+            "format": "date-time",
+            "title": "Reported At",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reported_at",
+          "stale",
+          "certificate",
+          "neighbors",
+          "active",
+          "capacity",
+          "busy_at",
+          "refused_at",
+          "probes"
+        ],
+        "title": "LinkHealth",
+        "type": "object"
+      },
+      "Neighbor": {
+        "properties": {
+          "certificate": {
+            "format": "date-time",
+            "title": "Certificate",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "certificate"
+        ],
+        "title": "Neighbor",
+        "type": "object"
+      },
       "Node": {
         "properties": {
           "agents": {
@@ -160,6 +258,28 @@
       "NodeLink": {
         "description": "Last connector report, in outbound order. A null hop hides its identity.",
         "properties": {
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_overflow_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Overflow At"
+          },
           "latency_ms": {
             "anyOf": [
               {
@@ -247,6 +367,74 @@
           "nodes"
         ],
         "title": "Nodes",
+        "type": "object"
+      },
+      "PathCheck": {
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "hop": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hop"
+          },
+          "result": {
+            "enum": [
+              "auth-required",
+              "relay-busy",
+              "relay-denied",
+              "relay-down",
+              "exit-down",
+              "peer-down",
+              "probe-unsupported",
+              "wrong-path",
+              "unavailable",
+              "wrong-response",
+              "unexpected-accept",
+              "certificate",
+              "tls",
+              "dns",
+              "timeout",
+              "unreachable"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "via": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Via",
+            "type": "array"
+          }
+        },
+        "required": [
+          "via",
+          "checked_at",
+          "elapsed_ms",
+          "stale",
+          "result",
+          "hop"
+        ],
+        "title": "PathCheck",
         "type": "object"
       },
       "Result": {

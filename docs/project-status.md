@@ -89,9 +89,10 @@ No new deployed model/drop/resume scenarios were run during this documentation u
 
 ## Next development
 
-The current working branch follows **P4.22**. [Task history](setup/client-hub.md#follow-one-task-through-a-disconnect)
-and [opt-in result recovery](setup/result-recovery.md) are ready for owner review.
-Both have local fault coverage. Installation, live acceptance and release are separate.
+The current working branch follows **P4.22**. [Task history](setup/client-hub.md#follow-one-task-through-a-disconnect),
+[opt-in result recovery](setup/result-recovery.md), [dedicated relays](setup/mesh.md#dedicated-vps)
+and [mesh diagnostics](setup/mesh.md#mesh-diagnostics) have local fault coverage.
+Installation, live acceptance and release are separate.
 
 Earlier work still on the backlog includes the following items.
 

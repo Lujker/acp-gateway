@@ -773,3 +773,159 @@ async def test_two_dedicated_relays_carry_a_receipt_after_worker_restart(fleet, 
                 assert f.store.job("job").status == JobStatus.INTERRUPTED
                 assert len(f.agents) == 1 and agent.received == [cmd]
                 assert all(f.row(node)["active_streams"] == 0 for node in ("entry", "exit"))
+
+
+async def test_live_health_opt_in_round_trip_overflow_and_rotation(fleet, monkeypatch):
+    from acp_gateway.connectors import mesh_health
+    from acp_gateway.connectors.mesh_config import MeshSettings
+
+    f = fleet
+    leaf = f.mesh("work")
+    leaf.settings = MeshSettings.model_validate(
+        leaf.settings.model_dump() | {"probe_interval_seconds": 60}
+    )
+    mini = f.mesh("mini")
+    mini.settings = MeshSettings.model_validate(
+        mini.settings.model_dump() | {"relay_only": True, "report_health": True}
+    )
+    registration = Hello(version=2, computer_id="mini", role="relay", agents=[])
+    old = mesh_health.measure_route
+    calls = []
+
+    async def watch(*a):
+        calls.append(a[1])
+        return await old(*a)
+
+    monkeypatch.setattr(mesh_health, "measure_route", watch)
+    async with (
+        f.running("mini", mini, hello=registration, local_factory=None),
+        f.running("work", leaf),
+    ):
+        await eventually(lambda: f.row().get("health", {}).get("probes"), 10)
+        state = f.row()["health"]
+        assert not state["stale"] and state["certificate"]
+        sample = state["probes"][0]
+        assert sample["via"] == ["mini"] and sample["result"] == "auth-required"
+        assert sample["elapsed_ms"] >= 1 and not sample["stale"]
+        assert f.row("mini")["health"]["capacity"] == 8
+        assert calls == [1] and not f.agents
+        assert f.row()["route"]["via"] == [] and f.row()["active_streams"] == 0
+        # Exercise the same close path as a congested worker.
+        stream = await f.dispatcher.open_agent("work", "echo")
+        peer = f.dispatcher.active["work"].relay
+        peer.stop(stream.stream, "overflow")
+        assert f.row()["last_overflow_at"]
+        assert not f.row("mini").get("last_overflow_at")
+        f.dispatcher.active["work"].connection.transport.abort()
+        await eventually(lambda: not f.row()["connected"])
+        assert f.row()["health"]["stale"]
+        await eventually(
+            lambda: (
+                f.row()["connected"] and f.row().get("health") and not f.row()["health"]["stale"]
+            ),
+            10,
+        )
+        assert f.row()["last_overflow_at"] and calls == [1]
+        f.store.computers.revoke("work")
+        assert not f.row().get("health") and not f.row().get("last_overflow_at")
+
+
+async def test_no_diagnostics_traffic_by_default(fleet):
+    async with fleet.running("work"):
+        assert not fleet.row().get("health")
+        assert fleet.state.attempts and set(fleet.state.attempts) == {fleet.state.port}
+        assert not fleet.dispatcher.active["work"].relay.on_mesh_health
+
+
+async def test_old_dispatcher_ignores_health_opt_in_without_losing_work(fleet, monkeypatch):
+    from acp_gateway.connectors.mesh_config import MeshSettings
+
+    f = fleet
+    # Simulate the missing capability on a legacy welcome using the same real WSS server.
+    from acp_gateway.connectors import control
+
+    encode = control.encode_frame
+
+    def old_welcome(frame):
+        if isinstance(frame, control.Welcome):
+            return encode(frame.model_copy(update={"mesh_health": None}))
+        return encode(frame)
+
+    monkeypatch.setattr(control, "encode_frame", old_welcome)
+    leaf = f.mesh("work")
+    leaf.settings = MeshSettings.model_validate(
+        leaf.settings.model_dump() | {"probe_interval_seconds": 60}
+    )
+    async with f.running("work", leaf):
+        stream = await f.dispatcher.open_agent("work", "echo")
+        await stream.send(note(2))
+        await eventually(lambda: f.agents[0].received == [note(2)])
+        assert leaf.history.samples(leaf) == [] and "health" not in f.row()
+        await stream.close()
+
+
+async def test_relay_reports_compatible_with_forwarding_only_dispatcher(fleet, monkeypatch):
+    from acp_gateway.connectors import control
+    from acp_gateway.connectors.mesh_config import MeshSettings
+
+    f = fleet
+    original = control._NoRedirectConnect
+    legacy_headers = []
+
+    def intercept(*args, **kwargs):
+        headers = kwargs["additional_headers"]
+        legacy_headers.extend(
+            key
+            for key in headers
+            if key.lower().startswith("x-acp-")
+            and key.lower() not in {"x-acp-computer", "x-acp-route"}
+        )
+        # The previous dispatcher ignores anything outside its X-ACP-* filter.
+        kwargs["additional_headers"] = {
+            k: v
+            for k, v in headers.items()
+            if k.lower() in {"x-acp-computer", "x-acp-route", "authorization"}
+        }
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(control, "_NoRedirectConnect", intercept)
+    relay = f.mesh("mini")
+    relay.settings = MeshSettings.model_validate(
+        relay.settings.model_dump() | {"relay_only": True, "report_health": True}
+    )
+    registration = Hello(version=2, computer_id="mini", role="relay", agents=[])
+    async with f.running("mini", relay, hello=registration, local_factory=None):
+        assert not legacy_headers
+        assert relay._admitting and f.row("mini")["role"] == "relay"
+        assert not f.row("mini").get("health")
+
+
+async def test_receipt_write_error_is_not_a_stream_overflow(fleet, monkeypatch, tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    from acp_gateway.connectors.receipts import ReceiptJournal
+
+    f = fleet
+    f.dispatcher.result_store = f.store.recovery
+
+    def fail(*a):
+        raise sqlite3.OperationalError("synthetic busy")
+
+    monkeypatch.setattr(f.store.recovery, "reserve", fail)
+    with closing(ReceiptJournal(tmp_path / "work" / "turns.db")) as journal:
+        async with f.running("work", receipt_journal=journal):
+            stream = await f.dispatcher.open_agent("work", "echo")
+            stream.observe_turn("native", lambda *a: None, "job")
+            with pytest.raises(ConnectionError):
+                await stream.send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 13,
+                        "method": "session/prompt",
+                        "params": {"sessionId": "native", "prompt": []},
+                    }
+                )
+            assert not f.row().get("last_overflow_at") and not f.agents[0].received
+            assert stream.closed.is_set()
+            assert f.dispatcher.active["work"].relay.failures["echo"]["code"] == "unavailable"

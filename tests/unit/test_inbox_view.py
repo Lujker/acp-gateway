@@ -215,3 +215,49 @@ def test_timeline_localized_unknown_delivery_and_hidden_terminal_actions(capsys,
     assert "время неизвестно" in out and "не повторяйте" in out.lower()
     assert "\x1b" not in out and "\u202e" not in out
     assert max(map(_width, out.splitlines())) <= 40
+
+
+@pytest.mark.parametrize("language", ["ru", "en"])
+def test_mesh_hints_separate_anonymous_transport_from_registration_and_expiry(language, capsys):
+    now = "2026-12-29T04:12:00Z"
+    link = {
+        "via": [],
+        "since": now,
+        "recovering": False,
+        "last_overflow_at": now,
+        "health": {
+            "reported_at": now,
+            "stale": True,
+            "active": 2,
+            "capacity": 2,
+            "certificate": now,
+            "busy_at": now,
+            "refused_at": now,
+            "neighbors": [{"node": "mini", "certificate": now}],
+            "probes": [
+                {
+                    "via": ["mini"],
+                    "result": code,
+                    "elapsed_ms": 19,
+                    "checked_at": now,
+                    "hop": 1 if code == "relay-busy" else None,
+                    "stale": True,
+                }
+                for code in ("relay-busy", "auth-required", "relay-denied", "exit-down")
+            ],
+        },
+    }
+    node = {"id": "work", "name": "Work", "status": "offline", "agents": [], "link": link}
+    view = InboxView(language, False)
+    view.nodes({"nodes": [node]})
+    text = capsys.readouterr().out.lower()
+    for word in (
+        ["устарел", "переполн", "занят", "без входа", "довер", "выход", "сертификат"]
+        if language == "ru"
+        else ["stale", "overflow", "busy", "no login", "trust", "exit", "certificate"]
+    ):
+        assert word in text
+    assert "2/2" in text and "19" in text and "mini" in text
+    link.pop("health")
+    view.nodes({"nodes": [node]})
+    assert ("нет отчёта" if language == "ru" else "no report") in capsys.readouterr().out.lower()

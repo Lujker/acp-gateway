@@ -227,3 +227,154 @@ async def test_mesh_partial_or_unconfirmed_reply_does_not_authorize_another_path
                     pytest.fail("incomplete path admitted")
             assert len(attempts) == count
     assert len(set(attempts)) == 1
+
+
+async def test_busy_relay_and_failed_exit_have_different_hops_without_displacing_a_stream(
+    tmp_path, ids, ports, monkeypatch
+):
+    from acp_gateway.connectors.mesh_probes import measure_route
+
+    async with tls_echo(tmp_path) as (url, trust, seen):
+        exit_node = ids.network("exit", [LONG], ports, url, limit=1)
+        mini = ids.network("mini", [LONG], ports, url)
+        leaf = ids.network("work", [LONG], ports, url)
+        async with exit_node.forwarding(), mini.forwarding():
+            async with leaf.socket(LONG) as sock:
+                reader, writer = await asyncio.open_connection(
+                    sock=sock, ssl=trust, server_hostname="localhost"
+                )
+                try:
+                    assert await measure_route(leaf, 1, None) == (None, "relay-busy", 2)
+                    assert len(exit_node._active) == 1
+                    writer.write(b"only-on-wire")
+                    await writer.drain()
+                    assert await asyncio.wait_for(reader.readexactly(12), 3) == b"only-on-wire"
+                    assert seen == [b"only-on-wire"]
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+            from integration.test_connector_resume import eventually
+
+            await eventually(lambda: not exit_node._active)
+            original = asyncio.open_connection
+
+            async def fail_at_exit(host=None, port=None, **options):
+                if host and not options.get("ssl"):
+                    raise ConnectionRefusedError("private address")
+                return await original(host, port, **options)
+
+            monkeypatch.setattr(asyncio, "open_connection", fail_at_exit)
+            assert await measure_route(leaf, 1, None) == (None, "exit-down", 2)
+
+
+async def test_legacy_relay_failure_stays_ambiguous_and_unknown_suffix_is_ignored(
+    ids, ports, monkeypatch
+):
+    from acp_gateway.connectors.mesh_probes import measure_route
+
+    url = "wss://desk.example.org/connect"
+    mini = ids.network("mini", [SHORT], ports, url)
+    leaf = ids.network("work", [SHORT], ports, url)
+    suffix = b""
+
+    async def old_server(reader, writer):
+        await reader.readline()
+        writer.write(b"ROUTING\nUNAVAILABLE\n" + suffix)
+        await writer.drain()
+
+    monkeypatch.setattr(mini, "_serve", old_server)
+    async with mini.forwarding():
+        for extra in (b"", b"ACPGW/1 BUSY 3\n", b"unknown private detail\n", b"ACPGW/1 EXIT 0\n"):
+            suffix = extra
+            assert await measure_route(leaf, 1, None) == (None, "relay-down", None)
+
+
+async def test_active_registration_preempts_a_probe_but_never_another_worker(
+    tmp_path, ids, ports, monkeypatch
+):
+    from acp_gateway.connectors import mesh_probes
+
+    waiting = asyncio.Event()
+    release = asyncio.Event()
+
+    async def stalled(url, *, options):
+        waiting.set()
+        await release.wait()
+        return 401, "auth-required"
+
+    monkeypatch.setattr(mesh_probes, "wss_check", stalled)
+    async with tls_echo(tmp_path) as (url, trust, seen):
+        leaf = ids.network("work", [LONG], ports, url)
+        exit_node = ids.network("exit", [LONG], ports, url, limit=1)
+        mini = ids.network("mini", [LONG], ports, url, limit=2)
+        async with exit_node.forwarding(), mini.forwarding():
+            probe = asyncio.create_task(mesh_probes.measure_route(leaf, 1, None))
+            try:
+                await asyncio.wait_for(waiting.wait(), 3)
+                assert len(exit_node._active) == 1
+                async with leaf.socket(LONG) as sock:
+                    reader, writer = await asyncio.open_connection(
+                        sock=sock, ssl=trust, server_hostname="localhost"
+                    )
+                    try:
+                        with pytest.raises(MeshUnavailable):
+                            async with leaf.socket(LONG):
+                                pytest.fail("another worker displaced existing work")
+                        writer.write(b"only-on-wire")
+                        await writer.drain()
+                        assert await asyncio.wait_for(reader.readexactly(12), 3) == b"only-on-wire"
+                        assert seen == [b"only-on-wire"]
+                    finally:
+                        writer.close()
+                        await writer.wait_closed()
+            finally:
+                release.set()
+                await asyncio.gather(probe, return_exceptions=True)
+
+
+async def test_incomplete_authenticated_request_is_not_a_trust_refusal(ids, ports):
+    from integration.test_connector_resume import eventually
+
+    endpoint = "wss://desk.example.org/connect"
+    mini = ids.network("mini", [SHORT], ports, endpoint)
+    leaf = ids.network("work", [SHORT], ports, endpoint)
+    async with mini.forwarding():
+        _, writer = await asyncio.open_connection(
+            "127.0.0.1", ports["mini"], ssl=leaf.contexts.clients["mini"]
+        )
+        await eventually(lambda: mini._active)
+        writer.close()
+        await writer.wait_closed()
+        await eventually(lambda: not mini._active)
+        assert mini.history.refused_at is None
+        wrong = ids.network("work", [SHORT], ports, endpoint + "/bad")
+        with pytest.raises(MeshRefused):
+            async with wrong.socket(SHORT):
+                pytest.fail("wrong route accepted")
+        assert mini.history.refused_at is not None
+
+
+async def test_old_neighbor_can_forward_work_without_supporting_new_checks(tmp_path, ids, ports):
+    from acp_gateway.connectors.mesh_probes import measure_route
+    from integration.test_connector_resume import eventually
+
+    async with tls_echo(tmp_path) as (url, trust, seen):
+        mini = ids.network("mini", [SHORT], ports, url, limit=1)
+        leaf = ids.network("work", [SHORT], ports, url)
+        mini.contexts.server.set_alpn_protocols(["acpgw-mesh/1"])
+        async with mini.forwarding():
+            assert await measure_route(leaf, 1, None) == (None, "probe-unsupported", 1)
+            assert not seen
+            await eventually(lambda: not mini._active)
+            async with leaf.socket(SHORT) as sock:
+                reader, writer = await asyncio.open_connection(
+                    sock=sock, ssl=trust, server_hostname="localhost"
+                )
+                try:
+                    writer.write(b"only-on-wire")
+                    await writer.drain()
+                    assert await asyncio.wait_for(reader.readexactly(12), 3) == b"only-on-wire"
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+            assert seen == [b"only-on-wire"]

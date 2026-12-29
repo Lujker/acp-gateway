@@ -640,3 +640,52 @@ async def test_recovered_result_is_scoped_separately_from_status_and_delivery(ap
         assert "changed" in hint and "answer" not in hint and jid not in hint
     finally:
         await events.aclose()
+
+
+async def test_mesh_status_never_lists_paths_or_pins_outside_the_grant(api):
+    client, app, _ = api
+    home, work = app.state.dispatcher.status()
+    mini = dict(home, computer_id="mini", display_name="Private Mini")
+    when = "2026-12-29T04:12:00Z"
+    check = {
+        "result": "auth-required",
+        "elapsed_ms": 20,
+        "checked_at": when,
+        "stale": False,
+        "hop": None,
+    }
+    report = {
+        "certificate": when,
+        "active": 1,
+        "capacity": 8,
+        "reported_at": when,
+        "stale": False,
+        "refused_at": None,
+        "busy_at": when,
+        "neighbors": [
+            {"node": node, "certificate": when} for node in ("mini", "work", "private_leaf")
+        ],
+        "probes": [
+            dict(check, via=via) for via in ([], ["mini"], ["mini", "work"], ["private_leaf"])
+        ],
+        "fingerprint": "do-not-export",
+    }
+    home.update(health=report, last_overflow_at=when)
+    work.update(health=report, last_overflow_at=when)
+    app.state.dispatcher.status = lambda: [home, work, mini]
+    _, limited = await grant(client, computer="home", permissions=["nodes"])
+    _, full = await grant(client, permissions=["nodes"])
+    response = await client.get(ROOT + "/nodes", headers=limited)
+    node = response.json()["nodes"][0]
+    assert node["link"]["last_overflow_at"] == when
+    assert node["link"]["health"]["neighbors"] == []
+    assert [p["via"] for p in node["link"]["health"]["probes"]] == [[]]
+    assert all(value not in response.text for value in ("mini", "private_leaf", "do-not-export"))
+    response = await client.get(ROOT + "/nodes", headers=full)
+    first, disabled, legacy = response.json()["nodes"]
+    assert disabled.get("link") is None and "health" not in legacy["link"]
+    data = first["link"]["health"]
+    assert [p["via"] for p in data["probes"]] == [[], ["mini"]]
+    assert [n["node"] for n in data["neighbors"]] == ["mini"]
+    assert "private_leaf" not in response.text and "do-not-export" not in response.text
+    assert len(report["probes"]) == 4

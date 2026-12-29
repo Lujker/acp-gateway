@@ -215,6 +215,7 @@ async def test_slow_stream_overflow_does_not_disconnect_other_stream(relay, payl
         await eventually(stalled.closed.is_set)
         assert (await stalled.receive()) is None
         assert not relay.peers[0].closed.is_set()
+        assert relay.dispatcher.status()[0]["last_overflow_at"]
         assert (await relay.client.ask(session, "say pong")).text == "pong"
     finally:
         await stalled.close()

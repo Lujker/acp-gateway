@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from acp_gateway.connectors.addresses import AGENT_REF, COMPUTER_REF
 from acp_gateway.connectors.mesh_config import MAX_RELAYS, MAX_ROUTES
+from acp_gateway.connectors.protocol import ProbeResult
 from acp_gateway.core.bus import (
     ApprovalRequested,
     ApprovalResolved,
@@ -164,6 +165,32 @@ class Result(BaseModel):
     recovered_at: datetime | None = None
 
 
+class Neighbor(BaseModel):
+    node: str
+    certificate: datetime
+
+
+class PathCheck(BaseModel):
+    via: list[str] = Field(max_length=MAX_RELAYS)
+    checked_at: datetime
+    elapsed_ms: int
+    stale: bool
+    result: ProbeResult
+    hop: int | None
+
+
+class LinkHealth(BaseModel):
+    reported_at: datetime
+    stale: bool
+    certificate: datetime
+    neighbors: list[Neighbor] = Field(max_length=64)
+    active: int
+    capacity: int
+    busy_at: datetime | None
+    refused_at: datetime | None
+    probes: list[PathCheck] = Field(max_length=MAX_ROUTES + 1)
+
+
 class NodeLink(BaseModel):
     """Last connector report, in outbound order. A null hop hides its identity."""
 
@@ -172,6 +199,8 @@ class NodeLink(BaseModel):
     since: datetime | None
     latency_ms: int | None
     recovering: bool
+    health: LinkHealth | None = None
+    last_overflow_at: datetime | None = None
 
 
 class Node(BaseModel):
@@ -400,6 +429,29 @@ def _node(row, addresses, visible):
             "latency_ms": row.get("latency_ms") if online else None,
             "recovering": bool(row.get("parked_streams")),
         }
+        link = result["link"]
+        if row.get("last_overflow_at"):
+            link["last_overflow_at"] = row["last_overflow_at"]
+        if health := row.get("health"):
+            # Only the current path may show unnamed intermediate stations.
+            # Do not advertise even the existence of an invisible backup.
+            allowed = visible - {row["computer_id"]}
+            link["health"] = {
+                **{
+                    k: health[k]
+                    for k in (
+                        "reported_at",
+                        "stale",
+                        "certificate",
+                        "active",
+                        "capacity",
+                        "busy_at",
+                        "refused_at",
+                    )
+                },
+                "neighbors": [n for n in health["neighbors"] if n["node"] in allowed],
+                "probes": [p for p in health["probes"] if set(p["via"]) <= allowed],
+            }
     return result
 
 

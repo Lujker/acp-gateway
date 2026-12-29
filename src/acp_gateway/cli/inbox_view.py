@@ -67,6 +67,74 @@ _WORDS = {
 }
 
 
+_PROBE_HINTS = {
+    "probe-unsupported": (
+        "This relay only supports work traffic.",
+        "Посредник не поддерживает проверку.",
+    ),
+    "auth-required": (
+        "WSS responded · no login attempted",
+        "Вход WSS доступен · проверка без входа",
+    ),
+    "relay-busy": (
+        "Relay busy. Wait or check maintenance.",
+        "Посредник занят. Подождите или проверьте обслуживание.",
+    ),
+    "relay-denied": (
+        "Trust or route refused. Verify both pins and the full path.",
+        "Отказ доверия или маршрута. Сверьте сертификаты и всю цепочку.",
+    ),
+    "exit-down": (
+        "Exit offline. Check access from the last relay to the dispatcher.",
+        "Выход недоступен. Проверьте путь от последнего узла до диспетчера.",
+    ),
+    "peer-down": (
+        "Neighbor down. Check its address and listener.",
+        "Сосед недоступен. Проверьте адрес и порт.",
+    ),
+    "relay-down": (
+        "Relay unavailable. Check each hop for the cause.",
+        "Посредник недоступен. Причина неизвестна, проверьте каждый участок.",
+    ),
+    "wrong-path": (
+        "Check the dispatcher path and reverse proxy.",
+        "Проверьте путь к диспетчеру и настройки прокси.",
+    ),
+    "unavailable": (
+        "Check the dispatcher and its proxy.",
+        "Проверьте диспетчер и прокси.",
+    ),
+    "wrong-response": (
+        "Unexpected response. Check the URL and proxy.",
+        "Неожиданный ответ. Проверьте URL и прокси.",
+    ),
+    "unexpected-accept": (
+        "Anonymous connection accepted. Check access controls.",
+        "Вход без ключа принят. Проверьте ограничения доступа.",
+    ),
+    "certificate": (
+        "Check the TLS certificate and clock.",
+        "Сверьте сертификат TLS и время.",
+    ),
+    "tls": (
+        "Check the TLS settings and port.",
+        "Проверьте TLS и порт.",
+    ),
+    "dns": (
+        "Check the DNS record.",
+        "Проверьте запись DNS.",
+    ),
+    "timeout": (
+        "Timed out. Check connectivity and proxy timeouts.",
+        "Нет ответа. Проверьте соединение и тайм-ауты прокси.",
+    ),
+    "unreachable": (
+        "Check the network and listener.",
+        "Проверьте сеть и доступность порта.",
+    ),
+}
+
+
 def _safe(value, *, block=False):
     """Treat all server text, including agent answers, as data, never terminal actions."""
     text = redact_text(str(value)).replace("\r\n", "\n")
@@ -326,6 +394,60 @@ class InboxView:
                     "33",
                 )
             )
+
+        self._health(link)
+
+    def _health(self, link):
+        t = self._t
+        if at := link.get("last_overflow_at"):
+            print_line(
+                "    "
+                + t(
+                    "Stream closed on overflow. Check the task before retrying.",
+                    "Поток закрыт при переполнении. Проверьте задание перед повтором.",
+                )
+                + " · "
+                + _local(at)
+            )
+        health = link.get("health")
+        if not health:
+            print_line("    " + t("Mesh · no report", "Mesh · нет отчёта"))
+            return
+        stale = t("Stale", "Устарел")
+        facts = [t("Mesh report", "Отчёт mesh"), _local(health["reported_at"])]
+        if health["stale"]:
+            facts.append(stale)
+        if health["capacity"]:
+            facts.append(t("Relayed ", "Пересылка ") + f"{health['active']}/{health['capacity']}")
+        print_line("    " + " · ".join(facts))
+        for field, label in (
+            ("busy_at", t("Last busy", "Был занят")),
+            ("refused_at", t("Trust or path refused", "Отказ доверия или пути")),
+        ):
+            if at := health.get(field):
+                print_line("      " + label + " · " + _local(at))
+        print_line(
+            "      " + t("Certificate until ", "Сертификат до ") + _local(health["certificate"])
+        )
+        for neighbor in health["neighbors"]:
+            print_line(
+                "        " + _safe(neighbor["node"]) + " · " + _local(neighbor["certificate"])
+            )
+        for check in health["probes"]:
+            via = check["via"]
+            path = " → ".join(via) if via else t("Direct", "Напрямую")
+            if check.get("hop"):
+                path += t(" · hop ", " · участок ") + str(check["hop"])
+            values = [
+                _safe(path),
+                _local(check["checked_at"]),
+                str(check["elapsed_ms"]) + t(" ms", " мс"),
+            ]
+            if check["stale"] or health["stale"]:
+                values.append(stale)
+            print_line("      " + " · ".join(values))
+            hint = _PROBE_HINTS.get(check["result"], ("Unknown", "Нет данных"))
+            print_line("        " + t(*hint))
 
     def pair(self, url, grant, *, link):
         import re

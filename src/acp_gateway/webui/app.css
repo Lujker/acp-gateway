@@ -389,3 +389,40 @@ body:has(dialog[open]) { overflow: hidden }
   #route-facts { font-size: .825rem; gap: .4rem 1.1rem; padding-block: 15px }
   .route-header { padding-block: 16px }
 }
+
+/* Selected route. A diagnostic check never doubles as an agent-ready badge. */
+#mesh-health { border-top: 1px solid var(--line); font-variant-numeric: tabular-nums }
+#mesh-health summary, .mesh-warning, .mesh-empty {
+  padding: 14px clamp(18px, 2.4vw, 32px); margin: 0; font-size: .9rem;
+}
+#mesh-health summary { cursor: pointer; color: var(--text) }
+#mesh-health summary::marker { color: var(--mint) }
+#mesh-health summary strong { margin-inline: .35rem 1rem }
+#mesh-health summary span, .mesh-empty { color: var(--soft); font-size: .84rem }
+#mesh-health summary:focus-visible { outline-offset: -4px }
+#mesh-health .aged, .mesh-checks small, .mesh-certs dt { color: var(--soft) }
+.mesh-data { padding: 0 clamp(18px, 2.4vw, 32px) 18px; font-size: .94rem }
+.mesh-data h3 { margin: 16px 0 5px; font-weight: 640; font-size: 1rem }
+.mesh-data .hint, .mesh-alert { margin: 5px 0 }
+.mesh-alert, .mesh-warning { color: var(--amber) }
+.mesh-checks {
+  padding: 0; list-style: none; display: grid; gap: .75rem;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr));
+}
+.mesh-checks li {
+  border-inline-start: 3px solid currentColor; padding: 10px 14px; min-width: 0;
+  background: #101c2c; border-radius: 0 10px 10px 0; overflow-wrap: anywhere;
+}
+.mesh-checks strong, .mesh-checks small { display: block }
+.mesh-checks small { padding-block: 4px; font-size: .82rem }
+.mesh-checks p { margin: 5px 0 0; color: var(--text) }
+.mesh-checks .aged p { color: inherit }
+.mesh-checks .reachable { color: var(--mint) }
+.mesh-checks .blocked { color: var(--amber) }
+.mesh-certs { display: grid; grid-template-columns: 1fr auto; gap: .4rem 1rem; margin-bottom: 0 }
+.mesh-certs dt { overflow-wrap: anywhere; min-width: 0 }
+.mesh-certs dd { margin: 0 }
+@media (max-width: 560px) {
+  #mesh-health summary span { display: block; margin-top: .35rem }
+  .mesh-certs { font-size: .85rem }
+}

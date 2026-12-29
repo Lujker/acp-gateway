@@ -128,7 +128,7 @@ async def test_probe_no_downgrade_on_bad_pin_or_broken_relay(route, monkeypatch)
         (MeshUnavailable("private"), "relay-down"),
     ]:
 
-        async def fail(path, error=failure):
+        async def fail(path, error=failure, **kwargs):
             raise error
 
         monkeypatch.setattr(f.mesh, "_upstream", fail)
@@ -145,3 +145,27 @@ async def test_probe_normal_ca_and_no_hostname_leak_to_local_dns(route, monkeypa
     assert await probe_route(f.mesh, 1, None) == (401, "auth-required")
     assert len(f.received) == 1
     assert f.lookups == ["relay"]
+
+
+async def test_background_check_does_not_log_in_and_preserves_a_bad_pin(route):
+    from acp_gateway.connectors.mesh_config import MeshSettings
+
+    mesh = route.mesh
+    mesh.settings = MeshSettings.model_validate(
+        mesh.settings.model_dump() | {"probe_interval_seconds": 60}
+    )
+    assert await mesh.history.check_one(mesh, 0, route.pin)
+    assert not await mesh.history.check_one(mesh, 0, route.pin)
+    assert not route.dispatcher.active
+    (request,) = route.received
+    assert request.path == "/team/connect"
+    assert not {"authorization", "cookie", "x-acp-route", "x-acp-computer"} & set(request.headers)
+    assert mesh.history.samples(mesh)[0].result == "auth-required"
+    assert mesh.history.samples(mesh)[0].via == ["mini"]
+    assert route.lookups and set(route.lookups) == {"relay"}
+    from acp_gateway.connectors.mesh_health import ProbeHistory
+
+    fresh = ProbeHistory()
+    assert await fresh.check_one(mesh, 0, "AA" * 32)
+    assert fresh.samples(mesh)[0].result == "certificate"
+    assert len(route.received) == 1

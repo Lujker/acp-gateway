@@ -24,6 +24,7 @@ from acp_gateway.agents.tls import fingerprint_of, normalize_fingerprint
 from acp_gateway.connectors.addresses import COMPUTER_ID
 
 _ALPN = "acpgw-mesh/1"
+_PROBE_ALPN = "acpgw-mesh-check/1"
 _PREFIX = "urn:acp-gateway:mesh:"
 _USAGE = {ExtendedKeyUsageOID.CLIENT_AUTH, ExtendedKeyUsageOID.SERVER_AUTH}
 
@@ -121,12 +122,20 @@ def _read_certificate(path: Path) -> PublicIdentity:
 class PeerContexts:
     server: ssl.SSLContext | None
     clients: dict[str, ssl.SSLContext]
+    probes: dict[str, ssl.SSLContext]
     fingerprints: dict[str, str]
+    certificate: int
+    neighbor_certificates: dict[str, int]
 
-    def identify(self, writer, expected: str | None = None) -> str:
+    @staticmethod
+    def probing(writer):
+        peer = writer.get_extra_info("ssl_object")
+        return peer is not None and peer.selected_alpn_protocol() == _PROBE_ALPN
+
+    def identify(self, writer, expected: str | None = None, *, probe=False) -> str:
         # A certificate's subject alone is never authorization.
         peer = writer.get_extra_info("ssl_object")
-        if peer is not None and peer.selected_alpn_protocol() == _ALPN:
+        if peer is not None and peer.selected_alpn_protocol() == (_PROBE_ALPN if probe else _ALPN):
             der = peer.getpeercert(binary_form=True)
             if der:
                 digest = fingerprint_of(der)
@@ -238,12 +247,12 @@ class MeshIdentity:
         # One ACL check at startup, outside the accept and reconnect loops.
         files = {peer: self._peer_path(peer) for peer in incoming | outgoing}
         _private(self.root, self.public_path, self.key_path, *files.values())
-        self._match(node, self.public_path)
+        local = self._match(node, self.public_path)
         if node in files:
             raise ValueError("cannot relay via self")
         peers = {peer: self._match(peer, path) for peer, path in files.items()}
 
-        def context(ids, *, server):
+        def context(ids, *, server, probe=False):
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER if server else ssl.PROTOCOL_TLS_CLIENT)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_3
             if server:
@@ -253,7 +262,9 @@ class MeshIdentity:
                 # independently of the IP or DNS address used to reach it.
                 ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_REQUIRED
-            ctx.set_alpn_protocols([_ALPN])
+            ctx.set_alpn_protocols(
+                [_ALPN, _PROBE_ALPN] if server else [_PROBE_ALPN if probe else _ALPN]
+            )
             ctx.load_verify_locations(cadata=b"".join(peers[p].pem for p in ids).decode("ascii"))
             ctx.load_cert_chain(self.public_path, self.key_path, password=b"")
             return ctx
@@ -262,7 +273,10 @@ class MeshIdentity:
             return PeerContexts(
                 context(incoming, server=True) if incoming else None,
                 {p: context([p], server=False) for p in outgoing},
+                {p: context([p], server=False, probe=True) for p in outgoing},
                 {p: cert.fingerprint for p, cert in peers.items()},
+                int(local.expires.timestamp()),
+                {p: int(cert.expires.timestamp()) for p, cert in peers.items()},
             )
         except (OSError, ValueError):
             raise ValueError("cannot load mesh TLS identity") from None

@@ -12,11 +12,13 @@ import contextlib
 import socket
 import ssl
 from contextlib import asynccontextmanager
+from time import monotonic
 from urllib.parse import urlsplit
 
 from acp_gateway.agents.errors import AgentUnavailable
 from acp_gateway.connectors.addresses import mesh_endpoint
 from acp_gateway.connectors.mesh_config import MeshSettings, Route
+from acp_gateway.connectors.mesh_health import ProbeHistory
 from acp_gateway.connectors.mesh_identity import MeshIdentity
 from acp_gateway.log import get_logger
 
@@ -36,6 +38,49 @@ class MeshRefused(ValueError):
 
 class MeshUnavailable(OSError):
     """A trusted route is absent or at capacity."""
+
+    def __init__(self, message="mesh route unavailable", *, reason="relay-down", hop=None):
+        super().__init__(message)
+        self.reason, self.hop = reason, hop
+
+
+_REASONS = {
+    "relay-busy": b"BUSY",
+    "exit-down": b"EXIT",
+    "peer-down": b"PEER",
+    "probe-unsupported": b"LEGACY",
+}
+
+
+def _failure(reason, hop):
+    # Keep the first line byte-for-byte compatible. The optional second
+    # line explains a refusal to forward and can never authorize a path.
+    if reason not in _REASONS or hop is None:
+        return _DOWN
+    return _DOWN + b"ACPGW/1 " + _REASONS[reason] + b" " + str(hop).encode("ascii") + b"\n"
+
+
+async def _explain(reader, path, next_hop, confirmed):
+    try:
+        async with asyncio.timeout(0.12):
+            extra = await reader.readuntil(b"\n")
+    except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+        return MeshUnavailable()
+    if not confirmed:
+        # A listener can be full before reading the requested path. Its local
+        # marker 0 denotes only that immediate neighbor.
+        if extra == _failure("relay-busy", 0)[len(_DOWN) :]:
+            return MeshUnavailable(reason="relay-busy", hop=next_hop)
+        return MeshUnavailable()
+    for pos in range(next_hop, len(path)):
+        for reason in _REASONS:
+            if reason == "exit-down" and pos != len(path) - 1:
+                continue
+            if reason == "peer-down" and pos == next_hop:
+                continue
+            if extra == _failure(reason, pos)[len(_DOWN) :]:
+                return MeshUnavailable(reason=reason, hop=pos)
+    return MeshUnavailable()
 
 
 class _LostReply(Exception):
@@ -102,7 +147,9 @@ class MeshNetwork:
         self.routes = settings.routes(node)
         self.contexts = identity.contexts(node, *settings.neighbors(node))
         self.maintenance = maintenance
+        self.history = ProbeHistory()
         self._active: set[asyncio.Task] = set()
+        self._probe: asyncio.Task | None = None
         self._admitting = False
         self._requests = {
             (path[path.index(node) - 1], self._request(path)): path
@@ -120,7 +167,7 @@ class MeshNetwork:
         # Compare as an opaque byte string. Addresses are read from local settings only.
         return ("ACPGW/1 " + ",".join(path) + " " + self.url + "\n").encode("ascii")
 
-    async def _upstream(self, path):
+    async def _upstream(self, path, *, probe=False):
         index = path.index(self.node)
         if index == len(path) - 1:
             parts = urlsplit(self.url)
@@ -129,29 +176,31 @@ class MeshNetwork:
                     parts.hostname, parts.port or 443, limit=_BUFFER
                 )
             except OSError:
-                raise MeshUnavailable("dispatcher is unreachable") from None
+                raise MeshUnavailable(
+                    "dispatcher is unreachable", reason="exit-down", hop=index
+                ) from None
         peer = path[index + 1]
         # A relay can restart while its own upstream is opening. Retry this
         # exact hop once within the existing handshake deadline, before any
         # WSS bytes or application data. Never retry a denial or a TLS error.
         try:
-            return await self._neighbor(peer, path)
+            return await self._neighbor(peer, path, probe=probe)
         except _LostReply:
             await asyncio.sleep(0.2)
         try:
-            return await self._neighbor(peer, path)
+            return await self._neighbor(peer, path, probe=probe)
         except _LostReply as exc:
             if exc.authenticated:
                 raise MeshUnavailable("mesh neighbor lost its upstream connection") from None
             raise MeshRefused("mesh neighbor authentication incomplete") from None
 
-    async def _neighbor(self, peer, path):
+    async def _neighbor(self, peer, path, *, probe=False):
         address = self.settings.peers[peer]
         try:
             reader, writer = await asyncio.open_connection(
                 address.host,
                 address.port,
-                ssl=self.contexts.clients[peer],
+                ssl=(self.contexts.probes if probe else self.contexts.clients)[peer],
                 ssl_handshake_timeout=_HANDSHAKE,
                 ssl_shutdown_timeout=1,
                 limit=_BUFFER,
@@ -159,11 +208,15 @@ class MeshNetwork:
         except (ssl.SSLError, ConnectionResetError):
             raise MeshRefused("mesh neighbor TLS verification failed") from None
         except OSError:
-            raise MeshUnavailable("mesh neighbor is unreachable") from None
+            raise MeshUnavailable(
+                "mesh neighbor is unreachable", reason="peer-down", hop=path.index(peer)
+            ) from None
         try:
             confirmed = False
+            if probe and not self.contexts.probing(writer):
+                raise MeshUnavailable(reason="probe-unsupported", hop=path.index(peer))
             try:
-                self.contexts.identify(writer, peer)
+                self.contexts.identify(writer, peer, probe=probe)
                 writer.write(self._request(path))
                 await writer.drain()
                 reply = await reader.readuntil(b"\n")
@@ -179,7 +232,7 @@ class MeshNetwork:
             except (ValueError, OSError, asyncio.LimitOverrunError):
                 raise MeshRefused("mesh neighbor authentication failed") from None
             if reply == _DOWN:
-                raise MeshUnavailable("mesh route unavailable")
+                raise await _explain(reader, path, path.index(peer), confirmed)
             if not confirmed or reply != _ACCEPTED:
                 raise MeshRefused("mesh path or neighbor refused")
             return reader, writer
@@ -190,7 +243,8 @@ class MeshNetwork:
     async def _serve(self, reader, writer):
         try:
             async with asyncio.timeout(_HANDSHAKE):
-                peer = self.contexts.identify(writer)
+                probe = self.contexts.probing(writer)
+                peer = self.contexts.identify(writer, probe=probe)
                 message = await reader.readuntil(b"\n")
                 path = self._requests.get((peer, message))
                 if not path:
@@ -202,12 +256,26 @@ class MeshNetwork:
                 # rejection of its certificate even after its handshake returns.
                 writer.write(_ROUTING)
                 await writer.drain()
-                upstream = await self._upstream(path)
-        except (ValueError, asyncio.LimitOverrunError, asyncio.IncompleteReadError):
+                upstream = (
+                    await self._upstream(path, probe=True) if probe else await self._upstream(path)
+                )
+        except asyncio.IncompleteReadError:
+            return
+        except (ValueError, asyncio.LimitOverrunError):
+            self.history.refused_at = monotonic()
             writer.write(_DENIED)
             await writer.drain()
             return
-        except (AgentUnavailable, OSError, TimeoutError):
+        except AgentUnavailable:
+            self.history.busy_at = monotonic()
+            writer.write(_failure("relay-busy", 0))
+            await writer.drain()
+            return
+        except MeshUnavailable as exc:
+            writer.write(_failure(exc.reason, exc.hop))
+            await writer.drain()
+            return
+        except OSError:
             writer.write(_DOWN)
             await writer.drain()
             return
@@ -230,16 +298,41 @@ class MeshNetwork:
     async def _incoming(self, reader, writer):
         task = asyncio.current_task()
         try:
-            if not self._admitting or len(self._active) >= self.settings.listen.max_connections:
-                writer.write(_DOWN)
+            probe = self.contexts.probing(writer)
+            limit = self.settings.listen.max_connections
+            if (
+                self._admitting
+                and not probe
+                and len(self._active) >= limit
+                and self._probe in self._active
+            ):
+                # Only a mutually authenticated worker may take a probe's slot.
+                # This exchange is synchronous. Other workers are never evicted.
+                try:
+                    self.contexts.identify(writer)
+                except ValueError:
+                    return
+                self._active.remove(self._probe)
+                self._probe.cancel()
+            if (
+                not self._admitting
+                or len(self._active) >= limit
+                or (probe and self._probe is not None)
+            ):
+                self.history.busy_at = monotonic()
+                writer.write(_failure("relay-busy", 0))
                 await writer.drain()
                 return
             self._active.add(task)
+            if probe:
+                self._probe = task
             await self._serve(reader, writer)
         except (OSError, TimeoutError, asyncio.IncompleteReadError):
             pass
         finally:
             self._active.discard(task)
+            if self._probe is task:
+                self._probe = None
             await _close(writer)
 
     @asynccontextmanager
@@ -273,20 +366,24 @@ class MeshNetwork:
         finally:
             self._admitting = False
             server.close()
-            tasks = tuple(self._active)
+            tasks = self._active.copy()
+            if self._probe is not None:
+                tasks.add(self._probe)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             await server.wait_closed()
 
     @asynccontextmanager
-    async def socket(self, path: Route):
+    async def socket(self, path: Route, *, probe=False):
         """Give asyncio and websockets a connected socket, retaining TLS end to end."""
         if path not in self.routes:
             raise MeshRefused("unknown mesh route")
         try:
             async with asyncio.timeout(_HANDSHAKE):
-                remote = await self._upstream(path)
+                remote = (
+                    await self._upstream(path, probe=True) if probe else await self._upstream(path)
+                )
         except TimeoutError:
             raise MeshUnavailable("mesh setup timed out") from None
 

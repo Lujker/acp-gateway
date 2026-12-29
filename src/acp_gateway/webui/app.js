@@ -86,6 +86,35 @@
     route: ["Connection path", "Маршрут подключения"], lastPath: ["Last known path", "Последний маршрут"],
     dispatcher: ["Dispatcher", "Диспетчер"], sourcePoint: ["Task source", "Источник задач"],
     direct: ["Direct", "Напрямую"],
+    health: ["Mesh diagnostics","Диагностика mesh"],
+    noReport: ["No mesh report","Нет отчёта mesh"],
+    staleReport: ["Stale","Устарело"],
+    "probe-unsupported": ["This relay only supports work traffic.", "Посредник не поддерживает проверку."],
+    lastBusy: ["Last busy","Был занят"],
+    trustFailed: ["Trust or path refused","Отказ доверия или маршрута"],
+    inUse: ["Forwarding","Пересылка"],
+    certificateUntil: ["Certificates valid until","Срок действия сертификатов"],
+    thisNode: ["This node","Этот узел"],
+    overflow: ["A stream closed on overflow. Check the task before retrying.","Поток закрыт при переполнении. Проверьте задание перед повтором."],
+    backupCheck: ["Transport checks","Проверки связи"],
+    testOnly: ["Checks measure the whole path. They do not authenticate the computer or start an agent.","Проверка измеряет время всего пути. Она проходит без авторизации ПК и запуска агента."],
+    segment: ["Hop","Участок"],
+    lastReport: ["Reported","Отчёт получен"],
+    "probe-auth-required": ["WSS responded · no login attempted","Вход WSS доступен · проверка без входа"],
+    "probe-relay-busy": ["Relay busy. Wait or check maintenance.","Посредник занят. Подождите или проверьте обслуживание."],
+    "probe-relay-denied": ["Trust or route refused. Verify both pins and the full path.","Отказ доверия или маршрута. Сверьте сертификаты и всю цепочку."],
+    "probe-exit-down": ["Exit offline. Check access from the last relay to the dispatcher.","Выход недоступен. Проверьте связь последнего узла с диспетчером."],
+    "probe-peer-down": ["Neighbor down. Check its address and listener.","Сосед недоступен. Проверьте его адрес и порт."],
+    "probe-relay-down": ["Relay unavailable. Check each hop for the cause.","Посредник недоступен. Причина неизвестна, проверьте каждый участок."],
+    "probe-wrong-path": ["Check the dispatcher path and reverse proxy.","Проверьте путь к диспетчеру и настройки прокси."],
+    "probe-unavailable": ["Check the dispatcher and its proxy.","Проверьте диспетчер и его прокси."],
+    "probe-wrong-response": ["Unexpected response. Check the URL and proxy.","Неожиданный ответ. Проверьте URL и прокси."],
+    "probe-unexpected-accept": ["Anonymous connection accepted. Check access controls.","Вход без ключа принят. Проверьте ограничения доступа."],
+    "probe-certificate": ["Check the TLS certificate and clock.","Сверьте сертификат TLS и время."],
+    "probe-tls": ["Check the TLS settings and port.","Проверьте TLS и порт."],
+    "probe-dns": ["Check the DNS record.","Проверьте запись DNS."],
+    "probe-timeout": ["Timed out. Check connectivity and proxy timeouts.","Нет ответа. Проверьте соединение и тайм-ауты прокси."],
+    "probe-unreachable": ["Check the network and listener.","Проверьте сеть и доступность порта."],
     hop: ["Relay", "Узел"], hiddenNode: ["Name hidden", "Имя скрыто"],
     pathUnknown: ["No route report", "Маршрут неизвестен"],
     toward: ["Task path from dispatcher to computer", "Путь задания от диспетчера до компьютера"],
@@ -767,6 +796,64 @@
       : (via.length === 1 ? "Via one relay" : "Via "+via.length+" relays");
   }
 
+  function drawHealth(node, live) {
+    const box = $("mesh-health"), link = node.link, data = link?.health;
+    const key = JSON.stringify([node.id, ru, live, data, link?.last_overflow_at]);
+    if (box.dataset.last === key) return;
+    box.dataset.last = key;
+    const refocus = box.contains(document.activeElement);
+    const open = box.dataset.node === node.id && box.querySelector("details")?.open;
+    box.dataset.node = node.id;
+    box.replaceChildren();
+    box.hidden = !link;
+    if (!link) return;
+    if (link.last_overflow_at) {
+      box.append(el("p","mesh-warning",t("overflow")+" · "+date(link.last_overflow_at,true)));
+    }
+    if (!data) {
+      box.append(el("p","mesh-empty",t("noReport"))); return;
+    }
+    const stale = !live || data.stale;
+    const group = el("details","");
+    group.open = !!open;
+    const header = el("summary","");
+    header.append(el("strong","",t("health")));
+    const info = [t("lastReport")+" "+date(data.reported_at,true)];
+    if (data.capacity) info.push(t("inUse")+" "+data.active+"/"+data.capacity);
+    if (stale) info.unshift(t("staleReport"));
+    header.append(el("span",stale ? "aged" : "",info.join(" · ")));
+    group.append(header);
+    const body = el("div","mesh-data");
+    for (const [at,title] of [[data.busy_at,"lastBusy"],[data.refused_at,"trustFailed"]]) {
+      if (at) body.append(el("p","mesh-alert",t(title)+" · "+date(at,true)));
+    }
+    if (data.probes.length) {
+      body.append(el("h3","",t("backupCheck")),el("p","hint",t("testOnly")));
+      const list = el("ul","mesh-checks");
+      for (const p of data.probes) {
+        const old = stale || p.stale;
+        const outcome = old ? "aged" : p.result === "auth-required" ? "reachable" : "blocked";
+        const item = el("li",outcome);
+        const path = p.via.length ? p.via.join(" → ") : t("direct");
+        const name = p.hop ? path+" · "+t("segment")+" "+p.hop : path;
+        const facts = [date(p.checked_at,true),p.elapsed_ms+" "+t("milliseconds")];
+        if (old) facts.unshift(t("staleReport"));
+        item.append(el("strong","",name),el("small","",facts.join(" · ")),
+          el("p","",t("probe-"+p.result)));
+        list.append(item);
+      }
+      body.append(list);
+    }
+    body.append(el("h3","",t("certificateUntil")));
+    const certs = el("dl","mesh-certs");
+    for (const item of [{node:t("thisNode"),certificate:data.certificate}, ...data.neighbors]) {
+      certs.append(el("dt","",item.node),el("dd","",date(item.certificate)));
+    }
+    body.append(certs);
+    group.append(body); box.append(group);
+    if (refocus) header.focus({preventScroll:true});
+  }
+
   function drawMap() {
     const map = $("map");
     if (!fleet.length) { map.replaceChildren(); activeNode = null; return; }
@@ -788,7 +875,8 @@
       const note = el("div",""); note.id = "route-note";
       const facts = el("div",""); facts.id = "route-facts";
       facts.setAttribute("aria-live","polite");
-      map.replaceChildren(header,path,note,facts);
+      const diagnostics = el("div",""); diagnostics.id = "mesh-health";
+      map.replaceChildren(header,path,note,facts,diagnostics);
     }
     const field = $("route-target");
     field.setAttribute("aria-label",t("computer"));
@@ -852,6 +940,7 @@
     }
     if (link?.since) details.push(t(connected ? "connectedAt" : "lostAt")+" "+date(link.since,true));
     const key = JSON.stringify([target.id,details]);
+    drawHealth(target,live);
     if (facts.dataset.last !== key) {
       facts.dataset.last = key;
       facts.replaceChildren(...details.map(value => el("span","",value)));

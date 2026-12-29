@@ -25,6 +25,7 @@ from acp_gateway.connectors.protocol import (
     Ack,
     Close,
     Data,
+    MeshHealth,
     Open,
     Opened,
     Ping,
@@ -279,6 +280,10 @@ class StreamParking:
                 link.halt("unavailable")
 
 
+class _ReceiptUnavailable(ProtocolError):
+    """A missing durable binding must never look like a full stream queue."""
+
+
 class RelayTransport(_Link):
     """VPS-side AgentTransport; closure affects only this stream."""
 
@@ -311,8 +316,13 @@ class RelayTransport(_Link):
         if not isinstance(session, str) or session not in self._jobs:
             return None  # non-job traffic has no dispatcher result to restore
         if self.peer is None or self.peer.reconciler is None:
-            raise ProtocolError("cannot reserve a new job on a parked stream")
-        return self.peer.reconciler.reserve(self.stream, self.alias, session, self._jobs[session])
+            raise _ReceiptUnavailable("cannot reserve a new job on a parked stream")
+        try:
+            return self.peer.reconciler.reserve(
+                self.stream, self.alias, session, self._jobs[session]
+            )
+        except ProtocolError:
+            raise _ReceiptUnavailable("result ticket unavailable") from None
 
     def _queued(self, message):
         if message.get("method") != "session/prompt":
@@ -339,6 +349,9 @@ class RelayTransport(_Link):
             raise ConnectionError("invalid ACP message")
         try:
             await self.deliver(message)
+        except _ReceiptUnavailable:
+            await self.close(code="unavailable")
+            raise ConnectionError("result ticket unavailable") from None
         except (BufferError, ProtocolError):
             await self.close(code="overflow")
             raise ConnectionError("ACP relay message exceeds limits") from None
@@ -412,6 +425,8 @@ class RelayPeer:
         runtime_handler=None,
         stream_resume=False,
         relay_only=False,
+        on_mesh_health=None,
+        on_overflow=None,
         reconciler=None,
         local_receipts=None,
         parking: StreamParking | None = None,
@@ -421,6 +436,8 @@ class RelayPeer:
         self.connection, self.epoch = connection, epoch
         self.aliases = frozenset(aliases)
         self.relay_only = relay_only
+        self.on_mesh_health = on_mesh_health
+        self.on_overflow = on_overflow
         self.local_factory = local_factory
         self.update_inventory = update_inventory
         self.installation_report = installation_report
@@ -463,6 +480,8 @@ class RelayPeer:
         # Only bounded, advertised aliases and input-independent codes are retained.
         if alias in self.aliases and code and code != "closed":
             self.failures[alias] = {"code": code, "at": utcnow().isoformat()}
+            if code == "overflow" and self.on_overflow:
+                self.on_overflow(self.failures[alias]["at"])
 
     def route_status(self, alias):
         return {
@@ -630,6 +649,15 @@ class RelayPeer:
     async def _read(self):
         async for payload in self.connection:
             frame = decode_frame(payload)
+            if isinstance(frame, MeshHealth):
+                if (
+                    frame.epoch != self.epoch
+                    or self.on_mesh_health is None
+                    or self.local_factory is not None
+                ):
+                    raise ProtocolError("unexpected mesh status")
+                self.on_mesh_health(frame.status)
+                continue
             if self.relay_only and not isinstance(frame, (Ping, Pong)):
                 raise ProtocolError("relay accepts heartbeat frames only")
             if isinstance(frame, (ReceiptRequest, ReceiptReply)):

@@ -62,12 +62,16 @@ class MeshSettings(BaseModel):
     # A pre-pinned name is meaningful only on the originating link.
     leaf_id: Node | None = None
     relay_only: bool = Field(default=False, strict=True)
+    report_health: bool = Field(default=False, strict=True)
+    probe_interval_seconds: int = Field(default=0, strict=True, ge=0, le=3600)
     paths: tuple[Route, ...] = Field(min_length=1, max_length=32)
     peers: dict[Node, Neighbor] = Field(default_factory=dict, max_length=32)
     listen: Listener | None = None
 
     @model_validator(mode="after")
     def _simple_paths(self):
+        if 0 < self.probe_interval_seconds < 60:
+            raise ValueError("use zero or at least 60 seconds between mesh checks")
         if self.relay_only and not self.listen:
             raise ValueError("relay_only requires an explicit mesh listener")
         if len(set(self.paths)) != len(self.paths):
