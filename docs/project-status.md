@@ -146,10 +146,16 @@ No new deployed model/drop/resume scenarios were run during this documentation u
 
 ## Next development
 
-[Dynamic mesh, P4.23](../road-map.md#p423) starts with a failure analysis
-and a connector-owned local task on Windows and Linux. The network
-needs one stable dispatcher address. Offline agent control, Android discovery,
-cross-account forwarding and delayed delivery require separate checks.
+[Dynamic mesh, P4.23](../road-map.md#p423) is the priority. The current
+milestone is a local task that keeps its identity across a partition.
+A connector should be able to reconcile its result with the dispatcher
+after a missed confirmation. The network needs one stable dispatcher address.
+
+Next come reconnect timing, diagnostics and routing within an owner's
+approved group. The Android controller starts on a shared LAN. Direct
+radio links, carrying a result on a personal device, voluntary exchange
+between owners and cross-host recovery each have separate checks.
+[Planning evidence](../road-notes.md#p423-priority) covers simulations only.
 The stable release and existing mesh configuration are unchanged.
 
 All seven **P4.22** steps have local fault coverage. Owner acceptance,
