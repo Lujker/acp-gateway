@@ -87,3 +87,33 @@ def test_mesh_guide_routes_and_commands(suffix, first_pair):
             assert target.is_file(), url
             if target.suffix == ".png":
                 assert target.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+
+
+@pytest.mark.parametrize("suffix", ["", ".ru"])
+def test_discovery_guide_validates_both_ends_and_offline_actions(suffix):
+    source = (GUIDES / f"mesh-lan{suffix}.md").read_text(encoding="utf-8")
+    home, mini = topology(source, first_pair=False)
+    assert home.paths == mini.paths == (("home", "mini"),)
+    assert home.lan_peers("home") == {"mini"} and mini.lan_peers("mini") == {"home"}
+    assert home.peers["mini"].port == mini.listen.port == 8768
+    assert min(adapter.cost for adapter in home.lan_interfaces) == 0
+    assert str(mini.lan_interfaces[0].network) == "192.168.10.0/24"
+    parser = _build_parser()
+    commands = [
+        parser.parse_args(shlex.split(line)) for line in re.findall(r"^acpgw (.+)$", source, re.M)
+    ]
+    assert [c.mesh_action for c in commands] == [
+        "interfaces",
+        "lan-key",
+        "lan-key",
+        "check",
+        "check",
+        "lan-key",
+    ]
+    _, generate, receive, check, manual, revoke = commands
+    assert not generate.from_file and not generate.revoke and generate.computer_id == "mini"
+    assert receive.from_file.name == "lan-mini.key" and receive.computer_id == "home"
+    assert check.probe is None and manual.probe == 1 and revoke.revoke
+    assert "239.255.87.68" in source and "52" in source and "401" in source
+    for target in re.findall(r"\]\(([^)]+)\)", source):
+        assert (GUIDES / target).is_file()

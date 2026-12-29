@@ -18,7 +18,11 @@ If `mini` is down, the next path in this example uses the office gateway
 ![A task goes from the dispatcher through a VPS and office gateway to a home computer](images/mesh.png)
 
 This example uses fictitious computers and data. The map shows the current
-or last known path for the selected PC. No network discovery takes place.
+or last known path for the selected PC. The map never scans the network.
+
+If the neighboring PC changes IP addresses, the dynamic mesh branch adds
+[opt-in LAN discovery for a pinned pair](mesh-lan.md). The static examples
+below continue to work without discovery packets.
 
 ## How a path is selected
 

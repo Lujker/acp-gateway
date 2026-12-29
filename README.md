@@ -134,6 +134,8 @@ to schema 16, including when standby is off.
 On the dynamic mesh development branch, a paired PC can
 [save a test summary without the dispatcher](docs/setup/offline.md).
 This opt-in action runs locally and can return a saved result after a restart.
+A second option [finds an approved relay after its IP changes](docs/setup/mesh-lan.md)
+on the same LAN.
 
 ## Versions and support
 

@@ -22,6 +22,7 @@ Historical documents are not current installation instructions.
 | Pair a personal browser on the development branch | [WebView](setup/webview.md), [по-русски](setup/webview.ru.md) |
 | Connect through trusted neighbors on the development branch | [Connector mesh](setup/mesh.md), [по-русски](setup/mesh.ru.md), [0.5.0 notes](releases/0.5.0.md) |
 | Recover after an interruption on the reliability branch | [Verify the PC result](setup/result-recovery.md), [по-русски](setup/result-recovery.ru.md) |
+| Find a pinned neighbor after its local IP changes on the dynamic mesh branch | [LAN discovery](setup/mesh-lan.md), [по-русски](setup/mesh-lan.ru.md) |
 | Save test counters on a disconnected PC on the dynamic mesh branch | [One local task](setup/offline.md), [по-русски](setup/offline.ru.md) |
 | Prepare for a local process crash or roll back schema 16 | [Dispatcher standby](setup/standby.md), [по-русски](setup/standby.ru.md) |
 | Browse tasks, grant local readers and use domain names | [Personal inbox](setup/client-hub.md), [по-русски](setup/client-hub.ru.md), [OpenAPI](client-v1.openapi.json) |

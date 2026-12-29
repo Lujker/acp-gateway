@@ -1,0 +1,174 @@
+# Reach a trusted neighbor after an IP change
+
+[По-русски](mesh-lan.ru.md) · [Routes and certificates](mesh.md) · [Offline tasks](offline.md)
+
+**Development branch `feature/dynamic-mesh`.** Windows and Linux.
+Discovery is off by default. Existing configurations with `host` use
+their configured addresses without sending discovery packets.
+
+Your PC `home` and a small relay `mini` are on the same LAN. Both receive
+their IP addresses from the router. If `home` loses its direct connection
+to the dispatcher while `mini` stays connected, the next attempt can find
+`mini` at its new address. You only need to configure how to recognize it.
+
+```text
+home  ───── direct WSS available ────────────────────▶ dispatcher
+  │
+  └── direct link unavailable
+       1. Send a short query on the permitted LAN
+       2. mini answers from its current address
+       3. home ◀──── mutual TLS check ────▶ mini
+       4. home ═══════ secure WSS through mini ═════▶ dispatcher
+```
+
+The dispatcher keeps a stable endpoint. Each hop requires a previously
+authorized neighbor. The network cannot enroll nearby devices. If the
+dispatcher is completely unavailable, the owner can still use
+[separately enabled local tasks](offline.md).
+
+## 1. Prepare both computers
+
+Start with the [normal two-way certificate checks](mesh.md). Replace
+`home` and `mini` with the registered IDs. Use the same full dispatcher
+WSS address and each PC's own connector key. For a separate profile put
+the path first, as in `acpgw --config config.yaml mesh interfaces`.
+
+On each PC list the local interface IDs. This sends no packets. On Windows
+the ID may be a GUID surrounded by braces. Quote it in YAML.
+
+```console
+acpgw mesh interfaces
+```
+
+On `home`, generate a separate discovery secret for this pair only.
+
+```console
+acpgw mesh lan-key mini
+```
+
+The command prints the path to the **private** file `lan-mini.key`.
+Transfer just this file to the owner of `mini` through a secure channel
+and place it in a private directory. Use directory mode `0700` and file
+mode `0600` on Linux. Windows checks access permissions. Keep it out of
+public messages, Git and shared folders. On `mini` import the copy,
+substituting your actual path.
+
+```console
+acpgw mesh lan-key home --from-file ./private/lan-mini.key
+```
+
+Two independent generations would give different keys. The file is bound
+to both certificate pins and an existing entry cannot be overwritten.
+Keep `identity.key`, the dispatcher credentials and the rest of the
+profile private. Discovery never needs a copy of them on a neighbor.
+
+## 2. Select the permitted interfaces
+
+Example for `home`. Use the names from `mesh interfaces` and remove
+unneeded entries. Lower `cost` wins (0 to 100). At the same cost the
+fastest response is tried first.
+
+```yaml
+connector:
+  mesh:
+    paths:
+      - [home, mini]
+    lan_interfaces:
+      - {name: wlan0, cost: 0}
+      - {name: usb0, cost: 20}
+    peers:
+      mini: {discovery: lan, port: 8768}
+```
+
+Example for `mini`. The exact home subnet here must be replaced with
+your own. Omitting `network` enables discovery on **any** eligible private
+network on that adapter, including guest Wi-Fi. For a dedicated relay,
+follow the [relay_only rules](mesh.md).
+
+```yaml
+connector:
+  mesh:
+    paths:
+      - [home, mini]
+    lan_interfaces:
+      - {name: eth0, network: 192.168.10.0/24}
+    listen: {discovery: lan, port: 8768, max_connections: 16}
+```
+
+- Select one to four adapters with private IPv4 addresses or link-local
+  `169.254.0.0/16`. The subnet must allow at least two hosts. Ambiguous
+  addresses and overlapping subnets are excluded. Narrow the selection
+  with `network` or choose a different adapter.
+- Agree on `discovery: lan` and the port on both sides. Each endpoint
+  takes either `host` or `discovery`. Other hops can stay static.
+  Every participant must allow the full path. A static client cannot skip
+  the required discovery check on a dynamic listener.
+- Queries use IPv4 multicast `239.255.87.68` with TTL 1. The relay binds
+  a UDP port for multicast reception and a TCP port on the approved
+  addresses, both 8768 in this example. The query and the reply use
+  ephemeral source ports. Local firewall policy matters. Keep the ports
+  private. The application does not modify firewall rules or your router.
+
+## 3. Verify and apply
+
+```console
+acpgw mesh check
+```
+
+Check the route and keys on both PCs. This command validates the local
+files without network access. Apply the changes on the next normal start
+of each connector. Let `mini` connect to the dispatcher first. On `home`
+you can explicitly test the fallback path with the next command. This
+uses the network without logging in or starting an agent.
+
+```console
+acpgw mesh check --probe 1
+```
+
+Expect HTTP 401 at the WSS endpoint requesting authentication. If the
+peer cannot be found, check its registration, the shared subnet, client
+isolation, multicast, the paired key on both sides and adapter selection.
+On a certificate or path refusal, check pins and complete routes. A
+refusal ends the current selection.
+
+## What happens during an outage
+
+Direct WSS is always first. For a dynamic hop the connector sends up to two
+52-byte queries on each permitted interface. A random challenge and
+HMAC-SHA-256 bind the answer to the query, port and source. These packets
+contain no machine names, URLs or task content. Addresses, timing and
+traffic volume are still observable on the LAN.
+
+The source of the verified response supplies an address for this attempt
+only. The destination port comes from local configuration. A TCP failure
+before TLS may allow another interface. Both certificates and the full
+route are still checked. An answer can admit a single mutually authenticated
+connection for up to four seconds. TCP needs an address observed less than
+two seconds ago. A transient interface inventory failure suspends new
+admissions and preserves established streams.
+
+Background diagnostics do not issue discovery queries. Upgrade the hops
+preceding a dynamic segment to enable explicit checks of that segment.
+The relay periodically refreshes its local interface inventory. Losing
+an address can interrupt a route. Conversation recovery depends on the
+dispatcher retaining the session. Commands are never replayed automatically.
+
+## Revoke or return to static routes
+
+On each PC use the **other** PC's ID. For instance, on `home` revoke the
+local discovery key for `mini` as follows.
+
+```console
+acpgw mesh lan-key mini --revoke
+```
+
+This removes local discovery permission. An established session may
+continue. If a device is compromised, revoke its dispatcher registration,
+stop the affected connections and remove neighbor trust as described in
+the [main guide](mesh.md). To return to static addresses, replace
+`discovery` with `host` at both ends, remove unused `lan_interfaces` and
+restart both connectors at a convenient time.
+
+These development checks use temporary profiles with multicast delivery
+replaced by loopback. Real Wi-Fi, router changes, Bluetooth, Android and
+cross-owner transit still need separate testing.

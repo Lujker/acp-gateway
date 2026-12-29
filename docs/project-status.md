@@ -10,6 +10,13 @@ locally or explicitly queue it for the running connector. The grant and the
 worker are both off by default. This is separate from network delivery,
 remote agent control and the published packages.
 
+[LAN discovery](setup/mesh-lan.md) allows a configured fallback hop to
+change its address on selected local IPv4 interfaces. Each side must
+approve the path and pin its neighbor's certificate. A separate pair key
+lets an address change without publishing a stable computer name in the
+query. A two-hop WSS recovery test used loopback in place of multicast
+delivery. Physical router and radio acceptance are still open.
+
 ## Reliability branch · under review
 
 The [implementation and fault checks](../road-notes.md#p422) cover seven
@@ -117,7 +124,7 @@ No new deployed model/drop/resume scenarios were run during this documentation u
 ## Next development
 
 [Dynamic mesh, P4.23](../road-map.md#p423) starts with a failure analysis
-and a connector-owned local task on Windows and Linux. The proposed network
+and a connector-owned local task on Windows and Linux. The network
 needs one stable dispatcher address. Offline control, Android discovery,
 cross-account forwarding and delayed delivery require separate checks.
 The stable release and existing mesh configuration are unchanged.
