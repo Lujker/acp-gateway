@@ -2,12 +2,18 @@
 
 [Documentation](README.md) · [Roadmap and current queue](../road-map.md)
 
-## In development · 0.4.0
+## Merged into main · 0.4.0 and 0.5.0
 
 The [personal WebView](setup/webview.md) has its own optional HTTPS ingress,
 one-time pairing, explicit computer grants and revocation. Test coverage
 uses isolated fixtures. The feature has not been installed on the owner's
 systems or included in the stable release below.
+
+[Connector mesh](setup/mesh.md) adds an optional path through explicitly
+trusted neighbors and a route map. A connection can resume while the original
+dispatcher still has the stream. If that process stops, a local action may
+finish even when the restarted dispatcher marks the job as interrupted.
+Check the result on the computer before repeating an uncertain operation.
 
 ## ACP Gateway 0.3.0
 
