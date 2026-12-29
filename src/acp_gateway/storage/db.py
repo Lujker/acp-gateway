@@ -199,6 +199,12 @@ class Store:
         return ModelStateStore(self._conn)
 
     @cached_property
+    def offline_reports(self):
+        from acp_gateway.storage.offline_reports import OfflineReports
+
+        return OfflineReports(self)
+
+    @cached_property
     def recovery(self):
         from acp_gateway.storage.recovery import RecoveryStore
 

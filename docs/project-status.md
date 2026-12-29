@@ -15,6 +15,13 @@ read and cancelling it are separate opt-ins. The owner checks both devices
 and their fingerprints. No shell, model call, dispatcher history sync or
 third-party forwarding is available in this mode.
 
+[Optional delivery](setup/offline-delivery.md) lets the PC owner select one
+terminal outcome for the dispatcher over WSS. The receiving listener must
+also use TLS, including behind a reverse proxy. The dispatcher confirms
+storage before the PC marks a delivery complete. The dynamic mesh branch
+requires a [consistent backup before migrating to schema 17](setup/standby.md),
+even when delivery is disabled.
+
 [LAN discovery](setup/mesh-lan.md) allows a configured fallback hop to
 change its address on selected local IPv4 interfaces. Each side must
 approve the path and pin its neighbor's certificate. A separate pair key
@@ -35,8 +42,9 @@ The published 0.3.0 packages and the owner's installation are unchanged.
 | Can I decide on another device? | [Send a task link or explicitly transfer one approval](setup/webview.md#open-one-task-on-another-device) |
 | What survives a dispatcher crash? | [Local standby, recovery and rollback](setup/standby.md) on one native Linux or Windows host |
 
-Back up the existing database before the first normal start. This branch
-upgrades schema 12 from 0.3.0 to **16**, even with the new options disabled.
+Back up the existing database before the first normal start. The earlier
+reliability branch upgrades schema 12 from 0.3.0 to **16**. Dynamic mesh
+adds one further migration for offline reports.
 An observed PC answer may complete the history of an interrupted turn.
 An unknown outcome requires checking the original computer. Neither a route
 change nor a standby promotion authorizes another execution.

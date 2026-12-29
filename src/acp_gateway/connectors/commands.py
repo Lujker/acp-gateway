@@ -227,6 +227,12 @@ def run(config, args):
                     offline = OfflineWorker(config, launch, credential, maintenance)
                     maintenance.services.append(offline)
                     background.append(asyncio.create_task(offline.watch()))
+                if config.settings.connector.publish_offline_results:
+                    from acp_gateway.connectors.offline_upload import OfflinePublisher
+
+                    publisher = OfflinePublisher(config, launch, credential, maintenance)
+                    maintenance.services.append(publisher)
+                    options["offline_publisher"] = publisher
                 if config.settings.connector.result_recovery:
                     from acp_gateway.connectors.receipts import ReceiptJournal
 

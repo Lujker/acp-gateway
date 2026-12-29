@@ -162,3 +162,45 @@ def test_scoped_report_share_guides_use_explicit_links_and_safe_defaults(suffix)
         assert term in guide
     for target in re.findall(r"\]\(([^)]+)\)", guide):
         assert (guide_path.parent / target).is_file()
+
+
+@pytest.mark.parametrize("suffix", ["", ".ru"])
+def test_offline_delivery_examples_match_the_wire_and_both_cli_roles(suffix):
+    from acp_gateway.connectors.protocol import OfflineSummary
+    from acp_gateway.storage.db import _migrations
+
+    file = ROOT / "docs" / "setup" / f"offline-delivery{suffix}.md"
+    guide = file.read_text(encoding="utf-8")
+    dispatcher, pc = [
+        Settings.model_validate(yaml.safe_load(example)).connector
+        for example in re.findall(r"`{3}yaml\n(.*?)`{3}", guide, re.S)
+    ]
+    assert dispatcher.enabled and dispatcher.tls_cert and dispatcher.tls_key
+    assert dispatcher.accept_offline_results and not dispatcher.publish_offline_results
+    assert pc.publish_offline_results and not pc.accept_offline_results
+    version = _migrations()[-1][0]
+    assert ("схемы " if suffix else "schema ") + str(version) in guide
+    commands = re.findall(r"^acpgw (.+)$", guide, re.M)
+    en = (file.parent / "offline-delivery.md").read_text(encoding="utf-8")
+    assert commands == re.findall(r"^acpgw (.+)$", en, re.M)
+    parser = _build_parser()
+    args = [parser.parse_args(shlex.split(line)) for line in commands]
+    assert [a.offline_action for a in args if a.command == "offline"] == [
+        "results",
+        "publish",
+        "delivery",
+        "stop-delivery",
+    ]
+    assert args[1].ttl == 900 and args[1].task_id == "TASK_ID"
+    selected, all_reports = [a for a in args if a.command == "computers"]
+    assert selected.computer_command == all_reports.computer_command == "reports"
+    assert selected.computer_id == all_reports.computer_id == "home"
+    assert selected.task_id == "TASK_ID" and all_reports.task_id is None
+    (sample,) = re.findall(r"`{3}json\n(.*?)`{3}", guide, re.S)
+    (entry,) = json.loads(sample)
+    assert entry.pop("computer") == "home" and entry.pop("received_at") >= entry["updated_at"]
+    assert OfflineSummary.model_validate(entry).result.failed == 1
+    for term in ("expired_unconfirmed", "stopped_unconfirmed", "conflict", "512", "8192", "WSS"):
+        assert term in guide
+    for target in re.findall(r"\]\(([^)]+)\)", guide):
+        assert (file.parent / target).is_file()

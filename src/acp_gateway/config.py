@@ -102,6 +102,8 @@ class ConnectorSettings(_Section):
     mesh: MeshSettings | None = None
     result_recovery: bool = False
     offline_worker: bool = Field(default=False, strict=True)
+    publish_offline_results: bool = Field(default=False, strict=True)
+    accept_offline_results: bool = Field(default=False, strict=True)
     enabled: bool = False
     remote_profiles: bool = False
     profile_operation: str | None = None
@@ -130,6 +132,10 @@ class ConnectorSettings(_Section):
             self.public_url = public_endpoint(self.public_url, self.connect_path)
         if bool(self.tls_cert) != bool(self.tls_key):
             raise ValueError("provide both connector.tls_cert and connector.tls_key")
+        if self.enabled and self.accept_offline_results and self.tls_cert is None:
+            raise ValueError(
+                "offline delivery needs connector.tls_cert and connector.tls_key on ingress"
+            )
         return self
 
 
@@ -633,6 +639,8 @@ class Settings(BaseSettings):
                 or self.connector.remote_profiles
                 or self.connector.result_recovery
                 or self.connector.offline_worker
+                or self.connector.publish_offline_results
+                or self.connector.accept_offline_results
                 or self.connector.enabled
             )
         ):

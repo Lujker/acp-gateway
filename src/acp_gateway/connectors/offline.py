@@ -135,6 +135,7 @@ def _confirm(cfg, row, stopping):
         or (stopping is not None and stopping.is_set())
     ):
         raise ValueError("offline enrollment or local policy changed")
+    return current
 
 
 def _run(cfg, db, directory, row, t, stopping=None, *, verify=None):

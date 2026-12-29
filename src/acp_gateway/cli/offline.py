@@ -23,11 +23,16 @@ def add_commands(commands):
         ("show", "read an existing task without running it"),
         ("list", "list this enrollment's retained tasks"),
         ("results", "read retained outcomes without running tasks or sending anything"),
+        ("publish", "queue one terminal summary for delivery to the paired dispatcher"),
+        ("delivery", "show delivery state without reading or sending results"),
+        ("stop-delivery", "stop further attempts. A copy already admitted may still arrive."),
         ("disable", "revoke the grant and cancel unstarted tasks on this PC"),
     ):
         opt = sub.add_parser(name, help=description, description=description)
-        if name in {"run", "show", "cancel", "queue"}:
+        if name in {"run", "show", "cancel", "queue", "publish", "delivery", "stop-delivery"}:
             opt.add_argument("task_id", help="ID printed by offline prepare")
+        if name == "publish":
+            opt.add_argument("--ttl", type=int, help="lifetime in seconds, 1-86400 (default 900)")
         if name in {"enable", "prepare"}:
             info = "default 3600, maximum 86400" if name == "enable" else "default and maximum 900"
             opt.add_argument("--ttl", type=int, help=f"lifetime in seconds ({info})")
@@ -149,6 +154,20 @@ def run(cfg, args):
     command = args.offline_action
     if command in {"share", "remote"}:
         return _contact(cfg, args)
+    if command in {"publish", "delivery", "stop-delivery"}:
+        from acp_gateway.connectors.offline_publication import delivery
+
+        result = delivery(cfg, command, args.task_id, ttl=getattr(args, "ttl", None))
+        if args.json:
+            print_line(json.dumps(result, sort_keys=True))
+        else:
+            state = result["delivery"]
+            print_line(f"{result['task_id']}  {result['computer']}  delivery  {state}")
+            if state in {"queued", "unconfirmed"}:
+                print_line(f"Sending permitted until {_stamp(result['until'])}")
+            if state.endswith("unconfirmed"):
+                print_line("A copy may already have reached the dispatcher.")
+        return 0
     result = execute(
         cfg, command, task_id=getattr(args, "task_id", None), ttl=getattr(args, "ttl", None)
     )

@@ -242,6 +242,7 @@ class GatewayCore:
                 now - self._job_retention, limit=self._retention.batch_size
             )
             self.store.recovery.expire()
+            self.store.offline_reports.expire(limit=self._retention.batch_size)
             approvals = 0
             if self._retention.approval_audit_days is not None:
                 approvals = self.store.prune_approval_audit(

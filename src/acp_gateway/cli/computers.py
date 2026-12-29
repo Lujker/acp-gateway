@@ -9,6 +9,12 @@ from acp_gateway.storage.db import Store
 def run_computers(cfg, args) -> int:
     store = None
     try:
+        if args.computer_command == "reports":
+            from acp_gateway.storage.offline_reports import read_reports
+
+            rows = read_reports(cfg.settings.resolved_data_dir(), args.computer_id, args.task_id)
+            print(json.dumps(rows, ensure_ascii=True, indent=2))
+            return 0
         store = Store.open_in(cfg.settings.resolved_data_dir())
         registry = store.computers
         if args.computer_command == "list":

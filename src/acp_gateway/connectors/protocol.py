@@ -81,6 +81,7 @@ class Welcome(_Frame):
     agent_discovery: Literal[1] | None = None
     stream_resume: Literal[1] | None = None
     result_recovery: Literal[1] | None = None
+    offline_results: Annotated[int, Field(ge=1, le=1, strict=True)] | None = None
     shell_operations: Literal[1] | None = None
     runtime_inventory: Literal[1] | None = None
     runtime_diagnostics: Literal[1] | None = None
@@ -523,6 +524,62 @@ class TurnTicket(_Model):
     until: Annotated[int, Field(gt=0, le=2**53 - 1)]
 
 
+ReportId = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$", min_length=32, max_length=32)]
+_ReportTime = Annotated[int, Field(gt=0, lt=253402300800)]
+_TestCount = Annotated[int, Field(ge=0, le=1_000_000_000)]
+
+
+class TestCounts(_Model):
+    passed: _TestCount
+    failed: _TestCount
+    skipped: _TestCount
+
+
+class OfflineSummary(_Model):
+    """Terminal test counts only. The connection supplies the computer identity."""
+
+    task_id: ReportId
+    action: Literal["test-report"]
+    state: Literal["succeeded", "failed", "cancelled", "expired", "unknown"]
+    created_at: _ReportTime
+    expires_at: _ReportTime
+    updated_at: _ReportTime
+    result: TestCounts | None = Field(default=None, repr=False)
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if (
+            not 1 <= self.expires_at - self.created_at <= 900
+            or self.updated_at < self.created_at
+            or (self.state == "expired" and self.updated_at < self.expires_at)
+            or (self.state == "succeeded") != (self.result is not None)
+        ):
+            raise ValueError("invalid offline outcome")
+        return self
+
+
+class OfflineReport(_Frame):
+    type: Literal["offline_report"] = "offline_report"
+    epoch: UUID
+    request: UUID
+    until: _ReportTime
+    report: OfflineSummary
+
+    @model_validator(mode="after")
+    def within_retention(self):
+        if not 1 <= self.until - self.report.updated_at <= RECEIPT_TTL:
+            raise ValueError("invalid offline report lifetime")
+        return self
+
+
+class OfflineAck(_Frame):
+    type: Literal["offline_ack"] = "offline_ack"
+    epoch: UUID
+    request: UUID
+    task_id: ReportId
+    status: Literal["stored", "retry", "expired", "conflict"]
+
+
 class ReceiptRequest(_Frame):
     type: Literal["receipt_request"] = "receipt_request"
     epoch: UUID
@@ -594,6 +651,8 @@ ControlFrame = (
     | Data
     | ReceiptRequest
     | ReceiptReply
+    | OfflineReport
+    | OfflineAck
     | Close
     | Ack
     | Resume

@@ -365,6 +365,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     computer_sub = computers.add_subparsers(dest="computer_command", required=True)
     computer_sub.add_parser("list", help="list computers without credentials")
+    reports = computer_sub.add_parser(
+        "reports", help="read short-lived offline test counts locally"
+    )
+    reports.add_argument("computer_id")
+    reports.add_argument("--task-id")
     computer_sub.add_parser("status", help="live computer and route diagnostics from owner API")
     for action in ("enroll", "rotate", "revoke"):
         cmd = computer_sub.add_parser(action, help=f"{action} a computer credential locally")

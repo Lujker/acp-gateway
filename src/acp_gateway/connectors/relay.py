@@ -7,6 +7,7 @@ import contextlib
 import inspect
 import json
 import sqlite3
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from uuid import UUID, uuid4
@@ -26,6 +27,8 @@ from acp_gateway.connectors.protocol import (
     Close,
     Data,
     MeshHealth,
+    OfflineAck,
+    OfflineReport,
     Open,
     Opened,
     Ping,
@@ -429,6 +432,8 @@ class RelayPeer:
         on_overflow=None,
         reconciler=None,
         local_receipts=None,
+        on_offline_report=None,
+        offline_uploader=None,
         parking: StreamParking | None = None,
         on_park: Callable[[list[_Link]], None] | None = None,
         pending_resume: StreamParking | None = None,
@@ -436,6 +441,9 @@ class RelayPeer:
         self.connection, self.epoch = connection, epoch
         self.aliases = frozenset(aliases)
         self.relay_only = relay_only
+        self.on_offline_report = on_offline_report
+        self.offline_uploader = offline_uploader
+        self._next_report = 0.0
         self.on_mesh_health = on_mesh_health
         self.on_overflow = on_overflow
         self.local_factory = local_factory
@@ -492,7 +500,8 @@ class RelayPeer:
             "last_stream_error": self.failures.get(alias),
         }
 
-    async def send(self, frame):
+    def enqueue(self, frame):
+        """Queue on the event loop. Caller owns the completion future."""
         if self.closed.is_set():
             raise ConnectionError("computer disconnected")
         payload = encode_frame(frame)
@@ -505,7 +514,11 @@ class RelayPeer:
         ):
             raise BufferError("relay writer queue overflow")
         done = asyncio.get_running_loop().create_future()
-        self.outbox.put_nowait((payload, size, control, done))
+        deadline = None
+        if isinstance(frame, OfflineReport):
+            utc = time.time()
+            deadline = (utc, frame.until, time.monotonic() + (frame.until - utc))
+        self.outbox.put_nowait((payload, size, control, done, deadline))
         if control:
             self.out_controls += 1
         else:
@@ -514,6 +527,10 @@ class RelayPeer:
                 link = self.streams.get(frame.stream)
                 if isinstance(link, RelayTransport):
                     link._queued(frame.message)
+        return done
+
+    async def send(self, frame):
+        done = self.enqueue(frame)
         try:
             await done
         finally:
@@ -523,8 +540,21 @@ class RelayPeer:
 
     async def _write(self):
         while True:
-            payload, size, control, done = await self.outbox.get()
+            payload, size, control, done, deadline = await self.outbox.get()
             try:
+                # A preceding write may have consumed the entire send window.
+                # Drop just this report. Other traffic must continue normally.
+                if deadline is not None:
+                    submitted, until, limit = deadline
+                    if (
+                        done.cancelled()
+                        or self.closed.is_set()
+                        or not submitted <= time.time() < until
+                        or time.monotonic() >= limit
+                    ):
+                        if not done.done():
+                            done.set_exception(TimeoutError("offline send window closed"))
+                        continue
                 async with asyncio.timeout(5):
                     await self.connection.send(payload)
             except BaseException:
@@ -583,7 +613,7 @@ class RelayPeer:
         if parked:
             self.on_park(parked)
         while not self.outbox.empty():
-            _, _, _, done = self.outbox.get_nowait()
+            _, _, _, done, _ = self.outbox.get_nowait()
             if not done.done():
                 done.set_exception(ConnectionError("computer disconnected"))
 
@@ -625,6 +655,9 @@ class RelayPeer:
         writer = asyncio.create_task(self._write())
         reader = asyncio.create_task(self._read())
         self.ready.set()
+        if self.offline_uploader is not None:
+            upload = asyncio.create_task(self.offline_uploader.run(self))
+            self.tasks.add(upload)
         if self.reconciler:
             task = asyncio.create_task(self.reconciler.run(self))
             self.tasks.add(task)
@@ -660,6 +693,29 @@ class RelayPeer:
                 continue
             if self.relay_only and not isinstance(frame, (Ping, Pong)):
                 raise ProtocolError("relay accepts heartbeat frames only")
+            if isinstance(frame, (OfflineReport, OfflineAck)):
+                if frame.epoch != self.epoch or self.closed.is_set():
+                    raise ProtocolError("invalid offline delivery epoch")
+                if isinstance(frame, OfflineReport) and self.on_offline_report is not None:
+                    t = time.monotonic()
+                    if t >= self._next_report:
+                        self._next_report = t + 0.25
+                        status = self.on_offline_report(frame)
+                    else:
+                        status = "retry"
+                    await self.send(
+                        OfflineAck(
+                            epoch=self.epoch,
+                            request=frame.request,
+                            task_id=frame.report.task_id,
+                            status=status,
+                        )
+                    )
+                elif isinstance(frame, OfflineAck) and self.offline_uploader is not None:
+                    self.offline_uploader.receive(frame)
+                else:
+                    raise ProtocolError("unnegotiated offline delivery or invalid direction")
+                continue
             if isinstance(frame, (ReceiptRequest, ReceiptReply)):
                 if frame.epoch != self.epoch:
                     raise ProtocolError("invalid result receipt epoch")

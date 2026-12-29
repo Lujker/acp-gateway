@@ -112,6 +112,9 @@ def configured_app(config: AppConfig, *, takeover: Ticket | None = None):
                 connect_path=config.settings.connector.connect_path,
                 pairing=pairing,
                 result_store=store.recovery if config.settings.connector.result_recovery else None,
+                offline_reports=store.offline_reports
+                if config.settings.connector.accept_offline_results
+                else None,
                 max_answer_chars=config.settings.policy.max_response_length,
             )
             if config.settings.connector.enabled

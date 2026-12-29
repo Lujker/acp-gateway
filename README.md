@@ -129,7 +129,7 @@ For a lost network path, see [relay diagnostics](docs/setup/mesh.md#mesh-diagnos
 For a dispatcher process crash on a working host, see
 [local standby and backup requirements](docs/setup/standby.md).
 These features are under review. The first normal start upgrades the database
-to schema 16, including when standby is off.
+to schema 17, including when standby is off.
 
 On the dynamic mesh development branch, a paired PC can
 [save a test summary without the dispatcher](docs/setup/offline.md).
@@ -138,6 +138,8 @@ A second option [finds an approved relay after its IP changes](docs/setup/mesh-l
 on the same LAN. If the dispatcher itself goes down, you can
 [share one prepared report with your other PC](docs/setup/offline-share.md)
 during a timed session. Only read access is granted by default.
+You can also [select one outcome for delivery](docs/setup/offline-delivery.md)
+when the secure connection returns.
 
 ## Versions and support
 

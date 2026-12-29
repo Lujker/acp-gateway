@@ -1032,9 +1032,7 @@ async def test_quality_falls_through_when_faster_route_becomes_unreachable(fleet
             assert not f.agents
 
 
-async def test_two_discovered_hops_and_address_change_preserve_one_agent_call(
-    fleet, tmp_path, monkeypatch
-):
+def discovered_chain(fleet, tmp_path, monkeypatch):
     """Use the existing synthetic WSS fleet. Never send multicast on the host."""
     import ipaddress
     import socket
@@ -1090,6 +1088,14 @@ async def test_two_discovered_hops_and_address_change_preserve_one_agent_call(
         )
 
     meshes = {node: MeshNetwork(config(node), stores[node], node, f.url) for node in LONG}
+    return meshes, hosts, queries, listeners
+
+
+async def test_two_discovered_hops_and_address_change_preserve_one_agent_call(
+    fleet, tmp_path, monkeypatch
+):
+    f = fleet
+    meshes, hosts, queries, listeners = discovered_chain(f, tmp_path, monkeypatch)
     async with AsyncExitStack() as stack:
         for node in reversed(LONG):
             await stack.enter_async_context(f.running(node, meshes[node]))
@@ -1120,4 +1126,103 @@ async def test_two_discovered_hops_and_address_change_preserve_one_agent_call(
         assert f.agents == [agent] and agent.received == [command]
         assert f.row()["parked_streams"] == 0 and f.row()["active_streams"] == 1
         await stream.close()
+    assert all(s.fileno() < 0 for s in listeners)
+
+
+async def test_selected_result_crosses_two_discovered_hops_and_survives_lost_ack(
+    fleet, tmp_path, monkeypatch
+):
+    """Reuse the synthetic LAN and dispatcher. No traffic on physical interfaces."""
+    import json
+
+    from acp_gateway.config import load_config
+    from acp_gateway.connectors import offline, offline_upload
+    from acp_gateway.connectors.launch import ConnectorLaunch
+    from acp_gateway.connectors.maintenance import ConnectorMaintenance
+    from acp_gateway.connectors.offline_publication import delivery
+    from acp_gateway.connectors.protocol import OfflineAck
+    from acp_gateway.connectors.relay import RelayPeer
+    from fakes.offline import SAMPLE, enrolled, report
+
+    f = fleet
+    meshes, hosts, queries, listeners = discovered_chain(f, tmp_path, monkeypatch)
+    f.dispatcher.offline_reports = f.store.offline_reports
+    origin = tmp_path / "origin"
+    origin.mkdir(mode=0o700)
+    cfg = enrolled(origin, computer="work")
+    (origin / "computer.key").write_text(f.credentials["work"], encoding="ascii")
+    path = origin / "setup.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["connection"].update(dispatcher_url=f.url, tls_fingerprint=fingerprint(f.cert))
+    path.write_text(json.dumps(data), encoding="utf-8")
+    settings = json.loads(cfg.config_path.read_text(encoding="utf-8"))
+    settings["connector"] = {"publish_offline_results": True}
+    cfg.config_path.write_text(json.dumps(settings), encoding="utf-8")
+    cfg = load_config(cfg.config_path)
+    launch = ConnectorLaunch.from_saved(cfg)
+    assert launch.dispatcher_url == f.url
+    clock = [offline.now()]
+    monkeypatch.setattr(offline, "now", lambda: clock[0])
+    offline.execute(cfg, "enable")
+    report(origin)
+    key = offline.execute(cfg, "prepare")["task_id"]
+    assert offline.execute(cfg, "run", task_id=key)["result"] == SAMPLE
+    delivery(cfg, "publish", key)
+    monkeypatch.setattr(offline, "read_report", lambda *_: pytest.fail("re-read"))
+    publisher = offline_upload.OfflinePublisher(
+        cfg, launch, f.credentials["work"], ConnectorMaintenance([], {})
+    )
+
+    replies = []
+    sent = RelayPeer.send
+
+    async def cut_after_first_commit(self, frame):
+        if isinstance(frame, OfflineAck):
+            assert f.row()["route"]["via"] == ["entry", "exit"]
+            assert frame.status == "stored" and frame.task_id == key
+            replies.append(frame)
+            if len(replies) == 1:
+                assert f.store.offline_reports.recent("work")[0]["result"] == SAMPLE
+                hosts["entry"] = "127.0.0.4"
+                clock[0] += 20
+                self.connection.transport.abort()
+                return
+        await sent(self, frame)
+
+    monkeypatch.setattr(RelayPeer, "send", cut_after_first_commit)
+    received = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    record = offline_upload.acknowledge
+
+    def mark(*args):
+        ok = record(*args)
+        if ok:
+            loop.call_soon_threadsafe(received.set)
+        return ok
+
+    monkeypatch.setattr(offline_upload, "acknowledge", mark)
+
+    async with AsyncExitStack() as stack:
+        for node in ("exit", "entry"):
+            await stack.enter_async_context(f.running(node, meshes[node]))
+        f.state.block = True
+        task = asyncio.create_task(
+            f.start("work", meshes["work"], hello=launch.hello(cfg), offline_publisher=publisher)
+        )
+        try:
+            await eventually(lambda: task.done() or received.is_set(), 35)
+            if task.done():
+                await task
+            assert len(replies) == 2 and replies[0].epoch != replies[1].epoch
+            assert replies[0].request != replies[1].request
+            assert ("entry", "127.0.0.1") in queries and ("entry", "127.0.0.4") in queries
+            assert queries.count(("exit", hosts["exit"])) >= 2
+            assert delivery(cfg, "delivery", key)["delivery"] == "delivered"
+            assert len(f.store.offline_reports.recent("work")) == 1
+            assert not f.store.offline_reports.recent("entry")
+            assert not f.store.offline_reports.recent("exit")
+            assert not f.agents
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
     assert all(s.fileno() < 0 for s in listeners)

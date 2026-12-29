@@ -145,3 +145,6 @@ during a partition. This prototype does not sync grants or history with
 the dispatcher. Results are [retained locally for up to 24 hours](offline.md).
 The two profiles were tested on loopback. Router and radio acceptance
 remain open.
+
+The original PC can separately [send one outcome to the dispatcher](offline-delivery.md).
+A peer in this session cannot request that transfer.
