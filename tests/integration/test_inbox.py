@@ -230,3 +230,34 @@ async def test_m_key_scoped_map_and_declined_grant(terminal, monkeypatch, capsys
     assert await t.run("inbox", "-i", "--device-file", t.file, "--lang", "ru") == 0
     assert ("GET", "/api/v1/nodes") not in t.calls
     assert "права" in capsys.readouterr().out.lower()
+
+
+async def test_timeline_works_with_status_only_and_does_not_read_output(
+    terminal, monkeypatch, capsys
+):
+    t = terminal
+    assert await t.run("inbox", "--timeline") == 1
+    assert "job" in capsys.readouterr().err.lower()
+    assert await t.run("devices", "issue", "Reader", "--out", t.file, "--json") == 0
+    capsys.readouterr()
+    assert await t.run("inbox", "job_1", "--timeline", "--device-file", t.file, "--json") == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [event["kind"] for event in data["events"]] == [
+        "accepted",
+        "turn_completed",
+        "result_saved",
+    ]
+    assert "Saved answer" not in repr(data)
+    assert await t.run("inbox", "job_2", "--timeline", "--device-file", t.file) == 1
+    assert "404" in capsys.readouterr().err
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    answers = iter(["t 1", "", "q"])
+    monkeypatch.setattr("builtins.input", lambda label: next(answers))
+    assert (
+        await t.run("inbox", "-i", "--device-file", t.file, "--computer", "home", "--lang", "ru")
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "История задания" in out and "Ответ сохранён" in out
+    assert all(not path.endswith("/result") for _, path in t.calls)

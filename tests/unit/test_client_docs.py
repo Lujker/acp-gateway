@@ -26,7 +26,15 @@ def test_exported_openapi_matches_the_local_read_only_contract(monkeypatch):
     assert spec == json.loads(client_schema.SCHEMA.read_text(encoding="utf-8"))
     assert set(spec["paths"]) == {
         "/api/v1/" + route
-        for route in ("me", "nodes", "events", "tasks", "tasks/{job_id}", "tasks/{job_id}/result")
+        for route in (
+            "me",
+            "nodes",
+            "events",
+            "tasks",
+            "tasks/{job_id}",
+            "tasks/{job_id}/result",
+            "tasks/{job_id}/timeline",
+        )
     }
     assert set(spec["components"]["securitySchemes"]) == {"DeviceBearer"}
     assert "token" not in spec["components"]["schemas"]["DeviceInfo"]["properties"]

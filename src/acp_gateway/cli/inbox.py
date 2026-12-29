@@ -133,9 +133,9 @@ def _devices(owner, gateway, args, view):
 @contextmanager
 def _temporary_reader(owner, url, args):
     permissions = []
-    if args.job_id or args.interactive:
+    if (args.job_id and not args.timeline) or args.interactive:
         permissions.append("results")
-    if args.nodes or args.interactive:
+    if args.nodes or args.interactive or args.timeline:
         permissions.append("nodes")
     grant = {
         "name": "acpgw inbox",
@@ -153,6 +153,8 @@ def _temporary_reader(owner, url, args):
 
 
 def _validate(args):
+    if args.timeline and not args.job_id:
+        raise ValueError("--timeline requires a job ID")
     if args.watch and (args.interactive or args.nodes or args.job_id or args.before is not None):
         raise ValueError("watch follows the first page of the task list only")
     if args.job_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", args.job_id):
@@ -169,10 +171,15 @@ def _validate(args):
         raise ValueError("interactive inbox requires a terminal")
 
 
-def _result(client, job_id):
+def _detail(client, job_id, view, *, timeline):
     if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", job_id):
         raise ValueError("invalid task ID")
-    return _call(client, "GET", f"{_ROUTES}/tasks/{job_id}/result")
+    resource = "timeline" if timeline else "result"
+    data = _call(client, "GET", f"{_ROUTES}/tasks/{job_id}/{resource}")
+    if timeline:
+        view.timeline(data)
+    else:
+        view.result(data)
 
 
 def _watch(client, options, view):
@@ -201,7 +208,7 @@ def _inbox(client, args, view):
         view.nodes(_call(client, "GET", _ROUTES + "/nodes"))
         return
     if args.job_id:
-        view.result(_result(client, args.job_id))
+        _detail(client, args.job_id, view, timeline=args.timeline)
         return
     options = {k: getattr(args, k) for k in _FILTERS if getattr(args, k) is not None}
     if args.watch:
@@ -270,12 +277,13 @@ def _inbox(client, args, view):
             if key in {"r", "v", "a", "w"}:
                 pages[:] = [None]
                 break
-            if not re.fullmatch(r"[1-9][0-9]?", key) or int(key) > len(page["tasks"]):
+            selection = re.fullmatch(r"(t\s*)?([1-9][0-9]?)", key)
+            if not selection or int(selection[2]) > len(page["tasks"]):
                 view.notice("invalid")
                 continue
-            row = page["tasks"][int(key) - 1]
+            row = page["tasks"][int(selection[2]) - 1]
             try:
-                view.result(_result(client, row["id"]))
+                _detail(client, row["id"], view, timeline=bool(selection[1]))
             except RequestError as exc:
                 reason = {403: "denied", 404: "missing", 409: "running"}.get(exc.status)
                 if reason is None:

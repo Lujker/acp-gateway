@@ -1232,8 +1232,11 @@ class GatewayCore:
                 status = JobStatus.CANCELLED
                 return
             # aclosing: an interrupted job must close the stream, which cancels the turn.
+            options = {}
+            if isinstance(client, AgentClient):
+                options["on_link"] = partial(self.store.activity.link, job.id)
             async with contextlib.aclosing(
-                client.prompt(job.acp_session_id, text, cwd=cwd)
+                client.prompt(job.acp_session_id, text, cwd=cwd, **options)
             ) as events:
                 async for event in events:
                     if isinstance(event, ModelObserved):

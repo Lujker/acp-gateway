@@ -175,6 +175,8 @@ class _Link:
             self.sent += 1
             self.unacked.append((self.sent, message, size))
             self.unacked_bytes += size
+            if isinstance(self, RelayTransport):
+                self._queued(message)
             if peer is None:
                 return  # Parked: replayed after the computer reconnects.
             try:
@@ -194,6 +196,8 @@ class _Link:
             ):
                 return
             self.peer, self.epoch = peer, peer.epoch
+            if isinstance(self, RelayTransport):
+                self._observe("relay_resumed")
             if resumed:
                 await peer.send(Resumed(**self.route, received=self.received))
             for seq, message, _ in list(self.unacked):
@@ -222,6 +226,8 @@ class StreamParking:
             link.peer, link.parking = None, self
             if link.parked_at is None:
                 link.parked_at = loop.time()
+                if isinstance(link, RelayTransport):
+                    link._observe("relay_parked")
             self._schedule(link, link.parked_at + self.grace - loop.time())
         if links:
             get_logger(__name__).info("relay streams parked", streams=len(links))
@@ -273,6 +279,37 @@ class RelayTransport(_Link):
     def __init__(self, peer: RelayPeer, alias: str, stream: UUID):
         super().__init__(peer, alias, stream)
         self.opened = asyncio.get_running_loop().create_future()
+        self._observers: dict[str, Callable[[str, int | None], None]] = {}
+        self._active: set[str] = set()
+
+    def observe_turn(self, session_id: str, observer):
+        """Associate only the prompt on this exact stream with its dispatcher job."""
+        self._observers[session_id] = observer
+
+        def detach():
+            if self._observers.get(session_id) is observer:
+                self._observers.pop(session_id)
+                self._active.discard(session_id)
+
+        return detach
+
+    def _queued(self, message):
+        if message.get("method") != "session/prompt":
+            return
+        params = message.get("params")
+        session = params.get("sessionId") if isinstance(params, dict) else None
+        if isinstance(session, str) and session in self._observers:
+            self._active.add(session)
+            self._observe("relay_queued", session)
+            if self.peer is None:
+                self._observe("relay_parked", session)
+
+    def _observe(self, kind, session=None):
+        # A reported path is diagnostic, never evidence of execution or access.
+        route = getattr(self.peer.connection, "reported_route", None) if self.peer else None
+        hops = len(route.via) if route is not None else None
+        for key in (session,) if session is not None else self._active:
+            self._observers[key](kind, hops)
 
     async def send(self, message):
         if self.closed.is_set():
@@ -428,6 +465,10 @@ class RelayPeer:
             self.out_controls += 1
         else:
             self.out_bytes += size
+            if not self.stream_resume:
+                link = self.streams.get(frame.stream)
+                if isinstance(link, RelayTransport):
+                    link._queued(frame.message)
         try:
             await done
         finally:

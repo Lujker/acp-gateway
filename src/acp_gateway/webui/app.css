@@ -139,6 +139,30 @@ main { padding-bottom: 48px }
 .meta time { font-family: inherit }
 .meta button { padding: 0; min-height: 26px; font-size: .8rem; font-weight: 400 }
 .meta button svg { width: 15px; height: 15px }
+.timeline { margin: -1rem 0 1.3rem }
+.timeline > button { color: var(--blue); font-size: .88rem; padding: 8px 12px; min-height: 42px }
+.timeline > button::after { content: "+"; font: 1.1rem var(--mono); margin-left: .35rem }
+.timeline > button[aria-expanded=true]::after { content: "−" }
+.events { padding: .8rem 0 .4rem }
+.events ol { padding: 0; margin: 0; list-style: none }
+.events li {
+  position: relative; margin-left: .7rem; font-size: .93rem; padding: .15rem 0 1.05rem 1.5rem;
+  --dot: var(--blue); overflow-wrap: anywhere;
+}
+.events li:not(:last-child)::after {
+  content: ""; position: absolute; left: 0; top: .8rem; bottom: -.8rem;
+  border-left: 1px solid #3c516f;
+}
+.events li::before {
+  content: ""; position: absolute; top: .45rem; left: -4px; width: 9px; height: 9px;
+  box-shadow: 0 0 0 4px var(--panel); border-radius: 50%; background: var(--dot); z-index: 1;
+}
+.events .warn { --dot: var(--amber) }
+.events .bad { --dot: var(--pink) }
+.events .good { --dot: var(--mint) }
+.event-info { display: flex; flex-wrap: wrap; gap: .1rem .75rem; color: var(--soft); font-size: .78rem; margin-bottom: .12rem }
+.event-info time { font-variant-numeric: tabular-nums }
+.event-path { display: inline-block; color: var(--blue); background: var(--rise); padding: 1px 7px; border-radius: 5px; font-size: .78rem; margin-inline-start: .45rem }
 .question { background: #1b293e; padding: 18px 22px; border-radius: 16px 16px 4px 16px; margin-bottom: 24px }
 .data-label { color: var(--soft); gap: 9px; font-size: .84rem; font-weight: 600; margin-bottom: 10px }
 .data-label svg { width: 17px; height: 17px }

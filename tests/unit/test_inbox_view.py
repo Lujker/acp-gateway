@@ -191,3 +191,24 @@ def test_terminal_route_shapes_do_not_leak_or_reorder(language, monkeypatch, cap
     assert "повтор" in txt if language == "ru" else "resend" in txt
     view.nodes({"nodes": [dict(data, link=dict(link, via=["\x1b]8;;\x07"]))]})
     assert "\x1b" not in capsys.readouterr().out
+
+
+def test_timeline_localized_unknown_delivery_and_hidden_terminal_actions(capsys, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "40")
+    InboxView("ru", False).timeline(
+        {
+            "id": "job",
+            "truncated": True,
+            "events": [
+                {"source": "relay", "kind": "relay_queued", "hops": 0, "at": ROW["created_at"]},
+                {"source": "relay", "kind": "relay_resumed", "hops": 2, "at": ROW["created_at"]},
+                {"source": "future", "kind": "\x1b[2Jnew\u202e", "at": None},
+                {"source": "delivery", "kind": "delivery_unknown", "at": None},
+            ],
+        }
+    )
+    out = capsys.readouterr().out
+    assert "не подтверждена" in out and "напрямую" in out and "2" in out
+    assert "время неизвестно" in out and "не повторяйте" in out.lower()
+    assert "\x1b" not in out and "\u202e" not in out
+    assert max(map(_width, out.splitlines())) <= 40

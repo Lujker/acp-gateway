@@ -38,6 +38,31 @@ Read the saved turn by ID. The inbox never resubmits a prompt, acknowledges a
 delivery, or makes an approval decision. A waiting indicator directs you to your
 existing human approval channel.
 
+## Follow one task through a disconnect
+
+```console
+acpgw inbox 3419f52be1ab --timeline
+acpgw inbox 3419f52be1ab --timeline --json
+```
+
+In the interactive inbox, enter `t 1` for the first row. History is available
+with list access, even while the turn runs. The result remains a separate read.
+A queued prompt shows that the dispatcher accepted it for transfer. A restored
+stream shows that the link returned. Neither proves that a tool ran. An agent
+can finish its turn after a tool was declined. If delivery is unconfirmed,
+check the original task before considering a new request.
+
+The client shows the start, the most recent 64 transitions, and known final
+facts. Equal timestamps preserve recorded order. With `nodes`, a connector's
+report can add a relay count, including zero for direct. Missing counts mean
+no visible report. History never copies today's route to older jobs. Legacy
+delivery times may be unknown. Expiring an audit also removes its decision
+from history. Job retention removes all associated history.
+
+The first dispatcher start migrates the database to schema 13. Keep a consistent
+pre-upgrade backup before rollout. To roll back, restore the matching database
+and application together. Check pending deliveries before resuming the sender.
+
 ## Separate reader sessions
 
 The owner CLI normally issues a temporary reader scoped to the requested view
@@ -150,6 +175,7 @@ HTTPS listener and a scoped cookie after QR pairing.
 | `/tasks` | Newest first, at most 50 rows, plus `next_before` or null |
 | `/tasks/{job_id}` | One visible task including delivery and `needs_approval` |
 | `/tasks/{job_id}/result` | Saved prompt when retained and completed answer when available. Requires `results` |
+| `/tasks/{job_id}/timeline` | Status-only history, scoped like the list. Events have `source`, `kind`, nullable `at` and optional `hops`. Check `truncated` before assuming completeness |
 | `/nodes` | Granted computers, names, state, online agents and optional `link`. Requires `nodes` |
 | `/events` | Server-sent refresh hints for visible tasks |
 | `/openapi.json` | The runtime client schema |

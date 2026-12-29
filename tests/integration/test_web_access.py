@@ -192,7 +192,12 @@ async def test_pending_budget_cancel_and_device_expiry(web):
     devices.clock = lambda: now + 121
     await paired(web, ttl_minutes=1)
     assert (await web.phone.get("/api/v1/tasks/home/result")).status_code == 403
+    status_only = await web.phone.get("/api/v1/tasks/home/timeline")
+    assert status_only.status_code == 200 and "only a fixture" not in status_only.text
+    assert "result_saved" in status_only.text
+    assert (await web.phone.get("/api/v1/tasks/work/timeline")).status_code == 404
     devices.clock = lambda: now + 181
+    assert (await web.phone.get("/api/v1/tasks/home/timeline")).status_code == 401
     assert (await web.phone.get("/api/v1/me")).status_code == 401
 
 

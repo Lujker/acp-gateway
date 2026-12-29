@@ -122,6 +122,7 @@ class ApprovalManager:
             channels,
         )
         loop = asyncio.get_running_loop()
+        self._store.activity.requested(job_id, approval.id)
         pending = _Pending(approval, loop.create_future(), loop.time() + timeout)
         self._pending[approval.id] = pending
         if self._closed:

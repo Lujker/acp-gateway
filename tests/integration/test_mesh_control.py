@@ -533,6 +533,14 @@ async def test_webview_approval_during_second_outage_resumes_one_turn(fleet, tmp
                     lambda: f.row()["connected"] and f.row()["route"]["via"] == ["mini"], 12
                 )
                 assert (await link())["via"] == [None]
+                # Registration can precede Resumed. Interrupt the second path
+                # only after the actual prompt stream has reached that peer.
+                await eventually(
+                    lambda: any(
+                        stream.peer is f.dispatcher.active["work"].relay
+                        for stream in f.dispatcher.active["work"].relay.streams.values()
+                    )
+                )
 
                 mini.cancel()
                 await asyncio.gather(mini, return_exceptions=True)
@@ -547,6 +555,34 @@ async def test_webview_approval_during_second_outage_resumes_one_turn(fleet, tmp
                 assert (await link())["via"] == [None, None]
                 result = await phone.get(f"/api/v1/tasks/{job}/result")
                 assert result.json()["answer"] == "recovered"
+                history = await phone.get(f"/api/v1/tasks/{job}/timeline")
+                assert history.status_code == 200
+                events = history.json()["events"]
+                assert [e["kind"] for e in events] == [
+                    "accepted",
+                    "relay_queued",
+                    "approval_requested",
+                    "relay_parked",
+                    "relay_resumed",
+                    "relay_parked",
+                    "approval_approved",
+                    "relay_resumed",
+                    "turn_completed",
+                    "result_saved",
+                ]
+                assert [e["hops"] for e in events if "hops" in e] == [0, 1, 2]
+                assert all(
+                    hidden not in history.text
+                    for hidden in (
+                        "mini",
+                        "entry",
+                        "exit",
+                        "echo",
+                        "recovered",
+                        device,
+                        approval["id"],
+                    )
+                )
                 assert (await launch(c, prompt, agent="work/echo")).json() == receipt.json()
                 (audit,) = core.store.approval_audit(job)
                 assert audit.actor == "web:" + device

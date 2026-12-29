@@ -142,6 +142,12 @@ class Store:
         return ModelStateStore(self._conn)
 
     @cached_property
+    def activity(self):
+        from acp_gateway.storage.activity import ActivityStore
+
+        return ActivityStore(self._conn)
+
+    @cached_property
     def task_feed(self):
         from acp_gateway.storage.task_feed import TaskFeed
 

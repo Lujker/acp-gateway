@@ -115,6 +115,44 @@ class Tasks(BaseModel):
     next_before: str | None
 
 
+class TaskEvent(BaseModel):
+    source: Literal["dispatcher", "approval", "relay", "delivery"]
+    kind: Literal[
+        "accepted",
+        "relay_queued",
+        "relay_parked",
+        "relay_resumed",
+        "approval_requested",
+        "approval_approved",
+        "approval_rejected",
+        "approval_resolved",
+        "approval_unavailable",
+        "approval_cancelled",
+        "approval_policy_denied",
+        "approval_timed_out",
+        "turn_completed",
+        "turn_cancelled",
+        "turn_failed",
+        "turn_interrupted",
+        "result_saved",
+        "delivery_pending",
+        "delivery_sending",
+        "delivery_delivered",
+        "delivery_failed",
+        "delivery_unknown",
+    ]
+    at: datetime | None
+    hops: int | None = Field(default=None, ge=0, le=MAX_RELAYS)
+
+
+class Timeline(BaseModel):
+    id: str
+    status: JobStatus
+    delivery: Delivery | None
+    truncated: bool
+    events: list[TaskEvent] = Field(max_length=68)
+
+
 class Result(BaseModel):
     id: str
     status: JobStatus
@@ -253,6 +291,17 @@ def install_clients(owner_app, core, pairing, allowed_telegram):
             request.state.device.scope.allows
         )
         return row
+
+    @router.get(
+        "/tasks/{job_id}/timeline", response_model=Timeline, response_model_exclude_unset=True
+    )
+    async def timeline(request: Request, job_id: JobId):
+        """Bounded status history. No prompt, output, tool input or actor information."""
+        device = request.state.device
+        data = feed.timeline(device.scope, job_id, nodes="nodes" in device.permissions)
+        if data is None:
+            raise HTTPException(404, "task not found")
+        return data
 
     @router.get("/tasks/{job_id}/result", response_model=Result)
     async def result(request: Request, job_id: JobId):

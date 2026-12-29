@@ -7,6 +7,7 @@ import locale
 import os
 import shutil
 import sys
+import textwrap
 import unicodedata
 from datetime import datetime
 
@@ -14,6 +15,32 @@ from acp_gateway.cli.console import print_line
 from acp_gateway.log import redact_text, redact_value
 
 _WORDS = {
+    "accepted": ("Task accepted", "Задание принято"),
+    "relay_queued": ("Prompt queued for the PC", "Запрос ждёт отправки на ПК"),
+    "relay_parked": ("Connection lost, waiting to resume", "Связь потеряна, ждём восстановления"),
+    "relay_resumed": ("Stream restored", "Поток восстановлен"),
+    "approval_requested": ("Permission requested", "Запрошено разрешение"),
+    "approval_approved": ("Action allowed", "Действие разрешено"),
+    "approval_rejected": ("Action declined", "Действие отклонено"),
+    "approval_resolved": ("Decision recorded", "Решение сохранено"),
+    "approval_unavailable": ("No approver available", "Некому подтвердить действие"),
+    "approval_cancelled": ("Permission request cancelled", "Запрос разрешения отменён"),
+    "approval_policy_denied": ("Blocked by policy", "Запрещено политикой"),
+    "approval_timed_out": ("Decision timed out", "Время на решение истекло"),
+    "turn_completed": ("Agent finished the turn", "Агент завершил реплику"),
+    "turn_cancelled": ("Turn cancelled", "Реплика отменена"),
+    "turn_failed": ("Turn failed", "Ошибка при обработке реплики"),
+    "turn_interrupted": ("Turn interrupted, outcome unknown", "Реплика прервана, исход неизвестен"),
+    "result_saved": ("Response saved", "Ответ сохранён"),
+    "delivery_pending": ("Delivery queued", "Сообщение в очереди"),
+    "delivery_sending": ("Sending message", "Отправка сообщения"),
+    "delivery_delivered": ("Delivery confirmed", "Доставка подтверждена"),
+    "delivery_failed": ("Delivery failed", "Ошибка доставки"),
+    "delivery_unknown": ("Delivery unconfirmed", "Доставка не подтверждена"),
+    "dispatcher": ("Dispatcher", "Диспетчер"),
+    "relay": ("Link", "Связь"),
+    "approval": ("Permission", "Разрешение"),
+    "delivery": ("Delivery", "Доставка"),
     "running": ("running", "в работе"),
     "completed": ("completed", "готово"),
     "failed": ("failed", "ошибка"),
@@ -176,6 +203,48 @@ class InboxView:
             cursor = _safe(data["next_before"])
             print_line(self._t("Next page", "Далее") + f"  ·  --before {cursor}")
 
+    def timeline(self, data):
+        if self._json(data):
+            return
+        self._title(self._t("Task history", "История задания") + "  " + _safe(data["id"]))
+        width = max(28, shutil.get_terminal_size().columns)
+
+        def lines(value, indent=""):
+            for line in textwrap.wrap(
+                value, width, initial_indent=indent, subsequent_indent=indent
+            ):
+                print_line(line)
+
+        if data["truncated"]:
+            lines(self._t("Some older events are omitted.", "Часть ранних событий скрыта."))
+        for event in data["events"]:
+            at = event["at"]
+            stamp = (
+                datetime.fromisoformat(at).astimezone().strftime("%Y-%m-%d %H:%M:%S")
+                if at
+                else self._t("time unknown", "время неизвестно")
+            )
+            lines(stamp + "  ·  " + self._word(event["source"]))
+            label = self._word(event["kind"])
+            hops = event.get("hops")
+            if type(hops) is int:
+                path = (
+                    self._t("direct", "напрямую")
+                    if not hops
+                    else self._t("1 relay", "1 посредник")
+                    if hops == 1
+                    else self._t(f"{hops} relays", f"{hops} посредника")
+                )
+                label += "  ·  " + path
+            lines(label, "  ")
+        if any(e["kind"] in {"turn_interrupted", "delivery_unknown"} for e in data["events"]):
+            lines(
+                self._t(
+                    "Check the original task. Do not resend.",
+                    "Запрос не повторяйте. Сверьте итог на ПК.",
+                )
+            )
+
     def result(self, data):
         if self._json(data):
             return
@@ -320,6 +389,7 @@ class InboxView:
         if count:
             choices = "1" if count == 1 else f"1-{count}"
             actions.append(self._t(f"{choices} open", f"{choices} открыть"))
+            actions.append(self._t("t N history", "t N история"))
         if previous:
             actions.append(self._t("p back", "p назад"))
         if next_page:

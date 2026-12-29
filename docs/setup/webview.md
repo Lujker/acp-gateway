@@ -134,6 +134,15 @@ On the 0.5.0 development branch a grant with `--nodes` includes the
 last known path and when it connected or dropped. In the interactive
 terminal inbox, press `m` for the map.
 
+## Task history
+
+Open a task and expand **Task history** to see a disconnect, permission
+decisions and delivery on one timeline. A status-only session can use it
+without reading any prompts or answers. Relay counts, when granted, come
+from the connector at the time of the event. The panel loads on demand.
+The [terminal view](client-hub.md#follow-one-task-through-a-disconnect)
+shows the same facts. History never reissues or acknowledges a task.
+
 ## Client contract
 
 The owner API and local [bearer contract](../client-v1.openapi.json) stay

@@ -278,6 +278,80 @@
         "title": "Result",
         "type": "object"
       },
+      "TaskEvent": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "hops": {
+            "anyOf": [
+              {
+                "maximum": 3.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hops"
+          },
+          "kind": {
+            "enum": [
+              "accepted",
+              "relay_queued",
+              "relay_parked",
+              "relay_resumed",
+              "approval_requested",
+              "approval_approved",
+              "approval_rejected",
+              "approval_resolved",
+              "approval_unavailable",
+              "approval_cancelled",
+              "approval_policy_denied",
+              "approval_timed_out",
+              "turn_completed",
+              "turn_cancelled",
+              "turn_failed",
+              "turn_interrupted",
+              "result_saved",
+              "delivery_pending",
+              "delivery_sending",
+              "delivery_delivered",
+              "delivery_failed",
+              "delivery_unknown"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "dispatcher",
+              "approval",
+              "relay",
+              "delivery"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "kind",
+          "at"
+        ],
+        "title": "TaskEvent",
+        "type": "object"
+      },
       "TaskInfo": {
         "properties": {
           "agent": {
@@ -392,6 +466,57 @@
           "next_before"
         ],
         "title": "Tasks",
+        "type": "object"
+      },
+      "Timeline": {
+        "properties": {
+          "delivery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "waiting",
+                  "pending",
+                  "sending",
+                  "delivered",
+                  "failed",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/TaskEvent"
+            },
+            "maxItems": 68,
+            "title": "Events",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "delivery",
+          "truncated",
+          "events"
+        ],
+        "title": "Timeline",
         "type": "object"
       }
     },
@@ -1146,6 +1271,112 @@
           }
         ],
         "summary": "Result"
+      }
+    },
+    "/api/v1/tasks/{job_id}/timeline": {
+      "get": {
+        "description": "Bounded status history. No prompt, output, tool input or actor information.",
+        "operationId": "timeline_api_v1_tasks__job_id__timeline_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientError"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientError"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientError"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientError"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientError"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientError"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientError"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "DeviceBearer": []
+          }
+        ],
+        "summary": "Timeline"
       }
     }
   }

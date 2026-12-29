@@ -58,7 +58,7 @@
     copied: ["Copied", "Скопировано"], manualCopy: ["Select the text to copy it.", "Выделите текст, чтобы скопировать его."],
     copyId: ["Copy task ID", "Скопировать ID задачи"], turn: ["Task", "Задача"],
     completed: ["Completed", "Готово"], failed: ["Failed", "Ошибка"], cancelled: ["Cancelled", "Отменено"],
-    interrupted: ["Interrupted", "Прервано"], unknown: ["Unconfirmed", "Не подтверждено"],
+    interrupted: ["Interrupted", "Прервано"], unknown: ["Unconfirmed", "Нет подтверждения"],
     pending: ["Queued", "В очереди"], sending: ["Sending", "Отправляется"], waiting: ["Waiting", "Ожидает"],
     delivered: ["Delivered", "Доставлено"], delivery: ["Delivery", "Доставка"],
     needs: ["Decision needed", "Нужно решение"], inspect: ["Confirm action", "Подтверждение действия"],
@@ -110,6 +110,34 @@
     on: ["Notifications on while this page is open", "Уведомления включены, пока страница открыта"],
     off: ["Notifications off", "Уведомления выключены"], inApp: ["Notifications in this tab only", "Уведомления только на странице"],
     changed: ["Task status changed", "Статус задачи изменился"],
+    timeline: ["Task history", "История задания"],
+    earlier: ["Some earlier events are omitted", "Часть ранних событий скрыта"],
+    undated: ["Time unknown", "Время неизвестно"],
+    noTimeline: ["Could not load history", "Не удалось загрузить историю"],
+    reported: ["Path reported by the connector", "Путь по данным коннектора"],
+    relay: ["Link", "Связь"], approval: ["Permission", "Разрешение"],
+    accepted: ["Task accepted","Задание принято"],
+    relay_queued: ["Prompt queued for the PC","Запрос ждёт отправки на ПК"],
+    relay_parked: ["Connection lost, waiting to resume","Связь потеряна, ждём восстановления"],
+    relay_resumed: ["Stream restored","Поток восстановлен"],
+    approval_requested: ["Permission requested","Запрошено разрешение"],
+    approval_approved: ["Action allowed","Действие разрешено"],
+    approval_rejected: ["Action declined","Действие отклонено"],
+    approval_resolved: ["Decision recorded","Решение сохранено"],
+    approval_unavailable: ["No approver available","Некому подтвердить действие"],
+    approval_cancelled: ["Permission request cancelled","Запрос разрешения отменён"],
+    approval_policy_denied: ["Blocked by policy","Запрещено политикой"],
+    approval_timed_out: ["Decision timed out","Время на решение истекло"],
+    turn_completed: ["Agent finished the turn","Агент завершил реплику"],
+    turn_cancelled: ["Turn cancelled","Реплика отменена"],
+    turn_failed: ["Turn failed","Ошибка при обработке реплики"],
+    turn_interrupted: ["Turn interrupted, outcome unknown","Реплика прервана, исход неизвестен"],
+    result_saved: ["Response saved","Ответ сохранён"],
+    delivery_pending: ["Delivery queued","Сообщение в очереди"],
+    delivery_sending: ["Sending message","Отправка сообщения"],
+    delivery_delivered: ["Delivery confirmed","Доставка подтверждена"],
+    delivery_failed: ["Delivery failed","Ошибка доставки"],
+    delivery_unknown: ["Delivery unconfirmed","Доставка не подтверждена"],
   };
   let ru = navigator.language.toLowerCase().startsWith("ru");
   const t = key => Object.hasOwn(messages, key) ? messages[key][ru ? 1 : 0] : key;
@@ -412,7 +440,7 @@
       updateNotifications(page.tasks);
       if (!selected && !mobile.matches) selected = page.tasks[0]?.id;
       paint();
-      if (openDetail() && selected) await loadDetail(selected);
+      if (openDetail() && selected) await loadDetail(selected, force);
     } catch (err) {
       if (!me || round !== updateId) return;
       if (err.status===404 && pages.at(-1)) {
@@ -528,7 +556,7 @@
     scrollTo(0, listY);
     all(".row").find(row => row.dataset.id===selected)?.focus({preventScroll:true});
   }
-  async function loadDetail(id) {
+  async function loadDetail(id, forceTrail = false) {
     const round = ++detailId;
     try {
       const row = page?.tasks.find(task => task.id===id) || await request("/api/v1/tasks/"+id);
@@ -542,7 +570,12 @@
         }) : null
       ]);
       if (!me || id!==selected || round!==detailId) return;
-      detail = {row, result}; controls = rights; drawDetail();
+      const trail = detail?.row.id === id ? detail.trail : null;
+      detail = {row, result, trail}; controls = rights; drawDetail();
+      const active = row.status === "running" || ["pending","sending","waiting"].includes(row.delivery);
+      if (trail?.open && !trail.loading && (forceTrail || (!trail.error &&
+          (trail.key !== trailKey(row) || (active && Date.now() >= trail.next)))))
+        loadTimeline(trail, row);
     } catch (err) {
       if (round !== detailId || !me) return;
       if (err.status===404) {
@@ -563,6 +596,83 @@
     section.append(label,el("pre","prose",value));
     return section;
   }
+  const trailKey = row => [row.status, row.delivery, row.needs_approval].join("/");
+  async function loadTimeline(trail, row) {
+    trail.loading = true;
+    trail.error = false;
+    trail.key = trailKey(row);
+    drawDetail();
+    try {
+      const data = await request("/api/v1/tasks/"+row.id+"/timeline");
+      if (detail?.trail !== trail || row.id !== selected || !me) return;
+      if (data.id !== row.id || !Array.isArray(data.events)) throw new Failure(404);
+      trail.data = data;
+      trail.next = Date.now()+inventoryInterval;
+    } catch (err) {
+      if (detail?.trail !== trail || row.id !== selected || !me) return;
+      trail.error = true;
+      trail.data = null;
+      if (err.status === 429) problem(err);
+    } finally {
+      trail.loading = false;
+      if (detail?.trail === trail && row.id === selected && me) drawDetail();
+    }
+  }
+  function timeline(row) {
+    const trail = detail.trail ||= {open:false};
+    const section = el("section","timeline");
+    const toggle = button("timeline","clock",() => {
+      if (detail?.trail !== trail) return;
+      trail.open = !trail.open;
+      if (trail.open && !trail.loading && (!trail.data || trail.key !== trailKey(row) ||
+          Date.now() >= trail.next)) loadTimeline(trail, row);
+      else drawDetail();
+    });
+    toggle.setAttribute("aria-expanded", String(trail.open));
+    toggle.setAttribute("aria-controls","task-events");
+    const area = el("div","events");
+    area.id = "task-events";
+    area.hidden = !trail.open;
+    area.setAttribute("aria-busy", String(!!trail.loading));
+    section.append(toggle,area);
+    if (!trail.open) return section;
+    if (trail.error) {
+      area.append(el("p","hint",t("noTimeline")),button("retry",null,() => loadTimeline(trail,row),"border"));
+      return section;
+    }
+    if (!trail.data) {
+      area.append(el("p","hint",t("loading")));
+      return section;
+    }
+    const list = el("ol");
+    if (trail.data.truncated) area.append(el("p","hint",t("earlier")));
+    for (const event of trail.data.events) {
+      const item = el("li");
+      const warning = ["delivery_unknown","turn_interrupted","relay_parked","approval_unavailable",
+        "approval_timed_out","approval_rejected","approval_policy_denied"].includes(event.kind);
+      const failed = ["turn_failed","delivery_failed"].includes(event.kind);
+      const good = ["delivery_delivered","relay_resumed","result_saved"].includes(event.kind);
+      item.className = failed ? "bad" : warning ? "warn" : good ? "good" : "";
+      const when = el("time","",event.at ? new Date(event.at).toLocaleString(ru ? "ru-RU" : "en-GB",{
+        day:"2-digit", month:"short", hour:"2-digit", minute:"2-digit", second:"2-digit"
+      }) : t("undated"));
+      if (event.at) { when.dateTime = event.at; when.title = date(event.at); }
+      const info = el("div","event-info");
+      info.append(when,el("span","",t(event.source)));
+      item.append(info,el("span","",t(event.kind)));
+      if (Number.isInteger(event.hops)) {
+        const path = event.hops === 0 ? t("direct") : ru
+          ? event.hops + (event.hops === 1 ? " посредник" : " посредника")
+          : event.hops + (event.hops === 1 ? " relay" : " relays");
+        const badge = el("span","event-path",path);
+        badge.title = t("reported");
+        item.append(badge);
+      }
+      list.append(item);
+    }
+    area.append(list);
+    return section;
+  }
   function drawDetail() {
     const area = $("turn");
     if (!selected) { area.replaceChildren(empty("inbox","choose","chooseHint")); return; }
@@ -575,7 +685,7 @@
     id.title = t("copyId");
     meta.append(el("span","source",source(row.channel)),stamp(row.created_at),id);
     if (row.delivery) meta.append(el("span",row.delivery,t("delivery")+" · "+t(row.delivery)));
-    const items = [head,meta];
+    const items = [head,meta,timeline(row)];
     if (result?.prompt) items.push(block("question","prompt",result.prompt,"enter"));
     if (result?.answer) items.push(block("answer","answer",result.answer,"reply"));
     else {

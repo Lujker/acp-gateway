@@ -6,6 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from acp_gateway.log import redact_text
+from acp_gateway.storage.activity import history
 from acp_gateway.storage.records import Conversation, JobStatus
 
 # Start at the newest jobs, including when several turns share the same timestamp.
@@ -179,6 +180,18 @@ class TaskFeed:
             _METADATA + "WHERE j.id=? AND " + condition, [job_id, *values]
         ).fetchone()
         return dict(row) if row else None
+
+    def timeline(self, scope: TaskScope, job_id: str, *, nodes: bool = False) -> dict | None:
+        condition, values = scope.where()
+        job = self._conn.execute(
+            _COLUMNS
+            + ", j.answer <> '' AS has_result, j.activity_truncated"
+            + _PAGE_FROM
+            + "WHERE j.id=? AND "
+            + condition,
+            [job_id, *values],
+        ).fetchone()
+        return history(self._conn, dict(job), nodes=nodes) if job else None
 
     def result(self, scope: TaskScope, job_id: str) -> dict | None:
         condition, values = scope.where()

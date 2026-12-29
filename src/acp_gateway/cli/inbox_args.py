@@ -10,6 +10,7 @@ def add_commands(commands):
         "inbox", help="browse tasks, saved answers and computers across channels"
     )
     inbox.add_argument("job_id", nargs="?", help="read a saved turn by ID")
+    inbox.add_argument("--timeline", action="store_true", help="show status history for a job ID")
     inbox.add_argument("--device-file", type=Path, help="use only this delegated credential")
     inbox.add_argument("--channel", choices=CHANNELS)
     inbox.add_argument("--computer", help="filter by computer ID or configured domain")

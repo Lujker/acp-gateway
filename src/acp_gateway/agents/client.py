@@ -822,7 +822,12 @@ class AgentClient:
     # ------------------------------------------------------------------- turns
 
     async def prompt(
-        self, session_id: str, text: str, *, cwd: str | None = None
+        self,
+        session_id: str,
+        text: str,
+        *,
+        cwd: str | None = None,
+        on_link: Callable[[str, int | None], None] | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """Run one turn; yields events and always ends with :class:`TurnFinished`.
 
@@ -886,6 +891,8 @@ class AgentClient:
         queue = TurnBuffer()
         self._turns[session_id] = queue
         transport = self._transport
+        observe = getattr(transport, "observe_turn", None)
+        detach = observe(session_id, on_link) if observe and on_link else None
         request = asyncio.ensure_future(
             self._conn.prompt(
                 session_id=session_id, prompt=[TextContentBlock(type="text", text=text)]
@@ -925,6 +932,8 @@ class AgentClient:
                 else None,
             )
         finally:
+            if detach:
+                detach()
             try:
                 if not finished and self.profile.kind in {"codex", "claude_code"}:
                     # Closing our owned child is not an assertion of exact-turn cancellation.

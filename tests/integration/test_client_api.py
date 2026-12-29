@@ -573,3 +573,32 @@ async def test_routes_hide_non_visible_relays_epochs_and_disabled_scopes(api):
     home["route"] = None
     legacy = (await client.get(ROOT + "/nodes", headers=limited)).json()["nodes"][0]
     assert legacy["link"]["via"] is None and legacy["link"]["unavailable"] is None
+
+
+async def test_timeline_uses_metadata_grant_and_hides_routes_and_private_data(api):
+    client, _, core = api
+    _, headers = await grant(client, channels=["cli", "telegram"], computer="home")
+    for job in ("aaa", "bbb"):
+        response = await client.get(f"{ROOT}/tasks/{job}/timeline", headers=headers)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert [e["kind"] for e in response.json()["events"]] == [
+            "accepted",
+            "turn_completed",
+            "result_saved",
+        ]
+        assert not any(
+            word in response.text for word in ("Private", "hidden", "native-", "hops", "answer")
+        )
+    for job in ("ccc", "ddd", "eee", "fff", "missing"):
+        response = await client.get(f"{ROOT}/tasks/{job}/timeline", headers=headers)
+        assert response.status_code == 404 and response.json() == {"detail": "task not found"}
+    core.store.activity.link("fff", "relay_queued", 2)
+    url = f"{ROOT}/tasks/fff/timeline"
+    _, basic = await grant(client, computer="work")
+    device, nodes = await grant(client, computer="work", permissions=["nodes"])
+    assert "hops" not in (await client.get(url, headers=basic)).text
+    response = await client.get(url, headers=nodes)
+    assert response.json()["events"][-1]["hops"] == 2
+    assert (await client.delete("/client-sessions/" + device["id"])).status_code == 204
+    assert (await client.get(url, headers=nodes)).status_code == 401
+    assert core.store.job("fff").status == JobStatus.RUNNING
