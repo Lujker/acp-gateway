@@ -1,6 +1,7 @@
 """Credential lifecycle and atomic owner administration."""
 
 import json
+import os
 import sqlite3
 from importlib import resources
 
@@ -22,7 +23,13 @@ def test_lifecycle_and_identity_binding(store, tmp_path):
     first, second = tmp_path / "first.key", tmp_path / "second.key"
     registry.issue("work", first, display_name="Work laptop")
     token = first.read_text().strip()
-    assert first.stat().st_mode & 0o077 == 0
+    if os.name == "nt":
+        from acp_gateway.windows_acl import check_private_paths
+
+        check_private_paths([first], directories=[tmp_path], purpose="Computer credential export")
+    else:
+        assert first.stat().st_uid == os.getuid()
+        assert first.stat().st_mode & 0o077 == 0
     assert registry.authenticate("work", token)
     assert not registry.authenticate("other", token)
     assert not registry.authenticate("work", "incorrect")
