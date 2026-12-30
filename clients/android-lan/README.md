@@ -90,11 +90,11 @@ gradle :writeDesktopClasspath
 python check_ui.py --robolectric-dir SDK_JAR_DIR
 ```
 
-The UI check runs two scenarios in separate temporary profiles. It opens
+The UI check runs three scenarios in separate temporary profiles. It opens
 the real [read stages](../../docs/setup/android-lan.md#where-did-the-read-stop)
 after a manual read and checks that confirmed actions, process restarts and
 permission loss do not expose old measurements. Pass
-`--scenario recovery` or `--scenario access` to select one.
+`--scenario recovery`, `--scenario access` or `--scenario move` to select one.
 
 - **Recovery** runs two JVM processes. The first goes through the picker
   and confirmation UI, then loses the response to an accepted action.
@@ -109,9 +109,19 @@ permission loss do not expose old measurements. Pass
   and checks refusal and approval on the PC. Finally the phone loses LAN
   permission with a dialog open. Expect three IDs, one cancellation, one
   approved read and one unchanged task.
+- **Move** keeps one activity, one grant and the PC's listener running.
+  The phone changes address before a confirmed action can send anything.
+  The second change comes after the PC commits the result, before the
+  phone accepts the reply. Each time, the PC loses its interface and
+  regains it at a different address. The phone must wait for its own
+  network update, then for a tap. Expect four discovery sockets, four
+  TLS connections across three address pairs, one source read and one
+  dispatcher record after a lost receipt. The verified request order is
+  `SHOW → SHOW → RUN → SHOW`.
 
-UDP and TLS use loopback only. Wi-Fi events, the document provider and
-Keystore are simulated. No live dispatcher, account or model is needed.
+UDP and TLS use loopback only. The driver checks the selected Wi-Fi at
+each transport checkpoint. It substitutes loopback addresses and socket
+binding. Wi-Fi events, the document provider and Keystore are simulated. No live dispatcher, account or model is needed.
 The special drivers are excluded from the application.
 
 ## Check Android Keystore on a disposable device

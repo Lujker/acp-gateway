@@ -36,7 +36,11 @@ import org.robolectric.shadows.ShadowNetwork;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.MulticastSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -54,12 +58,64 @@ import java.util.concurrent.TimeUnit;
 @RunWith(RobolectricTestRunner.class)
 @Config(application = DesktopUi.Host.class, sdk = 37, qualifiers = "en-rUS-w390dp-h844dp-mdpi")
 public final class DesktopUi {
+    /** Keep the real Wi-Fi checks at each checkpoint. Only binding and addressing are simulated. */
+    private static final class Observed implements LocalExchange.Route {
+        final Host app;
+        final LocalExchange.Route wifi;
+        final DesktopLink.Loopback loop;
+
+        Observed(Host app, LocalExchange.Route wifi) {
+            this.app = app;
+            this.wifi = wifi;
+            this.loop = app.loop;
+        }
+
+        @Override
+        public void check() throws IOException {
+            if (app.shift != null && Files.exists(app.signal)) {
+                app.shift.run();
+                app.shift = null;
+            }
+            wifi.check();
+            loop.check();
+        }
+
+        @Override
+        public InetAddress destination() {
+            return loop.destination();
+        }
+
+        @Override
+        public boolean permits(InetAddress host) {
+            return loop.permits(host);
+        }
+
+        @Override
+        public void bind(MulticastSocket udp) throws IOException {
+            check();
+            loop.bind(udp);
+            app.discoveries++;
+            check();
+        }
+
+        @Override
+        public void bind(Socket tcp) throws IOException {
+            check();
+            loop.bind(tcp);
+            app.connections++;
+            check();
+        }
+    }
+
     public static final class Host extends GatewayApplication {
         final DesktopRecovery.TestKeys keys = new DesktopRecovery.TestKeys();
         volatile long advance;
         AndroidFiles files;
         PhoneStore vault;
         DesktopLink.Loopback loop;
+        Path signal;
+        volatile Runnable shift;
+        int discoveries, connections;
         final ArrayDeque<FutureTask<Void>> submitted = new ArrayDeque<>();
 
         @Override
@@ -83,7 +139,13 @@ public final class DesktopUi {
                     System::currentTimeMillis,
                     (p, wifi, call, clock) ->
                             new LocalExchange(
-                                    loop, p.self, p.pc.pair, p.pc.name, p.pc.port, call, clock));
+                                    new Observed(this, wifi),
+                                    p.self,
+                                    p.pc.pair,
+                                    p.pc.name,
+                                    p.pc.port,
+                                    call,
+                                    clock));
         }
     }
 
@@ -96,6 +158,7 @@ public final class DesktopUi {
     private final boolean access = Boolean.getBoolean("acp.test.access");
     private Host app;
     private ShadowConnectivityManager host;
+    private Network wifi;
 
     private static void reply(String line) {
         System.out.println(line);
@@ -113,7 +176,7 @@ public final class DesktopUi {
 
     private void connect(String local) throws Exception {
         assertEquals(2, host.getNetworkCallbacks().size());
-        Network wifi = ShadowNetwork.newInstance(70);
+        wifi = ShadowNetwork.newInstance(70);
         NetworkCapabilities caps = WifiLinksTest.wifi();
         LinkProperties ip = WifiLinksTest.ip("192.168.10." + local + "/24");
         host.setNetworkCapabilities(wifi, caps);
@@ -409,7 +472,48 @@ public final class DesktopUi {
         assertEquals(title, label(R.id.read_times));
     }
 
+    private String move(String request) throws Exception {
+        if (request.equals("COUNTS")) return app.discoveries + " " + app.connections;
+        if (request.equals("WAITING")) {
+            assertEquals(screen.getString(R.string.wifi_wait), label(R.id.connection));
+            assertFalse(field(R.id.refresh).isEnabled());
+            assertFalse(visible(R.id.op_run));
+            assertFalse(visible(R.id.read_times));
+            assertFalse(visible(R.id.timing_steps));
+            assertNull(app.shift);
+            assertEquals(2, host.getNetworkCallbacks().size());
+            return snapshot();
+        }
+        String[] parts = request.split(" ");
+        LinkProperties next = WifiLinksTest.ip("192.168.10." + parts[1] + "/24");
+        if (parts[0].equals("BEFORE")) {
+            assertTrue(choice.isShowing());
+            host.setLinkProperties(wifi, next);
+            return "moved";
+        }
+        if (parts[0].equals("ON_REPLY")) {
+            assertTrue(choice.isShowing());
+            assertFalse(Files.exists(app.signal));
+            // The PC touches this empty file just before writing a committed response.
+            // Apply the OS change on the next transport checkpoint, before accepting the reply.
+            app.shift = () -> host.setLinkProperties(wifi, next);
+            return "armed";
+        }
+        assertEquals("RESUME", parts[0]);
+        assertFalse(field(R.id.refresh).isEnabled());
+        app.loop = new DesktopLink.Loopback(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+        for (ConnectivityManager.NetworkCallback cb : new HashSet<>(host.getNetworkCallbacks())) {
+            cb.onLinkPropertiesChanged(wifi, next);
+        }
+        drain();
+        assertEquals(screen.getString(R.string.wifi_ready), label(R.id.connection));
+        assertTrue(field(R.id.refresh).isEnabled());
+        assertFalse(visible(R.id.op_run));
+        return snapshot();
+    }
+
     private String step(String line) throws Exception {
+        if (line.startsWith("MOVE ")) return move(line.substring(5));
         if (line.equals("SNAPSHOT")) return snapshot();
         if (line.equals("RIGHTS")) return rights();
         if (line.equals("OTHER")) {
@@ -457,6 +561,7 @@ public final class DesktopUi {
         host.setActiveNetworkInfo(null);
         Path dir = Path.of(System.getProperty("acp.test.dir"));
         Path store = dir.resolve("simulation.p12");
+        app.signal = dir.resolve("move.signal");
         String local = System.getProperty("acp.test.local");
         app.loop =
                 new DesktopLink.Loopback(
