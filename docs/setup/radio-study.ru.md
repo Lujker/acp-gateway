@@ -170,6 +170,43 @@ python scripts/inspect_radio.py --json
 нельзя подставлять в поле энергии. Для компьютеров без батареи допустим
 внешний измеритель с известной точностью. Запишите, где измеряли расход.
 
+### Как измерить расход на компьютере
+
+Из каталога исходников запустите [проверку батареи](../../scripts/measure_power.py).
+Первая команда читает показания один раз. Вторая остаётся в терминале
+на время замера. Замените 300 на нужное число секунд от 1 до 3600.
+
+```console
+python scripts/measure_power.py
+python scripts/measure_power.py --seconds 300 --json
+```
+
+Запускайте замер отдельно для простоя и обмена. Показания относятся
+ко всему устройству. Запишите `meter`, начальное и конечное значения
+`pair` и фактическую длительность `ms`. Если `pair` пусто, пары
+показаний нет. Смотрите `reason`. В этом случае код возврата 4.
+При отсутствии пригодного первого показания ждать пять минут не нужно.
+Прервать замер можно по Ctrl+C.
+
+На Windows помощник запрашивает [общую батарею](https://learn.microsoft.com/en-us/uwp/api/windows.devices.power.battery.aggregatebattery?view=winrt-26100),
+[остаток в мВт·ч](https://learn.microsoft.com/en-us/uwp/api/windows.devices.power.batteryreport.remainingcapacityinmilliwatthours?view=winrt-26100), [источник питания](https://learn.microsoft.com/en-us/uwp/api/windows.system.power.powersupplystatus?view=winrt-26100) и
+[режим экономии](https://learn.microsoft.com/en-us/uwp/api/windows.system.power.energysaverstatus?view=winrt-26100). Время измеряется
+[системным счётчиком](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps) через [Stopwatch](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.stopwatch.ishighresolution?view=netframework-4.8.1).
+Системную политику запуска скриптов менять не нужно.
+
+На Linux нужен один присутствующий системный аккумулятор с
+`energy_now` в мкВт·ч, состоянием `Discharging` и подтверждённым
+отсутствием [внешнего питания](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-class-power). Батареи с
+[областью `Device`](https://github.com/torvalds/linux/blob/master/drivers/power/supply/power_supply_sysfs.c) пропускаются. Если область не
+заявлена, добавляйте `--confirm-system-battery` только после проверки,
+что единственная батарея питает этот компьютер. Режим экономии сверьте
+вручную. [Часы](https://docs.python.org/3.12/library/time.html#time.CLOCK_BOOTTIME) учитывают сон.
+
+Оба варианта снимают показания только в начале и конце. Наблюдайте за
+питанием и составом батарей между отметками. При изменении условий
+не сравнивайте расход. В гостевой ОС без доступной батареи и на
+настольном ПК используйте отдельный измеритель или укажите `null`.
+
 ## Как провести сравнение
 
 1. Используйте два выделенных устройства с согласованным тестовым профилем.

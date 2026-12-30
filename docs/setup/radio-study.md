@@ -161,6 +161,41 @@ unavailable reading blank. Charge percentage, instant current and charge
 in µAh cannot substitute for energy. For a desktop without a battery, use
 an external meter of known precision and record the measurement point.
 
+### Measure energy use on the computer
+
+Run the [battery check](../../scripts/measure_power.py) from the source
+directory. The first command takes a snapshot. The second runs in the
+foreground for the measurement. Choose 1 to 3600 seconds instead of 300.
+
+```console
+python scripts/measure_power.py
+python scripts/measure_power.py --seconds 300 --json
+```
+
+Measure idle and trial intervals separately. Readings cover the whole
+device. Record the `meter`, start and end levels in `pair` and actual
+duration in `ms`. An empty `pair` means there is no usable pair of
+readings. Check `reason` on exit 4. The tool skips the wait if the
+first reading is unusable. Press Ctrl+C to cancel.
+
+On Windows the helper checks the [aggregate battery](https://learn.microsoft.com/en-us/uwp/api/windows.devices.power.battery.aggregatebattery?view=winrt-26100),
+[remaining mWh](https://learn.microsoft.com/en-us/uwp/api/windows.devices.power.batteryreport.remainingcapacityinmilliwatthours?view=winrt-26100), [power supply](https://learn.microsoft.com/en-us/uwp/api/windows.system.power.powersupplystatus?view=winrt-26100) and
+[energy saver](https://learn.microsoft.com/en-us/uwp/api/windows.system.power.energysaverstatus?view=winrt-26100). It uses the [system counter](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps)
+through [Stopwatch](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.stopwatch.ishighresolution?view=netframework-4.8.1). Keep the machine's script execution
+policy in place.
+
+On Linux the tool needs one present system battery with `energy_now`
+in µWh, a `Discharging` status and no active [external supply](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-class-power).
+It ignores batteries with [scope `Device`](https://github.com/torvalds/linux/blob/master/drivers/power/supply/power_supply_sysfs.c). If the scope is
+unspecified, add `--confirm-system-battery` only after checking that
+the sole battery powers this computer. Check the power-saving mode
+manually. The [clock](https://docs.python.org/3.12/library/time.html#time.CLOCK_BOOTTIME) includes time asleep.
+
+Both tools sample only at the start and end. Monitor power and battery
+changes between readings. Avoid comparing intervals if conditions change.
+On a desktop or in a guest without an accessible battery use a separate
+meter or enter `null`.
+
 ## Run the comparison
 
 1. Use two dedicated devices with an approved test profile. Record the
