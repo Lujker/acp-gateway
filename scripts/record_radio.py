@@ -69,7 +69,9 @@ def render(data=None, *, lang="en"):
     source = source.replace("<", r"\u003c").replace(">", r"\u003e").replace("&", r"\u0026")
     style = report_radio.STYLE.read_text(encoding="utf-8")
     fields = (HERE / "radio_form.css").read_text(encoding="utf-8")
-    code = (HERE / "radio_form.js").read_text(encoding="utf-8")
+    code = "\n".join(
+        (HERE / name).read_text(encoding="utf-8") for name in ("radio_pc.js", "radio_form.js")
+    )
     title = "Журнал наблюдений" if ru else "Field notebook"
     note = "Для ввода нужен JavaScript." if ru else "Please enable JavaScript to enter readings."
     return f"""<!doctype html>

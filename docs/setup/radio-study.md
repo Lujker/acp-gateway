@@ -323,7 +323,9 @@ On exit code 4 keep the readings separate. Check `reason`, `power.reason`
 and `traffic.reason`. For example, valid traffic remains visible if the
 battery becomes unavailable. A `loopback` test cannot measure radio traffic.
 On exit code 0 copy the fields for this phase into a
-[version 2 record](radio-records.md).
+[version 2 record](radio-records.md). You can also
+[paste the JSON](radio-records.md#fill-five-fields-from-the-pc-meter)
+and review the values before filling the form.
 
 | Result | Record field |
 |---|---|

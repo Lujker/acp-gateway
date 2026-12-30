@@ -260,3 +260,51 @@ button:disabled {
   color: var(--stop);
   font-weight: 680;
 }
+
+.pc-meter {
+  background: var(--bg);
+  padding: 0.8rem;
+  margin-bottom: 0;
+}
+.pc-meter summary {
+  font-size: 0.96rem;
+}
+.pc-meter textarea {
+  min-height: 4.5rem;
+  font-size: 0.81rem;
+  overflow-wrap: anywhere;
+}
+.pc-meter .pc-result {
+  font-size: 0.94rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  font-weight: 580;
+  margin: 0.65rem 0 0;
+}
+.pc-meter .pc-result.error {
+  color: var(--stop);
+}
+.pc-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.1rem 0.7rem;
+  padding: 0.37rem 0;
+  border-top: 1px solid var(--rule);
+}
+.pc-line span {
+  color: var(--sub);
+  font-weight: 500;
+}
+.pc-line strong {
+  min-width: 0;
+  font-weight: 640;
+}
+.pc-meter button {
+  font-size: 0.92rem;
+}
+.pc-meter .actions {
+  margin-bottom: 0;
+}

@@ -260,6 +260,133 @@
     });
   }
 
+  // This control is local to one phase of one run, even if the order changes.
+  function addPcInput(phase, parts, observer) {
+    const expected = { "android-windows": "remaining-mWh", "android-linux": "remaining-uWh" }[study.pair];
+    if (!expected || study.meters.peer !== expected || study.meters.traffic !== "interface") return;
+    const prefix = phase + "-pc";
+    const nodes = [
+      parts.peer.start,
+      parts.peer.end,
+      parts.peer.duration,
+      parts.traffic.start,
+      parts.traffic.duration,
+    ];
+    const title = el("summary", {}, t("Добавить показания ПК", "Add PC readings"));
+    const panel = el("details", { className: "pc-meter", id: prefix }, title);
+    const paste = el("textarea", {
+      id: prefix + "-input",
+      rows: 2,
+      // Allow one extra character so an overlong paste is visibly rejected.
+      maxLength: 4097,
+      spellcheck: false,
+      autocomplete: "off",
+      placeholder: "measure_pc.py … --json",
+    });
+    const report = el("div", {
+      className: "pc-result",
+      role: "status",
+      ariaLive: "polite",
+      id: prefix + "-result",
+    });
+    paste.setAttribute("aria-describedby", report.id);
+    const errors = {
+      invalid: t(
+        "Проверьте полный вывод measure_pc.py с ключом --json.",
+        "Check the complete JSON output from measure_pc.py.",
+      ),
+      incomplete: t(
+        "Эти показания нельзя объединять. Сверьте причину в измерителе.",
+        "Keep these readings separate. Check the meter for the reason.",
+      ),
+      source: t("Система или приборы не совпадают с планом.", "The PC or meters do not match the plan."),
+      timing: t("Проверьте длительности и допуск серии.", "Check the intervals and the series tolerance."),
+      duration: t(
+        "Время наблюдения не совпадает с показаниями в пределах допуска.",
+        "The observation duration falls outside the meter tolerance.",
+      ),
+      occupied: t(
+        "В этом разделе уже есть показания ПК. Форма их сохранит.",
+        "The existing PC entries in this section will be preserved.",
+      ),
+    };
+    function previewPc() {
+      const raw = paste.value;
+      const reading = raw ? pcReading(raw, study, config.maxCount) : {};
+      let error = reading.error;
+      if (reading.values) {
+        const observed = parse(observer, day, 1);
+        const outside = (i) => Math.abs(observed - Number(reading.values[i])) > study.plan.slack_ms;
+        if (observed === invalid || (observed !== null && (outside(2) || outside(4)))) error = "duration";
+        if (nodes.some((x) => x.value !== "")) error = "occupied";
+      }
+      const values = error ? null : reading.values;
+      apply.disabled = !values;
+      clear.disabled = !raw;
+      report.hidden = !raw;
+      report.className = "pc-result" + (error ? " error" : "");
+      if (values) {
+        const [start, end, energyTime, bytes, byteTime] = values;
+        const unit = units[expected.split("-")[1]];
+        const line = (label, value) => box("pc-line", el("span", {}, label), el("strong", {}, value));
+        report.replaceChildren(
+          line(labels[phase], reading.inner + "–" + reading.outer + " " + ms),
+          line(t("Батарея", "Battery"), start + " → " + end + " " + unit + " · " + energyTime + " " + ms),
+          line(t("Трафик", "Traffic"), bytes + t(" Б · ", " B · ") + byteTime + " " + ms),
+        );
+      } else report.textContent = error ? errors[error] : "";
+      return values;
+    }
+    const apply = button(
+      prefix + "-apply",
+      t("Заполнить пять полей", "Fill five fields"),
+      () => {
+        const values = previewPc();
+        if (!values) return;
+        nodes.forEach((ctrl, i) => {
+          ctrl.setCustomValidity("");
+          ctrl.value = values[i];
+        });
+        paste.value = "";
+        paste.setCustomValidity("");
+        changed();
+        checkStop();
+        previewPc();
+        panel.open = false;
+        nodes[0].focus();
+      },
+      true,
+    );
+    const clear = button(prefix + "-clear", t("Очистить вставку", "Clear paste"), () => {
+      paste.value = "";
+      paste.setCustomValidity("");
+      previewPc();
+      paste.focus();
+    });
+    panel.append(
+      label(t("Вставьте JSON измерителя ПК", "Paste the PC meter JSON"), paste),
+      note(
+        t(
+          "Сверьте этап и время. Время наблюдения и данные телефона укажите отдельно.",
+          "Check the phase and times. Enter observation time and phone readings separately.",
+        ),
+      ),
+      report,
+      box("actions", apply, clear),
+    );
+    observer.parentElement.after(panel);
+    paste.addEventListener("input", previewPc);
+    for (const ctrl of [...nodes, observer]) ctrl.addEventListener("input", previewPc);
+    previewPc();
+    return () => {
+      if (paste.value)
+        fail(
+          paste,
+          t("Примените показания или очистите вставку.", "Apply the PC readings or clear the paste."),
+        );
+    };
+  }
+
   function clockPanel(phase, row) {
     const data = row[phase];
     const group = el("fieldset", { className: "panel" }, el("legend", {}, labels[phase]));
@@ -300,7 +427,9 @@
       const duration = input(reading, prefix + "-ms", t("Время, мс", "Time, ms"), data?.meter_ms[key]);
       parts[key] = { start, end, duration };
     }
+    const checkPc = addPcInput(phase, parts, observer);
     function read(draft) {
+      if (!draft) checkPc?.();
       const get = draft ? draftNumber : number;
       const result = {
         ms: get(observer, day, 1),

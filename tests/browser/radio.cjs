@@ -508,6 +508,161 @@ async function missingParts() {
   console.log("OK all eight duration masks with missing counters");
 }
 
+function pcOutput(win, fields = {}) {
+  const reading = {
+    scope: win ? "aggregate" : "system",
+    remaining: 30000,
+    external: false,
+    state: "discharging",
+    saver: win ? "off" : null,
+  };
+  const shared = { schema: 1, requested_s: 300, reason: null };
+  return {
+    ...shared,
+    evidence: "local-pc-interval",
+    slack_ms: 500,
+    bounds: { inner_ms: 300010, outer_ms: 300017, start_span_ms: 4, end_span_ms: 3 },
+    power: {
+      ...shared,
+      evidence: "local-battery",
+      source: win ? "winrt-aggregate" : "sysfs",
+      first: reading,
+      last: { ...reading, remaining: 29950 },
+      pair: [30000, 29950],
+      ms: 300012,
+      meter: win ? "remaining-mWh" : "remaining-uWh",
+    },
+    traffic: {
+      ...shared,
+      evidence: "local-interface",
+      source: win ? "dotnet-ip" : "sysfs",
+      loopback: false,
+      confirmed: false,
+      rx: 17,
+      tx: 5,
+      bytes: 22,
+      meter: "interface",
+      ms: 300013,
+      ...fields,
+    },
+  };
+}
+
+async function pcImport() {
+  const maximum = "9223372036854775807";
+  for (const win of [true, false]) {
+    const target = win ? "windows" : "linux";
+    const p = await open("pc-" + target, win ? 1060 : 320);
+    const ctrl = (id) => p.locator("#" + id);
+    await ctrl("pair").selectOption("android-" + target);
+    await ctrl("phone").selectOption("remaining-nWh");
+    await ctrl("peer").selectOption(win ? "remaining-mWh" : "remaining-uWh");
+    await ctrl("traffic").selectOption("interface");
+    await ctrl("bytes_per_second").fill("0");
+    await ctrl("new-run").click();
+    await ctrl("setup").selectOption("matched");
+    await ctrl("idle-ms").fill("300000");
+    await ctrl("trial-ms").fill("300000");
+    await ctrl("trial-phone-start").fill("12345");
+    await ctrl("trial-phone-end").fill("12344");
+    await ctrl("trial-phone-ms").fill("300035");
+    await ctrl("idle-pc").locator("summary").click();
+    const paste = ctrl("idle-pc-input");
+    const apply = ctrl("idle-pc-apply");
+    const data = pcOutput(win);
+    const raw = JSON.stringify(data);
+    assert.ok(await apply.isDisabled());
+    for (const bad of [
+      " ",
+      raw.slice(1),
+      "x".repeat(4097),
+      '{"extra":"PRIVATE",' + raw.slice(1),
+      raw.replace('{"schema":', '{"schema":1,"schema":'),
+      raw.replace('"bytes":22', '"bytes":"22"'),
+      raw.replace('"bytes":22', '"bytes":22.0'),
+      raw.replace('"bytes":22', '"bytes":-1'),
+      raw.replace('"rx":17', '"rx":16'),
+      raw.replace('"ms":300012', '"ms":true'),
+      raw.replace('"ms":300013', '"ms":300010'),
+      raw.replace('"outer_ms":300017', '"outer_ms":300501'),
+      raw.replace('"inner_ms":300010', '"inner_ms":299999'),
+      raw.replace('"slack_ms":500', '"slack_ms":501'),
+      raw.replace('"external":false', '"external":true'),
+      raw.replace('"remaining":30000', '"remaining":29998'),
+      raw.replace('"reason":null', '"reason":"loopback"'),
+      JSON.stringify(pcOutput(!win)),
+      JSON.stringify(pcOutput(win, { loopback: true })),
+      JSON.stringify(pcOutput(win, { reason: "counter-reset" })),
+      JSON.stringify(pcOutput(win, { rx: 0, tx: 0, bytes: 0 })),
+    ]) {
+      await paste.fill(bad);
+      assert.ok(await apply.isDisabled());
+      assert.equal(await ctrl("idle-peer-start").inputValue(), "");
+      assert.doesNotMatch(await ctrl("idle-pc-result").textContent(), /PRIVATE/);
+    }
+    await paste.fill(JSON.stringify(pcOutput(win, { confirmed: true, rx: 0, tx: 0, bytes: 0 })));
+    assert.ok(await apply.isEnabled());
+    await ctrl("idle-pc-clear").click();
+    assert.equal(await paste.inputValue(), "");
+    await paste.fill(JSON.stringify(data, null, 2));
+    assert.ok(await apply.isEnabled());
+    await ctrl("idle-ms").fill("299513");
+    assert.ok(await apply.isEnabled());
+    await ctrl("idle-ms").fill("299512");
+    assert.ok(await apply.isDisabled());
+    await ctrl("idle-ms").fill("300000");
+    assert.ok(await apply.isEnabled());
+    await ctrl("idle-peer-ms").fill("1");
+    assert.ok(await apply.isDisabled());
+    await ctrl("idle-peer-ms").fill("");
+    await ctrl("order").selectOption("trial-first");
+    await ctrl("new-run").click();
+    assert.equal(await ctrl("run").inputValue(), "0");
+    assert.ok(await paste.evaluate((el) => !el.validity.valid));
+    await apply.click();
+    assert.equal(await paste.inputValue(), "");
+    assert.equal(await ctrl("idle-peer-start").inputValue(), "30000");
+    assert.equal(await ctrl("idle-peer-end").inputValue(), "29950");
+    assert.equal(await ctrl("idle-peer-ms").inputValue(), "300012");
+    assert.equal(await ctrl("idle-traffic-start").inputValue(), "22");
+    assert.equal(await ctrl("idle-traffic-ms").inputValue(), "300013");
+    assert.equal(await ctrl("trial-peer-start").inputValue(), "");
+    await ctrl("trial-pc").locator("summary").click();
+    const entry = ctrl("trial-pc-input");
+    const large = raw
+      .replace('"rx":17', '"rx":9223372036854775802')
+      .replace('"bytes":22', '"bytes":' + maximum);
+    await entry.fill(large.replace(maximum, "9223372036854775808"));
+    assert.ok(await ctrl("trial-pc-apply").isDisabled());
+    await entry.fill(large);
+    assert.ok(await ctrl("trial-pc-apply").isEnabled());
+    assert.match(await ctrl("trial-pc-result").textContent(), /9223372036854775807/);
+    await layout(p, "pc-" + target);
+    await ctrl("trial-pc-apply").click();
+    assert.ok(await ctrl("new-run").isDisabled());
+    assert.equal(await ctrl("trial-traffic-start").inputValue(), maximum);
+    assert.equal(await ctrl("trial-phone-start").inputValue(), "12345");
+    assert.equal(await ctrl("trial-phone-ms").inputValue(), "300035");
+    assert.equal(await ctrl("trial-ms").inputValue(), "300000");
+    const saved = await save(p, "pc-out-" + target, 3);
+    assert.match(saved.raw, /"bytes":9223372036854775807/);
+    assert.doesNotMatch(saved.raw, /PRIVATE|local-pc|local-battery|local-interface|scope|source|rx|tx/);
+    assert.equal(saved.output.evidence, "synthetic");
+    assert.equal(saved.output.runs[0].stop[0], "bytes_per_second.over-budget");
+    await p.close();
+    const again = await open("pc-resume-" + target, 390, "--resume", saved.target);
+    await again.locator("#idle-pc summary").click();
+    await again.locator("#idle-pc-input").fill(raw);
+    assert.ok(await again.locator("#idle-pc-apply").isDisabled());
+    assert.equal(await again.locator("#trial-traffic-start").inputValue(), maximum);
+    await again.close();
+  }
+  const other = await open("pc-app", 880, "--example");
+  assert.equal(await other.locator(".pc-meter").count(), 0);
+  await other.close();
+  console.log("OK PC meter import, exact bytes, independent phases, malformed data, budget and resume");
+}
+
 (async () => {
   try {
     browser = await chromium.launch({
@@ -522,12 +677,15 @@ async function missingParts() {
         "--renderer-process-limit=1",
       ],
     });
-    if (process.argv.includes("--budget-only")) {
+    if (process.argv.includes("--pc-only")) {
+      await pcImport();
+    } else if (process.argv.includes("--budget-only")) {
       await budget();
     } else if (process.argv.includes("--stop-only")) {
       await interrupted();
     } else {
       await manual();
+      await pcImport();
       await budget();
       await budgetParity();
       await interrupted();

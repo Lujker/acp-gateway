@@ -31,6 +31,10 @@ def test_offline_blank_form_contains_no_measurements_or_remote_sources(language)
         "innerHTML",
         "localStorage",
         "sessionStorage",
+        "navigator.clipboard",
+        "FileReader(",
+        "showOpenFilePicker(",
+        "document.cookie",
         "fetch(",
         "http://",
         "https://",
@@ -38,6 +42,8 @@ def test_offline_blank_form_contains_no_measurements_or_remote_sources(language)
         "sendBeacon(",
     ):
         assert term not in document
+    assert "function pcReading(" in document
+    assert "Добавить показания ПК" in document and "Add PC readings" in document
     assert not config["imported"] and study["schema"] == 2
     assert study["evidence"] == "synthetic" and study["link"] == "lan"
     assert study["meters"] == dict.fromkeys(("phone", "peer", "traffic"), "unknown")

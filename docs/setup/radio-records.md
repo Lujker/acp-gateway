@@ -177,6 +177,33 @@ python scripts/study_radio.py "$HOME/radio-input.json"
 When the form opens a schema 1 record, each meter inherits the shared
 duration. Form exports always use schema 2. The original file is unchanged.
 
+### Fill five fields from the PC meter
+
+Choose Android with Windows or Linux and select **Interface** traffic.
+For the peer select **Remaining · mWh** on Windows or **Remaining · µWh**
+on Linux. Set the same tolerance in milliseconds as in the
+[combined meter command](radio-study.md#measure-both-pc-metrics-over-one-interval).
+Keep using manual entry for app traffic.
+
+1. Add a run. Under **Idle** or **Trial** open **Add PC readings**.
+   Paste the full output of `measure_pc.py` with `--json` from a
+   measurement that exited with code 0.
+2. Check the phase, time bounds, battery and traffic against your notes.
+   In this synthetic Windows example the battery went from 30,000 to
+   29,940 mWh in 300,034 ms. The interface received and sent a total of
+   6,000 bytes in 300,032 ms.
+3. Choose **Fill five fields**. Check the two battery levels, byte count
+   and both meter durations. Enter observation time and the phone
+   readings separately. Save JSON as usual.
+
+![Preview of a Windows reading for the trial phase](images/radio-pc-en.png)
+
+Mismatched platforms, meters, times or tolerances, an incomplete reading
+or an occupied field leave the existing entries intact. **Clear paste**
+removes just the pasted text. Apply or clear it before switching runs or
+saving. Only the five numbers transfer to the record. Check the source
+computer and phase yourself. The form keeps the series evidence label.
+
 ## View a report in your browser
 
 The [report tool](../../scripts/report_radio.py) creates one local HTML file
