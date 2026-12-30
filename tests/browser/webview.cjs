@@ -143,6 +143,9 @@ async function run(send, width) {
   assert.equal(await page.locator("#fleet .node").count(),1);
   assert(!/office|edge|VPS/.test(await page.locator("#computers").innerText()));
   assert((await page.locator("#route-facts").innerText()).includes("34"));
+  assert.equal(await page.locator("#mesh-health .mesh-order").count(),0);
+  assert.equal(await page.locator("#mesh-health .mesh-checks li").count(),1);
+  assert(!/office|edge|unlisted/.test(await page.locator("#mesh-health").textContent()));
   await shot(page,"computers-"+width);
   await click('[data-tab="session"]');
   await shot(page,"device-"+width);
@@ -205,16 +208,40 @@ async function run(send, width) {
   assert.equal(await page.locator("#route-path li").count(),4);
   const via=await page.locator("#route-path").innerText();
   assert(via.includes("VPS") && via.includes("office") && via.indexOf("VPS") < via.indexOf("office"));
+  const health = page.locator("#mesh-health");
+  await visible("#mesh-health .mesh-order");
+  await click("#mesh-health summary");
+  assert.equal(await health.locator(".mesh-checks li").count(),4);
+  assert.equal(await health.locator(".mesh-checks .aged").count(),1);
+  assert.equal(await health.locator(".mesh-checks .current-path.reachable").count(),1);
+  assert.equal(await health.locator(".mesh-checks .blocked").count(),1);
+  const missing = health.locator(".mesh-checks .unmeasured");
+  assert.equal(await missing.count(),1);
+  assert.match(await missing.locator(".mesh-state").innerText(),/No sample|Нет замера/);
+  assert(!/1 (ms|мс)/.test(await missing.innerText()));
+  assert.match(await missing.locator("p").innerText(),/Automatic check unavailable|Автоматическая проверка недоступна/);
+  assert(!/probe-(?:probe-)?unsupported/.test(await health.innerText()));
+  assert(!(await health.innerText()).includes("unlisted"));
+  await shot(page,"health-"+width);
+  if (write) await health.screenshot({
+    path:path.join(write,"checks-"+width+".png"),animations:"disabled"});
   await shot(page,"mesh-"+width);
   if (write) await page.locator("#map").screenshot({
     path:path.join(write,"diagram-other-"+width+".png"),animations:"disabled"});
   await click("#lang");
+  assert(await health.locator("details").getAttribute("open") !== null);
+  assert.match(await missing.locator(".mesh-state").innerText(),/No sample|Нет замера/);
+  assert.match(await missing.locator("p").innerText(),/Automatic check unavailable|Автоматическая проверка недоступна/);
   await shot(page,"switch-"+width);
+  if (write) await health.screenshot({
+    path:path.join(write,"checks-other-"+width+".png"),animations:"disabled"});
   if (write) await page.locator("#map").screenshot({
     path:path.join(write,"diagram-"+width+".png"),animations:"disabled"});
   assert.equal(await page.locator("#route-target").inputValue(),"home");
   await click("#lang");
   outage = true; await click("#refresh"); await visible("#map.inactive");
+  assert.equal(await health.locator(".mesh-checks .aged").count(),4);
+  assert.equal(await health.locator(".mesh-checks .current-path").count(),0);
   assert.equal(await page.locator("#fleet .status.online").count(),0);
   outage = false; await click("#refresh"); await visible("#map:not(.inactive)");
   await page.selectOption("#route-target","laptop");

@@ -420,12 +420,23 @@ body:has(dialog[open]) { overflow: hidden }
 .mesh-alert, .mesh-warning { color: var(--amber) }
 .mesh-checks {
   padding: 0; list-style: none; display: grid; gap: .75rem;
-  grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr));
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,246px),1fr));
 }
 .mesh-checks li {
   border-inline-start: 3px solid currentColor; padding: 10px 14px; min-width: 0;
   background: #101c2c; border-radius: 0 10px 10px 0; overflow-wrap: anywhere;
 }
+.mesh-check-heading {
+  display: flex; align-items: baseline; justify-content: space-between;
+  flex-wrap: wrap; gap: .35rem .75rem; margin-bottom: 4px
+}
+.mesh-check-heading strong { min-width: 0; color: var(--text); font-weight: 600 }
+.mesh-state {
+  padding: .18rem .55rem; background: #ffffff0a; border-radius: 12px;
+  font-size: .79rem; font-weight: 600; line-height: 1.4
+}
+.mesh-checks .unmeasured { color: var(--blue) }
+.mesh-checks .current-path { background: #142638 }
 .mesh-checks strong, .mesh-checks small { display: block }
 .mesh-checks small { padding-block: 4px; font-size: .82rem }
 .mesh-checks p { margin: 5px 0 0; color: var(--text) }

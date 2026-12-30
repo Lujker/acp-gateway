@@ -2,7 +2,10 @@
 
 ORDER_HINTS = {
     "faster": ("Lower latency in both checks", "Меньшая задержка в обеих проверках"),
-    "available": ("Reachable paths first", "Доступные пути проверены первыми"),
+    "available": (
+        "Two successes raised a path's priority",
+        "Два успешных результата повысили приоритет пути",
+    ),
     "mixed": ("Availability and latency", "Учтены доступность и задержка"),
     "configured": ("Configured order kept", "Сохранён настроенный порядок"),
     "pending": (
@@ -18,19 +21,19 @@ ORDER_HINTS = {
         "Связь нестабильна, сохранён настроенный порядок",
     ),
     "unverified": (
-        "Configured order after an inconclusive trust or protocol check",
-        "Проверка доверия или протокола не дала ответа, сохранён настроенный порядок",
+        "Configured order kept while trust or protocol is unconfirmed",
+        "Доверие или протокол не подтверждены. Сохранён заданный порядок.",
     ),
 }
 
 PROBE_HINTS = {
     "probe-unsupported": (
-        "This relay only supports work traffic.",
-        "Посредник не поддерживает проверку.",
+        "Automatic check unavailable. This path may still work.",
+        "Автоматическая проверка недоступна. Этот путь может работать.",
     ),
     "auth-required": (
         "WSS responded · no login attempted",
-        "Вход WSS доступен · проверка без входа",
+        "Получен ответ WSS без авторизации ПК",
     ),
     "relay-busy": (
         "Relay busy. Wait or check maintenance.",
@@ -178,10 +181,12 @@ def lines(row, *, ru, fallback):
         if reason:
             yield "    " + reason[ru]
         for probe in path["probes"]:
-            values = [word(probe["kind"]), word(probe["category"]), _age(probe["age_s"], ru)]
+            missing = probe["result"] == "probe-unsupported"
+            category = t("no sample", "нет замера") if missing else word(probe["category"])
+            values = [word(probe["kind"]), category, _age(probe["age_s"], ru)]
             if probe["matches_path"]:
                 values.append(t("same path", "тот же путь"))
-            if probe["elapsed_ms"]:
+            if not missing and probe["elapsed_ms"]:
                 values.append(str(probe["elapsed_ms"]) + t(" ms", " мс"))
             if probe["stale"]:
                 values.append(t("stale", "устарело"))

@@ -91,16 +91,21 @@
     health: ["Mesh diagnostics","Диагностика mesh"],
     orderTitle: ["Last fallback order","Порядок путей при подключении"],
     "order-faster": ["Lower latency in both checks","Меньшая задержка в обеих проверках"],
-    "order-available": ["Reachable paths first","Доступные пути проверены первыми"],
+    "order-available": ["Two successes raised a path's priority","Два успешных результата повысили приоритет пути"],
     "order-mixed": ["Availability and latency","Учтены доступность и задержка"],
     "order-configured": ["Configured order kept","Сохранён настроенный порядок"],
     "order-pending": ["Configured order while collecting samples","Пока мало замеров, сохранён настроенный порядок"],
     "order-expired": ["Configured order after samples expired","Замеры устарели, сохранён настроенный порядок"],
     "order-unstable": ["Configured order after inconsistent checks","Связь нестабильна, сохранён настроенный порядок"],
-    "order-unverified": ["Configured order after an inconclusive trust or protocol check","Проверка доверия или протокола не дала ответа, сохранён настроенный порядок"],
+    "order-unverified": ["Configured order kept while trust or protocol is unconfirmed","Доверие или протокол не подтверждены. Сохранён заданный порядок."],
     noReport: ["No mesh report","Нет отчёта mesh"],
     staleReport: ["Stale","Устарело"],
-    "probe-unsupported": ["This relay only supports work traffic.", "Посредник не поддерживает проверку."],
+    "check-reachable": ["WSS response","Ответ WSS"],
+    "check-blocked": ["Check failed","Сбой проверки"],
+    "check-unmeasured": ["No sample","Нет замера"],
+    "check-aged": ["Stale","Устарело"],
+    usedPath: ["Current path","Текущий путь"],
+    "probe-unsupported": ["Automatic check unavailable. This path may still work.", "Автоматическая проверка недоступна. Этот путь может работать."],
     lastBusy: ["Last busy","Был занят"],
     trustFailed: ["Trust or path refused","Отказ доверия или маршрута"],
     inUse: ["Forwarding","Пересылка"],
@@ -108,17 +113,17 @@
     thisNode: ["This node","Этот узел"],
     overflow: ["A stream closed on overflow. Check the task before retrying.","Поток закрыт при переполнении. Проверьте задание перед повтором."],
     backupCheck: ["Transport checks","Проверки связи"],
-    testOnly: ["Checks measure the whole path. They do not authenticate the computer or start an agent.","Проверка измеряет время всего пути. Она проходит без авторизации ПК и запуска агента."],
+    testOnly: ["Checks cover the transport path only. Computer login and agent access are separate.","Здесь показана связь с диспетчером. Вход на ПК и доступ к агенту проверяются отдельно."],
     segment: ["Hop","Участок"],
     lastReport: ["Reported","Отчёт получен"],
-    "probe-auth-required": ["WSS responded · no login attempted","Вход WSS доступен · проверка без входа"],
+    "probe-auth-required": ["WSS responded · no login attempted","Получен ответ WSS без авторизации ПК"],
     "probe-relay-busy": ["Relay busy. Wait or check maintenance.","Посредник занят. Подождите или проверьте обслуживание."],
     "probe-relay-denied": ["Trust or route refused. Verify both pins and the full path.","Отказ доверия или маршрута. Сверьте сертификаты и всю цепочку."],
-    "probe-exit-down": ["Exit offline. Check access from the last relay to the dispatcher.","Выход недоступен. Проверьте связь последнего узла с диспетчером."],
-    "probe-peer-down": ["Neighbor down. Check its address and listener.","Сосед недоступен. Проверьте его адрес и порт."],
+    "probe-exit-down": ["Exit offline. Check access from the last relay to the dispatcher.","Выход недоступен. Проверьте путь от последнего узла до диспетчера."],
+    "probe-peer-down": ["Neighbor down. Check its address and listener.","Сосед недоступен. Проверьте адрес и порт."],
     "probe-relay-down": ["Relay unavailable. Check each hop for the cause.","Посредник недоступен. Причина неизвестна, проверьте каждый участок."],
     "probe-wrong-path": ["Check the dispatcher path and reverse proxy.","Проверьте путь к диспетчеру и настройки прокси."],
-    "probe-unavailable": ["Check the dispatcher and its proxy.","Проверьте диспетчер и его прокси."],
+    "probe-unavailable": ["Check the dispatcher and its proxy.","Проверьте диспетчер и прокси."],
     "probe-wrong-response": ["Unexpected response. Check the URL and proxy.","Неожиданный ответ. Проверьте URL и прокси."],
     "probe-unexpected-accept": ["Anonymous connection accepted. Check access controls.","Вход без ключа принят. Проверьте ограничения доступа."],
     "probe-certificate": ["Check the TLS certificate and clock.","Сверьте сертификат TLS и время."],
@@ -901,7 +906,7 @@
 
   function drawHealth(node, live) {
     const box = $("mesh-health"), link = node.link, data = link?.health;
-    const key = JSON.stringify([node.id, ru, live, data, link?.last_overflow_at, link?.order_reason]);
+    const key = JSON.stringify([node.id, ru, live, data, link?.last_overflow_at, link?.order_reason, link?.via]);
     if (box.dataset.last === key) return;
     box.dataset.last = key;
     const refocus = box.contains(document.activeElement);
@@ -940,14 +945,22 @@
       const list = el("ul","mesh-checks");
       for (const p of data.probes) {
         const old = stale || p.stale;
-        const outcome = old ? "aged" : p.result === "auth-required" ? "reachable" : "blocked";
+        const missing = p.result === "probe-unsupported";
+        const outcome = old ? "aged" : missing ? "unmeasured"
+          : p.result === "auth-required" ? "reachable" : "blocked";
         const item = el("li",outcome);
         const path = p.via.length ? p.via.join(" → ") : t("direct");
         const name = p.hop ? path+" · "+t("segment")+" "+p.hop : path;
-        const facts = [date(p.checked_at,true),p.elapsed_ms+" "+t("milliseconds")];
-        if (old) facts.unshift(t("staleReport"));
-        item.append(el("strong","",name),el("small","",facts.join(" · ")),
-          el("p","",t("probe-"+p.result)));
+        const title = el("div","mesh-check-heading");
+        title.append(el("strong","",name),el("span","mesh-state",t("check-"+outcome)));
+        const facts = [date(p.checked_at,true)];
+        if (!missing) facts.push(p.elapsed_ms+" "+t("milliseconds"));
+        if (!old && Array.isArray(link.via) && link.via.length === p.via.length &&
+          p.via.every((id,i) => id && id === link.via[i])) {
+          item.classList.add("current-path");
+          facts.unshift(t("usedPath"));
+        }
+        item.append(title,el("small","",facts.join(" · ")),el("p","",t(missing ? "probe-unsupported" : "probe-"+p.result)));
         list.append(item);
       }
       body.append(list);

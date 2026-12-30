@@ -205,11 +205,11 @@ def test_node_summary_snapshot_is_readable_without_debug_fields(capsys, monkeypa
         "  Устройство   в сети",
         "  Контакт   сводка связи · 25 сек назад",
         "  Путь   через посредника",
-        "    Доступные пути проверены первыми",
+        "    Два успешных результата повысили приоритет пути",
         "    · напрямую / связь / 50 сек назад / 8 мс",
         "      Нет ответа. Проверьте соединение и тайм-ауты прокси.",
         "    · через посредника / ответ / 50 сек назад / тот же путь / 8 мс",
-        "      Вход WSS доступен · проверка без входа",
+        "      Получен ответ WSS без авторизации ПК",
         "  Агент и модель не проверены. Задача не выбрана.",
     ]
 
@@ -219,3 +219,48 @@ def test_review_permitted_names_that_share_a_prefix_with_credentials():
     assert home["computer"] == "acpc_home"
     job = d.task({"id": "acpgw_d1_job"}, NOW)
     assert d.page([job], "acpgw_d1_job")["next_before"] == "acpgw_d1_job"
+
+
+@pytest.mark.parametrize(
+    "language,missing,unit", [("ru", "нет замера", " мс"), ("en", "no sample", " ms")]
+)
+def test_unsupported_probe_has_no_displayed_latency(capsys, monkeypatch, language, missing, unit):
+    from acp_gateway.cli.inbox_view import InboxView
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    view = InboxView(language, False)
+    probe = sample("probe-unsupported", via=["mini"])
+    obs = route([probe])
+    view.explain([obs])
+    text = capsys.readouterr().out
+    assert missing in text and "8" + unit not in text
+    assert PRIVATE not in text and "mini" not in text
+    health = {
+        "reported_at": at(5),
+        "stale": False,
+        "capacity": 0,
+        "neighbors": [],
+        "probes": [probe, sample("timeout")],
+        "certificate": at(0),
+    }
+    view._health({"health": health})
+    detail = capsys.readouterr().out
+    assert missing in detail.casefold() and detail.count("8" + unit) == 1
+
+
+def test_webview_and_console_explain_the_same_path_observations_in_both_languages():
+    import re
+    from pathlib import Path
+
+    from acp_gateway.cli.diagnostic_view import ORDER_HINTS, PROBE_HINTS
+
+    web = Path(__file__).resolve().parents[2] / "src/acp_gateway/webui/app.js"
+    messages = {
+        key: tuple(json.loads(raw))
+        for key, raw in re.findall(
+            r'    "((?:order|probe)-[\w-]+)": (\[.*\]),', web.read_text(encoding="utf-8")
+        )
+    }
+    probe = {f"probe-{key.removeprefix('probe-')}": text for key, text in PROBE_HINTS.items()}
+    order = {f"order-{key}": text for key, text in ORDER_HINTS.items()}
+    assert messages == probe | order

@@ -23,7 +23,7 @@ Computer  ·  home
   Device   online
   Contact   health report · 25s ago
   Path   via relay
-    Reachable paths first
+    Two successes raised a path's priority
     · direct / transport / 50s ago / 8 ms
       Timed out. Check connectivity and proxy timeouts.
     · via relay / response / 50s ago / same path / 8 ms
@@ -49,7 +49,17 @@ It cannot establish why Telegram failed or tie that task to the first record.
 | Order and “same path” | The order describes the last fallback choice. A matching sample covers that route. A hidden hop prevents comparison. |
 | Stale sample | The computer disconnected, the report aged out, the sample is at least 15 minutes old or the clock is unreliable. Do not rely on it for the current address. |
 | Refusal, TLS failure or timeout | Check permissions and certificates after a refusal. Silence alone cannot establish Wi-Fi isolation, a server outage or revocation. |
+| No sample | This path has no automatic check. Its response time is unknown. The [owned neighbors example](mesh-adaptive.md) shows how a real connection can still inform the next choice. |
 | WSS responded | The probe received an authentication challenge. It leaves login, execution and access to a model unverified. |
+
+Open **Mesh diagnostics** on the WebView computer map. In this example
+with test data, the direct check timed out. The `office → edge` path
+answered in 131 ms. The path through `edge` alone has no sample and the
+response through `laptop` is too old to describe the current connection.
+Check labels list hops from the connector to the dispatcher. The [map](mesh.md)
+shows tasks traveling in the opposite direction.
+
+![Four different transport observations in WebView](images/mesh-checks.png)
 
 `inbox` explicitly calls the API once for metadata. Owner access also opens
 and closes a temporary session. With `--device-file` only the delegated

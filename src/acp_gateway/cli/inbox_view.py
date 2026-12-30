@@ -408,7 +408,9 @@ class InboxView:
             values = [
                 _safe(path),
                 _local(check["checked_at"]),
-                str(check["elapsed_ms"]) + t(" ms", " мс"),
+                t("No sample", "Нет замера")
+                if check["result"] == "probe-unsupported"
+                else str(check["elapsed_ms"]) + t(" ms", " мс"),
             ]
             if check["stale"] or health["stale"]:
                 values.append(stale)

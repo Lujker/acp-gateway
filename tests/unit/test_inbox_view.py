@@ -245,7 +245,15 @@ def test_mesh_hints_separate_anonymous_transport_from_registration_and_expiry(la
     view.nodes({"nodes": [node]})
     text = capsys.readouterr().out.lower()
     for word in (
-        ["устарел", "переполн", "занят", "без входа", "довер", "выход", "сертификат"]
+        [
+            "устарел",
+            "переполн",
+            "занят",
+            "ответ wss без авторизации пк",
+            "довер",
+            "выход",
+            "сертификат",
+        ]
         if language == "ru"
         else ["stale", "overflow", "busy", "no login", "trust", "exit", "certificate"]
     ):

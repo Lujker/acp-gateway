@@ -93,6 +93,35 @@ async def serve():
     disabled = dict(
         computer, computer_id="retired", display_name="Архив", enabled=False, connected=False
     )
+    # Only the fleet grant may see these relays and the fallback reason.
+    computer["route"]["order_reason"] = "available"
+    computer["health"] = {
+        "reported_at": "2026-12-29T01:43:00+00:00",
+        "stale": False,
+        "certificate": "2027-06-30T00:00:00+00:00",
+        "neighbors": [],
+        "capacity": 0,
+        "active": 0,
+        "busy_at": None,
+        "refused_at": None,
+        "probes": [
+            {
+                "via": via,
+                "result": result,
+                "elapsed_ms": elapsed,
+                "stale": old,
+                "checked_at": "2026-12-29T01:20:00+00:00" if old else "2026-12-29T01:42:00+00:00",
+                "hop": None,
+            }
+            for via, result, elapsed, old in (
+                ([], "timeout", 2200, False),
+                (["office", "edge"], "auth-required", 131, False),
+                (["edge"], "probe-unsupported", 1, False),
+                (["laptop"], "auth-required", 988, True),
+                (["unlisted"], "certificate", 500, False),
+            )
+        ],
+    }
     fleet = [computer, office, edge, laptop, legacy, disabled]
     if os.getenv("ACPGW_FIXTURE_NAMES") == "en":
         names = ("Home PC", "Office gateway", "VPS", "Laptop", "Workshop", "Archive")
