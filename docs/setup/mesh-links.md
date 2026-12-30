@@ -11,6 +11,10 @@ confirms the receipt. Only the two endpoints have the discovery key.
 > Confirmation leaves listeners, discovery traffic and task permissions
 > unchanged. Manual `mesh lan-key` settings remain separate.
 
+After both computers show `ready`, you can [enable discovery for this
+hop](mesh-group-lan.md). Select the group, interface and full route on
+each PC.
+
 ## Before you start
 
 * Two of the same owner's computers in an [active group](mesh-groups.md)

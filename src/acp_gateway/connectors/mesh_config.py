@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -60,8 +61,17 @@ class LanPeer(BaseModel):
     """The port stays under local control. The address is valid for one attempt."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    discovery: Literal["lan"]
+    discovery: Literal["lan", "group"]
+    group: Node | None = None
     port: int = Field(default=8768, strict=True, ge=1, le=65535)
+
+    @model_validator(mode="after")
+    def _mode(self):
+        if (self.discovery == "group") != (self.group is not None):
+            raise ValueError("use a group name only with explicit group discovery")
+        if self.group and re.search(r"acpc_[a-z0-9_-]{43}", self.group):
+            raise ValueError("invalid discovery group")
+        return self
 
 
 class LanListener(LanPeer):
@@ -156,7 +166,23 @@ class MeshSettings(BaseModel):
             raise ValueError("a mesh listener is required only on a forwarding computer")
         if outgoing != self.peers.keys():
             raise ValueError("configure a peer address for each next hop and no others")
+        for peer in incoming & outgoing:
+            if (isinstance(self.listen, LanListener) and self.listen.group) or (
+                isinstance(self.peers[peer], LanPeer) and self.peers[peer].group
+            ):
+                raise ValueError("a discovery group requires one direction per pair")
         return incoming, outgoing
+
+    def group_pairs(self, node: str) -> dict[str, tuple[str, bool]]:
+        incoming, _ = self.neighbors(node)
+        pairs = {
+            peer: (addr.group, False)
+            for peer, addr in self.peers.items()
+            if isinstance(addr, LanPeer) and addr.group
+        }
+        if isinstance(self.listen, LanListener) and self.listen.group:
+            pairs.update({peer: (self.listen.group, True) for peer in incoming})
+        return pairs
 
     def lan_peers(self, node: str) -> set[str]:
         incoming, _ = self.neighbors(node)

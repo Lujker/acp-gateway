@@ -64,12 +64,19 @@ def run(config, args):
             from acp_gateway.connectors.mesh import MeshNetwork
             from acp_gateway.connectors.mesh_identity import MeshIdentity
 
+            mesh_config = config.settings.connector.mesh
+            group_source = None
+            if mesh_config.group_pairs(mesh_config.local_node(launch.computer_id)):
+                from acp_gateway.connectors.mesh_group_lan import Source
+
+                group_source = Source.bind(config, launch, credential)
             mesh = MeshNetwork(
-                config.settings.connector.mesh,
+                mesh_config,
                 MeshIdentity(config.settings.resolved_data_dir()),
                 launch.computer_id,
                 launch.dispatcher_url,
                 maintenance=maintenance,
+                group_source=group_source,
             )
         from acp_gateway.connectors.maintenance import can_reserve
         from acp_gateway.connectors.profiles import LocalProfiles

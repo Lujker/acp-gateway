@@ -148,7 +148,10 @@ A working session stays on its current route.
 
 On the same branch you can [agree on members and roles for your own PCs](docs/setup/mesh-groups.md).
 Both computers confirm the roster. Role checks work offline and leave
-network and task permissions unchanged.
+network and task permissions unchanged. After both sides
+[approve a discovery key](docs/setup/mesh-links.md), you can
+[select the group for a LAN hop](docs/setup/mesh-group-lan.md).
+The relay can then change addresses without editing the route.
 
 If you tried an earlier build of this branch, read the
 [local journal v2 upgrade notes](docs/setup/offline.md) before updating.

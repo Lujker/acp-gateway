@@ -84,6 +84,8 @@ async def _discover(link: Link, pair: Pair, port: int) -> Candidate | None:
     try:
         with _sender(link) as sock:
             for _ in range(2):
+                if not pair.current():
+                    return None
                 packet = query(pair, sock.getsockname(), port)
                 start = monotonic()
                 try:
@@ -124,10 +126,18 @@ class Discovery:
         self._budget = Rate(8)
 
     @classmethod
-    def from_settings(cls, settings, identity, node, contexts):
+    def from_settings(cls, settings, identity, node, contexts, *, group_source=None):
         incoming, _ = settings.neighbors(node)
         wanted = settings.lan_peers(node)
-        pairs = load_pairs(identity, wanted, contexts)
+        grouped = settings.group_pairs(node)
+        ordinary = wanted - grouped.keys()
+        pairs = load_pairs(identity, ordinary, contexts) if ordinary else {}
+        if group_source is not None:
+            for peer, (group, as_relay) in grouped.items():
+                try:
+                    pairs[peer] = group_source.load(identity, contexts, group, peer, as_relay)
+                except (ValueError, OSError):
+                    continue
         # Revoking discovery must leave the direct dispatcher route available.
         for name in sorted(wanted - pairs.keys()):
             get_logger(__name__).warning("LAN discovery key unavailable", neighbor=name)
@@ -271,10 +281,14 @@ class Responder:
     async def _refresh(self):
         active = await asyncio.to_thread(links, self.discovery.interfaces)
         for task, (peer, link) in list(self._streams.items()):
-            if (active is not None and link not in active) or not self.discovery.incoming[
-                peer
-            ].current():
+            pair = self.discovery.incoming[peer]
+            if active is not None and link not in active:
                 task.cancel()
+            elif not pair.current():
+                from acp_gateway.connectors.mesh_group_lan import holding
+
+                if not holding(pair):
+                    task.cancel()
         self._confirmed = active is not None
         if active is None:
             self.gate.retain(())

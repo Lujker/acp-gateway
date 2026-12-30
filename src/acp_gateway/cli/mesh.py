@@ -103,11 +103,25 @@ def run(cfg, args):
     if config.leaf_id and config.leaf_id != node:
         raise ValueError("leaf_id differs from the local mesh certificate")
     inbound, outbound = config.neighbors(node)
-    mesh = MeshNetwork(config, store, launch.computer_id if launch else node, url)
+    group_source = None
+    grouped = config.group_pairs(node)
+    if grouped:
+        if launch is None:
+            raise ValueError("use the saved connection to check a discovery group")
+        from acp_gateway.connectors.control import read_credential
+        from acp_gateway.connectors.mesh_group_lan import Source
+
+        group_source = Source.bind(cfg, launch, read_credential(launch.token_file))
+    mesh = MeshNetwork(
+        config, store, launch.computer_id if launch else node, url, group_source=group_source
+    )
     if mesh.discovery:
         for name in sorted(config.lan_peers(node)):
             mesh.discovery.require(name)
-            print_line(f"LAN discovery with pinned peer {name}")
+            if name in grouped:
+                print_line(f"LAN discovery with pinned peer {name} · group {grouped[name][0]}")
+            else:
+                print_line(f"LAN discovery with pinned peer {name}")
         for interface in config.lan_interfaces:
             print_line(f"Interface {interface.name} · cost {interface.cost}")
     if config.relay_only:

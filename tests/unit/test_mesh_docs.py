@@ -214,3 +214,31 @@ def test_discovery_consent_guides_agree_on_direction_and_artifacts():
         assert before.out == after.document
     files = [c.out for c in commands if hasattr(c, "out")]
     assert len(set(files)) == len(files) and all(f.parent == Path("exchange") for f in files)
+
+
+def test_group_lan_examples_select_the_approved_direction_and_do_not_mix_manual_keys():
+    parser = _build_parser()
+    examples = []
+    for suffix in ("", ".ru"):
+        guide = (GUIDES / f"mesh-group-lan{suffix}.md").read_text(encoding="utf-8")
+        assert "flowchart LR" in guide and "HTTP 401" in guide
+        for target in re.findall(r"\]\(([^)]+)\)", guide):
+            assert (GUIDES / target).is_file()
+        desktop, mini = topology(guide, first_pair=False)
+        lines = re.findall(r"^acpgw (.+)$", guide, re.M)
+        commands = [parser.parse_args(shlex.split(line)) for line in lines]
+        examples.append((desktop, mini, lines))
+    assert examples[0] == examples[1]
+    assert desktop.paths == mini.paths == (("pc_desk", "pc_mini"),)
+    assert desktop.group_pairs("pc_desk") == {"pc_mini": ("home", False)}
+    assert mini.group_pairs("pc_mini") == {"pc_desk": ("home", True)}
+    assert desktop.peers["pc_mini"].port == mini.listen.port == 8768
+    assert desktop.lan_interfaces[0].network == mini.lan_interfaces[0].network
+    assert not desktop.leaf_id and not mini.leaf_id
+    assert [c.mesh_action for c in commands] == ["group", "interfaces", "check", "check", "link"]
+    invite, _, check, probe, stop = commands
+    assert invite.group_action == "invite" and invite.name == stop.name == "home"
+    assert invite.member == [["exchange/desk.reg", "worker"], ["exchange/mini.reg", "relay"]]
+    assert invite.ttl == 3600 and not check.dispatcher_url and check.probe is None
+    assert probe.probe == 1 and not probe.dispatcher_url
+    assert stop.link_action == "revoke" and stop.peer == "pc_mini"

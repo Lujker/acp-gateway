@@ -110,7 +110,20 @@ async def _copy(reader, writer):
             await writer.drain()
 
 
-async def _pump(incoming, outgoing):
+async def _watch_permissions(pairs):
+    from acp_gateway.connectors.mesh_group_lan import CHECK_INTERVAL, holding
+
+    while True:
+        delay = CHECK_INTERVAL
+        for pair in pairs:
+            if not pair.current():
+                if not holding(pair):
+                    return
+                delay = min(delay, 0.02)
+        await asyncio.sleep(delay)
+
+
+async def _pump(incoming, outgoing, *, pairs=()):
     """Constant-sized buffers, backpressure and symmetric teardown on either EOF."""
     local_reader, local_writer = incoming
     remote_reader, remote_writer = outgoing
@@ -118,6 +131,8 @@ async def _pump(incoming, outgoing):
         asyncio.create_task(_copy(local_reader, remote_writer)),
         asyncio.create_task(_copy(remote_reader, local_writer)),
     )
+    if pairs:
+        tasks += (asyncio.create_task(_watch_permissions(pairs)),)
     try:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
@@ -140,19 +155,27 @@ class MeshNetwork:
         url: str,
         *,
         maintenance=None,
+        group_source=None,
     ):
         self.url = mesh_endpoint(url)
         self.computer_id = node
         node = self.node = settings.local_node(node)
         self.settings = settings
         self.routes = settings.routes(node)
+        self._grouped = settings.group_pairs(node)
         self.contexts = identity.contexts(node, *settings.neighbors(node))
         self.discovery = None
         self._responder = None
         if settings.lan_interfaces:
             from acp_gateway.connectors.mesh_lan import Discovery
 
-            self.discovery = Discovery.from_settings(settings, identity, node, self.contexts)
+            if group_source is not None and (
+                group_source.launch.dispatcher_url != url or group_source.launch.computer_id != node
+            ):
+                group_source = None
+            self.discovery = Discovery.from_settings(
+                settings, identity, node, self.contexts, group_source=group_source
+            )
         self.maintenance = maintenance
         self.history = ProbeHistory()
         self._active: set[asyncio.Task] = set()
@@ -165,6 +188,16 @@ class MeshNetwork:
         }
         if maintenance is not None and settings.listen:
             maintenance.services.append(self)
+
+    def _permissions(self, path):
+        if not self._grouped:
+            return ()
+        idx = path.index(self.node)
+        adjacent = path[max(idx - 1, 0) : idx] + path[idx + 1 : idx + 2]
+        try:
+            return tuple(self.discovery.require(peer) for peer in adjacent if peer in self._grouped)
+        except ValueError:
+            raise MeshRefused("discovery group is no longer active") from None
 
     def maintenance_status(self):
         # A relay cannot inspect which agent is busy inside an encrypted stream.
@@ -313,6 +346,13 @@ class MeshNetwork:
             return
         try:
             async with asyncio.timeout(_HANDSHAKE):
+                try:
+                    pairs = self._permissions(path)
+                except MeshRefused:
+                    self.history.refused_at = monotonic()
+                    writer.write(_DENIED)
+                    await writer.drain()
+                    return
                 writer.write(_ACCEPTED)
                 await writer.drain()
                 # Allow only an initial TLS handshake, even from a pinned neighbor.
@@ -321,9 +361,13 @@ class MeshNetwork:
                 start = await reader.readexactly(6)
                 if start[:3] not in {b"\x16\x03\x01", b"\x16\x03\x03"} or start[5] != 1:
                     return
+                try:
+                    self._permissions(path)
+                except MeshRefused:
+                    return
                 upstream[1].write(start)
                 await upstream[1].drain()
-            await _pump((reader, writer), upstream)
+            await _pump((reader, writer), upstream, pairs=pairs)
         finally:
             await _close(upstream[1])
 
@@ -459,6 +503,7 @@ class MeshNetwork:
             raise MeshUnavailable("mesh setup timed out") from None
 
         try:
+            pairs = self._permissions(path)
             with contextlib.ExitStack() as stack:
                 first, second = socket.socketpair()
                 stack.callback(first.close)
@@ -466,7 +511,7 @@ class MeshNetwork:
                 first.setblocking(False)
                 second.setblocking(False)
                 local = await asyncio.open_connection(sock=second, limit=_BUFFER)
-                task = asyncio.create_task(_pump(local, remote))
+                task = asyncio.create_task(_pump(local, remote, pairs=pairs))
                 try:
                     yield first
                 finally:

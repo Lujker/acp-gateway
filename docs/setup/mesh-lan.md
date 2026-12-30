@@ -6,6 +6,9 @@
 Discovery is off by default. Existing configurations with `host` use
 their configured addresses without sending discovery packets.
 
+This guide covers a manually shared discovery key. For a confirmed pair
+in your own group, [select the group on both PCs](mesh-group-lan.md) instead.
+
 Your PC `home` and a small relay `mini` are on the same LAN. Both receive
 their IP addresses from the router. If `home` loses its direct connection
 to the dispatcher while `mini` stays connected, the next attempt can find

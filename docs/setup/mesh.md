@@ -21,7 +21,8 @@ This example uses fictitious computers and data. The map shows the current
 or last known path for the selected PC. The map never scans the network.
 
 If the neighboring PC changes IP addresses, the dynamic mesh branch adds
-[opt-in LAN discovery for a pinned pair](mesh-lan.md). The static examples
+[opt-in LAN discovery for a pinned pair](mesh-lan.md). Members of your own
+group can [use a jointly approved key](mesh-group-lan.md). The static examples
 below continue to work without discovery packets.
 
 ## How a path is selected

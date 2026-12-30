@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
 
 from acp_gateway.connectors import mesh_group as g
 from acp_gateway.connectors import offline_clock as clock
-from acp_gateway.connectors.offline_storage import JournalLayout, local_journal
+from acp_gateway.connectors.offline_storage import JournalLayout, _private, local_journal
 
 MAX_GROUPS = 64
 _SCHEMA = """
@@ -233,12 +236,61 @@ class Ledger:
         _commit(self.db)
 
 
+def stop_name(code, peer=None):
+    """One local stop per signed revision or per pair within it. No path from a packet."""
+    binding = (code + ":" + (peer or "")).encode("ascii")
+    return ".discovery-stop-" + hashlib.sha256(binding).hexdigest()
+
+
+def _pending(directory, db):
+    # A running link can notice a missing pin or a clock reset while a CLI
+    # transaction holds the writer lease. Finish those stops under the next
+    # normal local lease, before a grant can be issued or loaded again.
+    with os.scandir(directory) as entries:
+        pending = set()
+        for entry in entries:
+            if re.fullmatch(r"\.discovery-stop-[a-f0-9]{64}", entry.name):
+                if len(pending) >= 512:
+                    raise ValueError("too many pending discovery stops")
+                pending.add(entry.name)
+    if not pending:
+        return
+    for name in pending:
+        if _private(directory / name).st_size:
+            raise ValueError("invalid discovery stop")
+    if db.execute("PRAGMA user_version").fetchone()[0] == 2:
+        for (code,) in db.execute(
+            "SELECT code FROM membership WHERE side='member' AND state='active'"
+        ).fetchall():
+            if stop_name(code) in pending:
+                db.execute(
+                    "UPDATE membership SET state='expired',packet=NULL WHERE side='member' "
+                    "AND code=? AND state='active'",
+                    (code,),
+                )
+        for code, peer in db.execute(
+            "SELECT code,peer FROM links WHERE side='member' AND state='ready'"
+        ).fetchall():
+            if stop_name(code, peer) in pending:
+                db.execute(
+                    "UPDATE links SET state='revoked',material=NULL,packet=NULL,envelope=NULL "
+                    "WHERE side='member' AND code=? AND peer=? AND state='ready'",
+                    (code, peer),
+                )
+    # A lost write or crash leaves an idempotent stop. Old processes cannot
+    # revoke a replacement key because its signed offer has a different code.
+    _commit(db)
+    for name in pending:
+        (directory / name).unlink()
+
+
 @contextmanager
 def open_groups(data, *, create=False):
     if not create and not (data / "groups").exists():
         raise ValueError("no local group registry")
     try:
         with local_journal(data, _LAYOUT, create=create) as db:
+            _pending(data / "groups", db)
             yield Ledger(db)
     except (OSError, sqlite3.Error):
         raise ValueError("group storage unavailable, check local permissions") from None

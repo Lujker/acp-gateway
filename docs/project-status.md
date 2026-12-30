@@ -48,6 +48,14 @@ lets an address change without publishing a stable computer name in the
 query. A two-hop WSS recovery test used loopback in place of multicast
 delivery. Physical router and radio acceptance are still open.
 
+A [signed group of the owner's devices](setup/mesh-groups.md) defines roles
+and offline deadlines. Two pinned members can [agree on a discovery
+key](setup/mesh-links.md) by carrying documents and then [enable the group
+on one LAN hop](setup/mesh-group-lan.md). The first agreement or forwarding
+operation upgrades the separate local group registry to v2. Earlier builds
+cannot open that registry. Address changes and withdrawals were exercised
+on loopback. Acceptance on two physical computers is still open.
+
 During an outage the [reconnect timer](setup/mesh.md#when-a-connection-returns)
 can act on a local address change or a long pause. A single early attempt is
 spread over time. An absent signal leaves the timer in place. The
