@@ -185,7 +185,7 @@ final class Panel {
                         + ClientIdentity.display(profile.self.pin())
                         + "\n\nacpgw mesh lan-key "
                         + name
-                        + "\n\nacpgw mesh interfaces");
+                        + "\n\nacpgw mesh interfaces --subnets");
     }
 
     void commands() {
@@ -223,11 +223,13 @@ final class Panel {
         title(R.id.command_tail, R.string.task_share_note);
         text(
                 R.id.commands,
-                "acpgw offline prepare --json\n\nacpgw offline share TASK_ID --with "
+                "acpgw mesh interfaces --subnets\n\n"
+                    + "acpgw offline prepare --json\n\n"
+                    + "acpgw offline share TASK_ID --with "
                         + profile.self.name
                         + " --fingerprint "
                         + ClientIdentity.display(profile.self.pin())
-                        + " --link INTERFACE "
+                        + " --link \"INTERFACE\" "
                         + profile.pc.lan
                         + " --port "
                         + profile.pc.port);

@@ -35,7 +35,7 @@
     <string name="name_field">Mesh ID компьютера, например mini</string>
     <string name="network_label">Подсеть Wi-Fi</string>
     <string name="port_label">Порт общего доступа</string>
-    <string name="network_help">Укажите подсеть из acpgw mesh interfaces на ПК, например 192.168.10.0/24.</string>
+    <string name="network_help">Выполните на ПК acpgw mesh interfaces --subnets. Введите подсеть из второй колонки, например 192.168.10.0/24.</string>
     <string name="finish_pair">Связать с этим ПК</string>
     <string name="pick_again">Выбрать другой файл</string>
     <string name="network_heading">Пара и сеть</string>
@@ -115,7 +115,7 @@
     <string name="busy_link">Ожидаем ответа ПК…</string>
     <string name="cancel_link">Перестать ждать</string>
     <string name="cancelled_link">Связь закрыта. Перед следующим действием обновите отчёт.</string>
-    <string name="task_help">На ПК подготовьте отчёт. Подставьте его ID и имя сетевого интерфейса, затем оставьте окно доступа открытым.</string>
+    <string name="task_help">На ПК подготовьте отчёт. Вместо TASK_ID укажите его ID, а вместо INTERFACE укажите имя адаптера из первой колонки. Оставьте окно доступа открытым.</string>
     <string name="task_share_note">Эта команда открывает только просмотр. Дополнительные действия разрешайте отдельно на ПК.</string>
     <string name="actions_running">Ожидание ответа</string>
     <string name="pair_lost">После ухода с экрана ключ нужно выбрать заново.</string>

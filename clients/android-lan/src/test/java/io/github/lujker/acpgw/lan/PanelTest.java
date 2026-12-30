@@ -153,6 +153,7 @@ public final class PanelTest {
         render("phone-ru", 390, 844);
         panel.commands();
         assertTrue(text(R.id.commands).contains("acpgw mesh lan-key " + phone.self.name));
+        assertTrue(text(R.id.commands).endsWith("acpgw mesh interfaces --subnets"));
         assertFalse(text(R.id.commands).contains("PRIVATE"));
         assertTrue(
                 text(R.id.commands)
@@ -185,8 +186,11 @@ public final class PanelTest {
         assertTrue(activity.findViewById(R.id.open).isEnabled());
         render("choose-ru", 390, 844);
         panel.commands();
+        assertTrue(text(R.id.commands).startsWith("acpgw mesh interfaces --subnets\n"));
         assertTrue(text(R.id.commands).contains("--with " + phone.self.name));
-        assertTrue(text(R.id.commands).contains("--port 8769"));
+        assertTrue(
+                text(R.id.commands).contains("--link \"INTERFACE\" 192.168.10.0/24 --port 8769"));
+        render("share-ru", 390, 1280);
         app.read(ReportTest.ID, path).execute();
         panel.report(app);
         panel.connection(WifiLinks.State.READY);
@@ -339,6 +343,9 @@ public final class PanelTest {
         panel.choose(phone);
         panel.connection(WifiLinks.State.AMBIGUOUS);
         render("ambiguous-en", 320, 760);
+        panel.commands();
+        render("share-en", 320, 1350);
+        panel.commands();
         panel.connection(WifiLinks.State.PERMISSION);
         render("permission-en", 320, 940);
         pc.state = 2;
