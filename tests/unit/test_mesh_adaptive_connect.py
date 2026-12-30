@@ -321,7 +321,7 @@ async def test_local_udp_failure_does_not_count_as_a_neighbor_measurement(lab, m
 
     disc = mesh_lan.Discovery((), {}, set())
     monkeypatch.setattr(disc, "require", lambda p: SimpleNamespace(current=lambda: True))
-    monkeypatch.setattr(mesh_lan, "links", lambda items: [object()])
+    monkeypatch.setattr(mesh_lan, "links", lambda items: [SimpleNamespace(cost=0)])
     sock = SimpleNamespace(getsockname=lambda: ("127.0.0.1", 4242))
 
     def sender(_):

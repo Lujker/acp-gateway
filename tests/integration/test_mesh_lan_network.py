@@ -327,3 +327,47 @@ async def test_lan_notice_rebinds_before_timer_without_triggering_a_probe(
             await exchange(SimpleNamespace(mesh=client, trust=trust))
             assert island.sent == [ports["mini"]] and seen == [b"only-on-wire"]
         assert all(sock.fileno() < 0 for sock in island.servers)
+
+
+async def test_priority_does_not_wait_for_silent_backup_before_mutual_tls(
+    tmp_path, stores, island, monkeypatch
+):
+    """The preferred interface uses real UDP, TCP and TLS. No second route is opened."""
+    from ipaddress import IPv4Interface
+
+    from acp_gateway.connectors import mesh_lan as lan
+
+    pending = asyncio.Event()
+    finished = []
+    quiet = lan.Link("standby", IPv4Interface("127.0.1.2/24"), 7)
+    active = lan.Link("home", IPv4Interface(island.client + "/24"), 0)
+    local = lan.links
+    lookup = lan._discover
+
+    def inventory(names):
+        return [active, quiet] if names[0].name == "home" else local(names)
+
+    async def find(link, pair, port):
+        if link == quiet:
+            pending.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                finished.append(link)
+        await pending.wait()
+        return await lookup(link, pair, port)
+
+    monkeypatch.setattr(lan, "links", inventory)
+    monkeypatch.setattr(lan, "_discover", find)
+    async with (
+        relay_ports("mini", island=island) as ports,
+        tls_echo(tmp_path) as (url, trust, seen),
+    ):
+        client, relay = network(stores, ports["mini"], url)
+        async with relay.forwarding():
+            await asyncio.wait_for(exchange(SimpleNamespace(mesh=client, trust=trust)), 5)
+            assert finished == [quiet]
+        assert seen == [b"only-on-wire"]
+        assert island.sent == [ports["mini"]]
+        assert relay.maintenance_status() == {"running_sessions": 0}
+        assert all(sock.fileno() < 0 for sock in island.servers)

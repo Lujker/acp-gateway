@@ -351,3 +351,180 @@ async def test_other_adapter_churn_or_read_error_keeps_the_healthy_path(event, m
         assert cancelled == [True]
     finally:
         await responder.close()
+
+
+@pytest.mark.parametrize("event", ["ok", "withdraw", "address", "age", "cancel", "failed-query"])
+async def test_priority_releases_silent_backup_before_handoff(monkeypatch, event):
+    """Stop the remaining UDP work before TCP ownership passes to the TLS client."""
+    from acp_gateway.connectors import mesh_lan as lan
+
+    first = link(SRC[0])
+    standby = link("192.168.11.2", "usb", 9)
+    active = [standby, first]
+    issued, stopping, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    calls, closed = [], []
+    now = [30.0]
+    sock = SimpleNamespace(close=lambda: closed.append(True))
+
+    async def find(item, pair, port):
+        calls.append(item)
+        if item == standby:
+            issued.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopping.set()
+                await release.wait()
+                if event == "withdraw":
+                    monkeypatch.setattr(Pair, "current", lambda _: False)
+                elif event == "address":
+                    active.remove(first)
+                elif event == "age":
+                    now[0] += 2
+                elif event == "failed-query":
+                    raise ValueError("lookup failed")
+        await issued.wait()
+        return lan.Candidate(first, DST[0], 0.1, now[0])
+
+    async def dial(choice, port):
+        assert choice.link == first and issued.is_set() and not stopping.is_set()
+        return sock
+
+    monkeypatch.setattr(lan, "links", lambda _: list(active))
+    monkeypatch.setattr(lan, "monotonic", lambda: now[0])
+    monkeypatch.setattr(lan, "_discover", find)
+    monkeypatch.setattr(lan, "_tcp", dial)
+    session = lan.Discovery((), {"mini": PC}, set())
+    attempt = asyncio.create_task(session.connect("mini", SERVICE))
+    try:
+        await asyncio.wait_for(stopping.wait(), 2)
+        assert not attempt.done()
+        if event == "cancel":
+            attempt.cancel()
+        release.set()
+        if event == "ok":
+            assert await attempt is sock
+        else:
+            error = {
+                "cancel": asyncio.CancelledError,
+                "withdraw": ValueError,
+                "address": OSError,
+                "age": OSError,
+                "failed-query": ValueError,
+            }[event]
+            with pytest.raises(error):
+                await attempt
+        assert closed == ([] if event == "ok" else [True])
+        assert session.skipped == int(event in {"address", "age"})
+        assert len(calls) == 2 and set(calls) == {standby, first}
+    finally:
+        release.set()
+        attempt.cancel()
+        await asyncio.gather(attempt, return_exceptions=True)
+
+
+@pytest.mark.parametrize("result", ["unavailable", "moved", "denied"])
+async def test_priority_keeps_backup_in_flight_until_dial_is_valid(monkeypatch, result):
+    from acp_gateway.connectors import mesh_lan as lan
+
+    first = link(SRC[0])
+    backup = link("192.168.11.2", "usb", 8)
+    active = [first, backup]
+    issued, tried = asyncio.Event(), asyncio.Event()
+    calls, closed = [], []
+
+    async def find(item, pair, port):
+        if item == backup:
+            issued.set()
+            await tried.wait()
+            return lan.Candidate(item, "192.168.11.5", 0.01, lan.monotonic())
+        await issued.wait()
+        return lan.Candidate(item, DST[0], 0.12, lan.monotonic())
+
+    async def dial(choice, port):
+        calls.append(choice.link)
+        if choice.link == first:
+            assert issued.is_set()
+            tried.set()
+            if result == "unavailable":
+                raise OSError
+            if result == "denied":
+                raise PermissionError
+            active.remove(first)
+        return SimpleNamespace(close=lambda: closed.append(choice.link), link=choice.link)
+
+    monkeypatch.setattr(lan, "links", lambda _: list(active))
+    monkeypatch.setattr(lan, "_discover", find)
+    monkeypatch.setattr(lan, "_tcp", dial)
+    session = lan.Discovery((), {"mini": PC}, set())
+    chosen = await asyncio.wait_for(session.connect("mini", SERVICE), 2)
+    assert chosen.link == backup and calls == [first, backup]
+    assert closed == ([first] if result == "moved" else [])
+    assert session.skipped == int(result != "unavailable")
+
+
+@pytest.mark.parametrize("cost", [0, 3])
+async def test_priority_waits_for_equal_or_preferred_responses(monkeypatch, cost):
+    from acp_gateway.connectors import mesh_lan as lan
+
+    early = link(SRC[0], "early", cost)
+    later = link("192.168.11.2", "later", 0)
+    answered = asyncio.Event()
+    dials = []
+
+    async def find(item, pair, port):
+        if item == early:
+            answered.set()
+            return lan.Candidate(item, DST[0], 0.02, lan.monotonic())
+        await answered.wait()
+        await asyncio.sleep(0)
+        return lan.Candidate(item, "192.168.11.4", 0.12 if cost else 0.01, lan.monotonic())
+
+    async def dial(choice, port):
+        dials.append(choice.link)
+        return SimpleNamespace(close=lambda: None)
+
+    monkeypatch.setattr(lan, "links", lambda _: [early, later])
+    monkeypatch.setattr(lan, "_discover", find)
+    monkeypatch.setattr(lan, "_tcp", dial)
+    await lan.Discovery((), {"mini": PC}, set()).connect("mini", SERVICE)
+    assert dials == [later]
+
+
+@pytest.mark.parametrize("event", ["error", "cancel"])
+async def test_priority_failure_drains_all_interface_queries(monkeypatch, event):
+    from acp_gateway.connectors import mesh_lan as lan
+
+    active = [link(f"192.168.{n}.2", f"usb{n}", n // 2) for n in range(4)]
+    ready, waiting = asyncio.Event(), asyncio.Event()
+    started, pending = [], set()
+
+    async def find(item, pair, port):
+        started.append(item)
+        pending.add(asyncio.current_task())
+        if len(started) == len(active):
+            ready.set()
+        try:
+            await ready.wait()
+            if event == "error" and item == active[0]:
+                raise ValueError("lookup failed")
+            await waiting.wait()
+        finally:
+            pending.remove(asyncio.current_task())
+
+    monkeypatch.setattr(lan, "links", lambda _: active)
+    monkeypatch.setattr(lan, "_discover", find)
+    monkeypatch.setattr(lan, "_tcp", lambda *_: pytest.fail("no address"))
+    session = lan.Discovery((), {"mini": PC}, set())
+    attempt = asyncio.create_task(session.connect("mini", SERVICE))
+    try:
+        await asyncio.wait_for(ready.wait(), 2)
+        if event == "cancel":
+            attempt.cancel()
+        with pytest.raises(asyncio.CancelledError if event == "cancel" else ValueError):
+            await asyncio.wait_for(attempt, 2)
+        assert not pending
+    finally:
+        waiting.set()
+        attempt.cancel()
+        await asyncio.gather(attempt, *pending, return_exceptions=True)

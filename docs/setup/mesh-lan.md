@@ -88,6 +88,14 @@ connector:
       mini: {discovery: lan, port: 8768}
 ```
 
+In this example, discovery starts on both adapters at once. If `wlan0`
+answers and the TCP connection passes the local checks, a silent `usb0`
+does not delay TLS. If only `usb0` answers, the connector gives `wlan0`
+its full discovery window. Equal costs also require waiting for both
+lookups to finish to compare response times. Each lookup uses at most
+two 200 ms windows, plus scheduling overhead. A failed TCP connection
+can still use the other result. A TLS rejection stops the attempt.
+
 Example for `mini`. The exact home subnet here must be replaced with
 your own. Omitting `network` enables discovery on **any** eligible private
 network on that adapter, including guest Wi-Fi. For a dedicated relay,

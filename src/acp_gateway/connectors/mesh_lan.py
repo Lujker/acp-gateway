@@ -192,22 +192,62 @@ class Discovery:
         if not local:
             self.skipped += 1
             raise OSError("no confirmed LAN interface")
-        candidates = await asyncio.gather(*(self._candidate(item, pair, port) for item in local))
+        # Start every permitted lookup together. Only equal costs need to
+        # wait for one another, including a potentially faster second reply.
+        tiers = {}
+        selected = None
+        try:
+            try:
+                for item in local:
+                    group = tiers.setdefault(item.cost, [])
+                    group.append(asyncio.create_task(self._candidate(item, pair, port)))
+                for cost in sorted(tiers):
+                    candidates = await asyncio.gather(*tiers[cost])
+                    del tiers[cost]
+                    self.require(peer)
+                    selected = await self._dial(peer, port, candidates)
+                    if selected is not None:
+                        break
+            finally:
+                # A higher-cost lookup can still rescue a failed TCP dial.
+                # Stop it only after success, cancellation or a fatal error.
+                pending = [task for group in tiers.values() for task in group]
+                if pending:
+                    cancelled = {task for task in pending if task.cancel()}
+                    outcomes = await asyncio.gather(*pending, return_exceptions=True)
+
+            if selected is None:
+                self.require(peer)
+                raise OSError("LAN peer unavailable")
+            choice, sock = selected
+            if pending:
+                for task, result in zip(pending, outcomes, strict=True):
+                    if task in cancelled and isinstance(result, asyncio.CancelledError):
+                        continue
+                    if isinstance(result, BaseException):
+                        raise result
+                # Draining the other sockets yielded control. The address and
+                # local consent must still hold before handing the stream to TLS.
+                if not await self._current(peer, choice):
+                    raise OSError("LAN peer unavailable")
+            return sock
+        except BaseException:
+            if selected is not None:
+                selected[1].close()
+            raise
+
+    async def _current(self, peer, choice):
+        active = await asyncio.to_thread(links, self.interfaces)
         self.require(peer)
-        ranked = sorted(
-            (c for c in candidates if c is not None), key=lambda c: (c.link.cost, c.latency)
-        )
-        for choice in ranked:
-            if not choice.link.allows(choice.host):
+        if choice.link in (active or ()) and 0 <= monotonic() - choice.observed < _MAX_AGE:
+            return True
+        self.skipped += 1
+        return False
+
+    async def _dial(self, peer, port, candidates):
+        for choice in sorted((c for c in candidates if c is not None), key=lambda c: c.latency):
+            if not choice.link.allows(choice.host) or not await self._current(peer, choice):
                 continue
-            current = await asyncio.to_thread(links, self.interfaces)
-            if (
-                choice.link not in (current or ())
-                or not 0 <= monotonic() - choice.observed < _MAX_AGE
-            ):
-                self.skipped += 1
-                continue
-            self.require(peer)
             try:
                 sock = await _tcp(choice, port)
             except PermissionError:
@@ -216,21 +256,13 @@ class Discovery:
             except OSError:
                 continue
             try:
-                current = await asyncio.to_thread(links, self.interfaces)
-                self.require(peer)
-                if (
-                    choice.link not in (current or ())
-                    or not 0 <= monotonic() - choice.observed < _MAX_AGE
-                ):
-                    self.skipped += 1
-                    sock.close()
-                    continue
-                return sock
+                if await self._current(peer, choice):
+                    return choice, sock
             except BaseException:
                 sock.close()
                 raise
-        self.require(peer)
-        raise OSError("LAN peer unavailable")
+            sock.close()
+        return None
 
 
 class Responder:
