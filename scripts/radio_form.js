@@ -19,6 +19,8 @@
     changed: t("Условия изменились", "Changed conditions"),
     charging: t("Подключена зарядка", "Charging"),
     "clock-reset": t("Сброс часов", "Clock reset"),
+    within: t("В пределах", "Within limit"),
+    "at-limit": t("Равно пределу", "At the limit"),
   });
   const units = { nWh: t("нВт·ч", "nWh"), uWh: t("мкВт·ч", "µWh"), mWh: t("мВт·ч", "mWh") };
   for (const id of config.meters) {
@@ -69,14 +71,13 @@
   function fail(ctrl, text) {
     const details = ctrl.closest("details");
     if (details) details.open = true;
-    message(text, true);
+    if (alert.className !== "stop") message(text, true);
     ctrl.setCustomValidity(text);
     ctrl.focus();
     ctrl.reportValidity();
     throw invalid;
   }
-  function number(ctrl, max = config.maxCount, low = 0, required = false) {
-    ctrl.setCustomValidity("");
+  function parse(ctrl, max = config.maxCount, low = 0, required = false) {
     const s = ctrl.value.trim();
     if (!required && s === "") return null;
     const digits = s.replace(/^0+(?=[0-9])/, "");
@@ -86,11 +87,22 @@
       digits.length > limit.length ||
       (digits.length === limit.length && digits > limit) ||
       Number(digits) < low
-    ) {
-      fail(ctrl, t("Введите целое число от ", "Enter an integer from ") + low + t(" до ", " to ") + limit);
-    }
+    )
+      return invalid;
     // Preserve long decimal strings, including those from a previous run.
     return digits.length > 15 ? digits : Number(digits);
+  }
+  function number(ctrl, max = config.maxCount, low = 0, required = false) {
+    ctrl.setCustomValidity("");
+    const value = parse(ctrl, max, low, required);
+    if (value === invalid)
+      fail(ctrl, t("Введите целое число от ", "Enter an integer from ") + low + t(" до ", " to ") + max);
+    return value;
+  }
+  // An unfinished reading must not steal focus or suppress a different meter's warning.
+  function draftNumber(ctrl, max, low) {
+    const value = parse(ctrl, max, low);
+    return value === invalid ? null : value;
   }
   function guarded(action) {
     return () => {
@@ -197,9 +209,9 @@
   const span = input(goals, "window_ms", t("Длина окна, мс", "Window, ms"), study.plan.window_ms);
   const slack = input(goals, "slack_ms", t("Допуск, мс", "Tolerance, ms"), study.plan.slack_ms);
   const limits = {};
-  for (const key of ["phone_mw", "peer_mw", "bytes_per_second"]) {
-    const unit = key === "bytes_per_second" ? t("Б/с", "B/s") : t("мВт", "mW");
-    limits[key] = input(caps, key, labels[key] + ", " + unit, study.plan[key]);
+  const metricUnit = (key) => (key === "bytes_per_second" ? t("Б/с", "B/s") : t("мВт", "mW"));
+  for (const key of Object.keys(config.clocks)) {
+    limits[key] = input(caps, key, labels[key] + ", " + metricUnit(key), study.plan[key]);
   }
   fields.append(
     el("legend", {}, t("Условия и приборы", "Conditions and meters")),
@@ -286,22 +298,23 @@
       const duration = input(reading, prefix + "-ms", t("Время, мс", "Time, ms"), data?.meter_ms[key]);
       parts[key] = { start, end, duration };
     }
-    function read() {
+    function read(draft) {
+      const get = draft ? draftNumber : number;
       const result = {
-        ms: number(observer, day, 1),
+        ms: get(observer, day, 1),
         phone: null,
         peer: null,
         bytes: null,
         meter_ms: { phone: null, peer: null, traffic: null },
       };
       for (const [key, x] of Object.entries(parts)) {
-        result.meter_ms[key] = number(x.duration, day, 1);
+        result.meter_ms[key] = get(x.duration, day, 1);
         if (!x.start) continue;
-        const first = number(x.start);
+        const first = get(x.start);
         if (!x.end) result.bytes = first;
         else {
-          const last = number(x.end);
-          if ((first === null) !== (last === null))
+          const last = get(x.end);
+          if (!draft && (first === null) !== (last === null))
             fail(
               first === null ? x.start : x.end,
               t(
@@ -309,7 +322,7 @@
                 "Both readings are required. Leave both blank if unavailable.",
               ),
             );
-          if (first !== null) result[key] = [first, last];
+          if (first !== null && last !== null) result[key] = [first, last];
         }
       }
       const partsKnown = Object.values(result.meter_ms).some((x) => x !== null);
@@ -323,6 +336,103 @@
         : null;
     }
     return { group, read };
+  }
+
+  // Match study_radio.py for each meter independently. Keep the two rates as
+  // integer ratios. A single counter step can matter even above 2^53.
+  function rate(block, key) {
+    const sample = key === "traffic" ? block.bytes : block[key];
+    if (sample === null) return { error: "unavailable" };
+    const elapsed = block.meter_ms[key];
+    if (elapsed === null) return { error: "meter-time-unavailable" };
+    if (key === "traffic") return { n: BigInt(sample) * 1000n, d: BigInt(elapsed) };
+    const [start, end] = sample.map(BigInt);
+    const [kind, unit] = study.meters[key].split("-");
+    if (kind === "remaining" && (start === 0n || end === 0n)) return { error: "missing-level" };
+    const used = kind === "remaining" ? start - end : end - start;
+    if (used < 0n) return { error: "counter-direction" };
+    if (used === 0n) return { error: "below-resolution" };
+    return { n: used * BigInt(config.energy[unit]) * 18n, d: BigInt(elapsed) * 5n };
+  }
+  function comparison(row, metric) {
+    if (row.setup !== "matched") return { state: "setup." + row.setup };
+    const { idle, trial } = row;
+    if (idle?.ms == null || trial?.ms == null) return { state: "observer-time-unavailable" };
+    const outside = (a, b) => Math.abs(a - b) > study.plan.slack_ms;
+    if (outside(idle.ms, trial.ms)) return { state: "duration-mismatch" };
+    const key = config.clocks[metric];
+    const a = rate(idle, key),
+      b = rate(trial, key);
+    if (a.error) return { state: a.error, phase: "idle" };
+    if (b.error) return { state: b.error, phase: "trial" };
+    const first = idle.meter_ms[key],
+      last = trial.meter_ms[key];
+    if (outside(idle.ms, first) || outside(trial.ms, last) || outside(first, last))
+      return { state: "meter-drift" };
+    const n = b.n * a.d - a.n * b.d,
+      d = a.d * b.d;
+    const cap = study.plan[metric];
+    if (cap === null) return { state: "no-budget", n, d };
+    const limit = BigInt(cap) * d;
+    return { state: n > limit ? "over-budget" : n === limit ? "at-limit" : "within", n, d };
+  }
+  function growth({ n, d }, metric) {
+    if (n === undefined) return "—";
+    const scaled = (n < 0n ? -n : n) * 1000n;
+    const digits = scaled / d,
+      more = scaled % d !== 0n;
+    let fraction = String(digits % 1000n).padStart(3, "0");
+    if (!more) fraction = fraction.replace(/0+$/, "");
+    const sign = n > 0n ? "+" : n < 0n ? "−" : "";
+    const value = sign + String(digits / 1000n) + (fraction ? t(",", ".") + fraction : "");
+    return value + (more ? "…" : "") + " " + metricUnit(metric);
+  }
+
+  function budgetPanel() {
+    const headline = heading(t("Изменение относительно простоя", "Change from idle"));
+    const status = note("");
+    const cells = box("grid");
+    const items = Object.keys(limits).map((metric) => {
+      const area = box("reading");
+      area.id = "limit-" + metric;
+      const limit = study.plan[metric];
+      const caption =
+        limit === null ? labels["no-budget"] : labels.limit + " " + limit + " " + metricUnit(metric);
+      const value = el("strong", {}),
+        description = el("span", {});
+      area.append(el("b", {}, labels[metric]), value, note(caption), description);
+      cells.append(area);
+      return { metric, area, value, description };
+    });
+    const group = el("section", { className: "panel", id: "budget" }, headline, status, cells);
+    function show(scores, cause) {
+      const after = cause && cause.i < index;
+      const text = after
+        ? t(
+            "Замер после остановки. Окна исключены из итогов.",
+            "Run after a stop. Its windows are excluded from the totals.",
+          )
+        : cause && cause.i === index
+          ? t("Остановите опыт и сохраните запись.", "Stop the trial and save the record.")
+          : t(
+              "Предел проверяется по точному значению. Многоточие означает, что дробь продолжается.",
+              "Limits use exact values. An ellipsis indicates more digits.",
+            );
+      if (status.textContent !== text) status.textContent = text;
+      group.classList.toggle("halt", Boolean(cause && cause.i <= index));
+      for (const { metric, area, value, description } of items) {
+        const sample = scores[metric];
+        const title =
+          sample.state === "no-budget"
+            ? t("Без оценки", "Not assessed")
+            : (sample.phase ? labels[sample.phase] + " · " : "") + labels[sample.state];
+        const shown = growth(sample, metric);
+        if (area.dataset.state !== sample.state) area.dataset.state = sample.state;
+        if (description.textContent !== title) description.textContent = title;
+        if (value.textContent !== shown) value.textContent = shown;
+      }
+    }
+    return { group, show };
   }
 
   function windowsPanel(row) {
@@ -412,12 +522,20 @@
           ". Leave unobserved windows unrecorded. “No contact” counts a fully observed window.",
         ),
     );
+    // A stop blocks new observations. Keep existing rows editable and never lose a draft.
+    let stopped = false;
+    function restrict(stop) {
+      stopped = stop;
+      const draft = inputs.some((x) => x.value.trim() !== "");
+      const full = edit < 0 && (events.length >= max || (stopped && !draft));
+      add.disabled = full;
+      miss.disabled = full || (stopped && edit < 0);
+      for (const x of inputs) x.disabled = full;
+    }
     function display() {
       total.textContent = events.length + " / " + max;
-      const full = edit < 0 && events.length >= max;
-      add.disabled = miss.disabled = full;
+      restrict(stopped);
       undo.disabled = !events.length;
-      for (const x of inputs) x.disabled = full;
       add.textContent =
         edit < 0 ? t("Записать окно", "Record window") : t("Заменить окно ", "Replace window ") + (edit + 1);
       pages.hidden = events.length <= size;
@@ -456,7 +574,7 @@
       history,
       box("line", pages, undo),
     );
-    return { group, noDraft };
+    return { group, noDraft, restrict };
   }
 
   const current = el("section", { id: "current" });
@@ -469,25 +587,29 @@
     const latest = active.read();
     study.runs[index] = latest;
   }
-  function stopReason() {
-    const blocked = config.blocked.includes(study.state);
-    for (let i = 0; i < study.runs.length; i++) {
-      const row = study.runs[i],
-        editing = i === index && active;
-      const cause = editing ? active.reason.value : row.reason;
-      const recovery = editing ? active.recovery.value : row.recovery;
-      if (config.stop.includes(cause)) return { i, text: labels[cause] };
-      if (["different-id", "replayed"].includes(recovery)) return { i, text: labels[recovery] };
-      if (blocked) {
-        const bytes = ["idle", "trial"].some((phase) => {
-          const val = editing ? document.getElementById(phase + "-traffic-start")?.value : row[phase]?.bytes;
-          return study.meters.traffic === "app" && /[1-9]/.test(String(val));
-        });
-        if (row.events.some((x) => x.length) || recovery === "same-id" || bytes)
-          return { i, text: t("Есть активность при запрете", "Activity while blocked") };
-      }
+  function stopReason(row, scores) {
+    if (config.stop.includes(row.reason)) return labels[row.reason];
+    if (["different-id", "replayed"].includes(row.recovery)) return labels[row.recovery];
+    if (config.blocked.includes(study.state)) {
+      const bytes = study.meters.traffic === "app" && (row.idle?.bytes > 0 || row.trial?.bytes > 0);
+      if (row.events.some((x) => x.length) || row.recovery === "same-id" || bytes)
+        return labels["activity-while-blocked"];
+    }
+    for (const metric of Object.keys(limits)) {
+      const sample = scores?.[metric] ?? comparison(row, metric);
+      if (sample.state === "over-budget") return labels[metric] + " · " + labels["over-budget"];
     }
     return "";
+  }
+  // Other rows are immutable while this run is open. Recheck them when switching
+  // runs, and recheck all committed rows before allowing a new one.
+  function firstStop(skip = -1) {
+    for (let i = 0; i < study.runs.length; i++) {
+      if (i === skip) continue;
+      const text = stopReason(study.runs[i]);
+      if (text) return { i, text };
+    }
+    return null;
   }
   const jump = el("select", { id: "run", autocomplete: "off" });
   jump.addEventListener(
@@ -505,7 +627,7 @@
     t("Добавить замер", "Add run"),
     guarded(() => {
       flush();
-      if (study.runs.length >= study.plan.runs || stopReason()) return;
+      if (study.runs.length >= study.plan.runs || firstStop()) return;
       const prev = study.runs.at(-1);
       const order = prev?.order === "idle-first" ? "trial-first" : "idle-first";
       study.runs.push({
@@ -542,7 +664,18 @@
     }),
   );
   function checkStop() {
-    const cause = stopReason();
+    let cause = active?.other;
+    if (active) {
+      const draft = active.read(true);
+      const scores = {};
+      for (const metric of Object.keys(limits)) scores[metric] = comparison(draft, metric);
+      if (!cause || index < cause.i) {
+        const text = stopReason(draft, scores);
+        if (text) cause = { i: index, text };
+      }
+      active.events.restrict(Boolean(cause && cause.i <= index));
+      active.budget.show(scores, cause);
+    }
     newRun.disabled = Boolean(cause) || (index >= 0 && study.runs.length >= study.plan.runs);
     if (cause) {
       const reason =
@@ -583,8 +716,8 @@
     }
     message(
       t(
-        "Форма только сохраняет показания. Следите за пределами во время опыта. Для расчёта используйте study_radio.py.",
-        "This form only records data. Monitor limits during the trial. Use study_radio.py for analysis.",
+        "Форма сверяет введённые показания с пределами. Следите за приборами сами. Для полного анализа используйте study_radio.py.",
+        "This form checks your entries against the limits. Monitor your meters during the trial. Use study_radio.py for the full analysis.",
       ),
     );
   }
@@ -644,16 +777,17 @@
       order.addEventListener("change", sort);
       sort();
       const events = windowsPanel(row);
-      const read = () => ({
+      const read = (draft = false) => ({
         ...row,
         order: order.value,
         setup: setup.value,
         reason: reason.value,
         recovery: recovery.value,
-        idle: idle.read(),
-        trial: trial.read(),
+        idle: idle.read(draft),
+        trial: trial.read(draft),
       });
-      active = { events, read, reason, recovery };
+      const budget = budgetPanel();
+      active = { events, read, budget, other: firstStop(index) };
       current.append(
         el(
           "section",
@@ -675,6 +809,7 @@
           ),
         ),
         times,
+        budget.group,
         remove,
       );
     } else plan.open = true;

@@ -46,6 +46,21 @@ def test_offline_blank_form_contains_no_measurements_or_remote_sources(language)
     assert all(study["plan"][key] is None for key in lab.LIMITS)
     assert all(config["labels"][key] for key in (*lab.ROLES, *lab.BLOCKED, *lab.STOP))
     assert {k: set(v) for k, v in config["roles"].items()} == lab.ROLES
+    assert config["clocks"] == lab.CLOCKS and config["energy"] == lab.ENERGY
+    for reason in (
+        "setup.charging",
+        "observer-time-unavailable",
+        "meter-time-unavailable",
+        "duration-mismatch",
+        "meter-drift",
+        "unavailable",
+        "missing-level",
+        "counter-direction",
+        "below-resolution",
+        "no-budget",
+        "over-budget",
+    ):
+        assert config["labels"][reason]
 
 
 @pytest.mark.parametrize("source", ["synthetic", "emulator", "hardware"])

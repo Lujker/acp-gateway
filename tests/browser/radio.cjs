@@ -163,6 +163,235 @@ async function manual() {
   console.log("OK manual entry, validation, 63-bit values, independent times, resume");
 }
 
+async function budget() {
+  const d = JSON.parse(run("study_radio", ["--example", "--separate-clocks"]));
+  const row = d.runs[1];
+  d.runs = [row];
+  Object.assign(row, { number: 1, events: [[0, 7, 42]], order: "idle-first" });
+  Object.assign(d.plan, {
+    runs: 3,
+    windows: 3,
+    window_ms: 1000,
+    slack_ms: 1,
+    phone_mw: 120,
+    peer_mw: 240,
+    bytes_per_second: 20,
+  });
+  row.trial.bytes = 6000;
+  const seed = file("limits.json");
+  fs.writeFileSync(seed, JSON.stringify(d));
+  const p = await open("limits", 1100, "--resume", seed);
+  const control = (key) => p.locator("#" + key);
+  const fill = (key, value) => control(key).fill(String(value));
+  const state = (key) => control("limit-" + key).getAttribute("data-state");
+  const trial = "trial-phone-end";
+  // Exercise raw, uncommitted inputs and a change of one nWh in 63-bit readings.
+  for (const phase of ["idle", "trial"]) {
+    await fill(phase + "-phone-start", "9223372036854775807");
+    await fill(phase + "-phone-end", phase === "idle" ? "9223372036804775807" : "9223372036794775807");
+  }
+  assert.ok(await control("new-run").isEnabled());
+  await fill(trial, "9223372036794775806");
+  assert.ok(await control("new-run").isDisabled(), "one nWh over the limit must stop the run");
+  assert.ok(await control("record").isDisabled());
+  assert.ok(await control("miss").isDisabled());
+  assert.match(await control("notice").textContent(), /Замер 1.*Телефон/);
+  assert.equal(await state("phone_mw"), "over-budget");
+  assert.equal(await state("peer_mw"), "at-limit");
+  assert.equal(await state("bytes_per_second"), "at-limit");
+  assert.equal(await control("reason").inputValue(), "none");
+  assert.ok(await control(trial).evaluate((x) => x === document.activeElement));
+  await control("edit-0").click();
+  await fill("reply", 43);
+  await control("record").click();
+  assert.ok(await control("record").isDisabled());
+  const excess = await save(p, "excess", 3);
+  assert.deepEqual(excess.output.runs[0].stop, ["phone_mw.over-budget"]);
+  assert.ok(excess.raw.includes("9223372036794775806"));
+  assert.deepEqual(JSON.parse(excess.raw).runs[0].events, [[0, 7, 43]]);
+  await fill("trial-peer-end", "");
+  assert.equal(await state("peer_mw"), "unavailable");
+  assert.equal(await state("phone_mw"), "over-budget");
+  await control("save").click();
+  assert.equal(await p.locator("#notice.stop").count(), 1);
+  assert.ok(await control("trial-peer-end").evaluate((x) => !x.validity.valid));
+  await fill("trial-peer-end", row.trial.peer[1]);
+  await fill("trial-phone-ms", 300002);
+  assert.equal(await state("phone_mw"), "meter-drift");
+  assert.ok(await control("new-run").isEnabled());
+  await fill("trial-phone-ms", 300000);
+  await fill(trial, "9223372036794775807");
+  assert.equal(await state("phone_mw"), "at-limit");
+  await fill("trial-traffic-ms", 299999);
+  assert.equal(await state("bytes_per_second"), "over-budget");
+  assert.ok(await control("new-run").isDisabled());
+  await control("setup").selectOption("charging");
+  assert.equal(await state("bytes_per_second"), "setup.charging");
+  assert.ok(await control("new-run").isEnabled());
+  await control("setup").selectOption("matched");
+  await fill("trial-traffic-ms", 300000);
+  await fill("trial-peer-end", row.trial.peer[1] + 1);
+  assert.equal(await state("peer_mw"), "over-budget");
+  await fill("trial-phone-ms", "");
+  assert.equal(await state("phone_mw"), "meter-time-unavailable");
+  await fill("trial-traffic-start", 5700);
+  assert.equal(await state("bytes_per_second"), "within");
+  await layout(p, "radio-budget-run");
+  if (process.env.ACPGW_SCREENSHOTS)
+    await control("budget").screenshot({
+      path: path.join(process.env.ACPGW_SCREENSHOTS, "radio-budget-ru.png"),
+    });
+  const peer = await save(p, "peer", 3);
+  assert.deepEqual(peer.output.runs[0].stop, ["peer_mw.over-budget"]);
+  await p.close();
+  const narrow = await open("resumed-stop", 320, "--resume", peer.target);
+  assert.ok(await narrow.locator("#new-run").isDisabled());
+  assert.match(await narrow.locator("#notice").textContent(), /Run 1.*Peer/);
+  await layout(narrow, "radio-budget-narrow");
+  if (process.env.ACPGW_SCREENSHOTS)
+    await narrow
+      .locator("#budget")
+      .screenshot({ path: path.join(process.env.ACPGW_SCREENSHOTS, "radio-budget-en.png") });
+  await narrow.locator("#trial-peer-end").fill(String(row.trial.peer[1]));
+  await narrow.locator("#new-run").click();
+  assert.equal(await narrow.locator("#run").inputValue(), "1");
+  await narrow.locator("#contact").fill("0");
+  await narrow.locator("#reason").selectOption("budget");
+  // A started observation can be recorded once. It must not be discarded silently.
+  assert.ok(await narrow.locator("#record").isEnabled());
+  await narrow.locator("#record").click();
+  assert.ok(await narrow.locator("#record").isDisabled());
+  await narrow.locator("#run").selectOption("0");
+  await narrow.locator("#trial-peer-end").fill(String(row.trial.peer[1] + 1));
+  assert.match(await narrow.locator("#notice").textContent(), /Run 1.*Peer/);
+  await narrow.locator("#run").selectOption("1");
+  assert.match(await narrow.locator("#notice").textContent(), /Run 1.*Peer/);
+  assert.equal(await narrow.locator("#go-stop").count(), 1);
+  assert.ok(await narrow.locator("#miss").isDisabled());
+  assert.match(await narrow.locator("#budget").textContent(), /excluded/i);
+  const stopped = await save(narrow, "after", 3);
+  assert.equal(stopped.output.excluded, 1);
+  assert.deepEqual(stopped.output.runs[1].stop, ["budget", "after-stop"]);
+  await narrow.close();
+  console.log("OK live budgets, 63-bit boundary, drift, draft, recovery and stop order");
+}
+
+// Compare the visible form, including every saved row after the first stop,
+// with the independent Fraction-based analyzer on the exact same input.
+async function budgetParity() {
+  let total = 0,
+    stopped = 0,
+    unknown = 0;
+  const keys = ["phone_mw", "peer_mw", "bytes_per_second"];
+  for (const [unit, scale] of [
+    ["nWh", 1],
+    ["uWh", 1000],
+    ["mWh", 1000000],
+  ]) {
+    const d = JSON.parse(run("study_radio", ["--example", "--separate-clocks"]));
+    Object.assign(d.meters, { phone: "remaining-" + unit, peer: "used-" + unit });
+    Object.assign(d.plan, {
+      runs: 128,
+      windows: 1,
+      window_ms: 900,
+      slack_ms: 1,
+      phone_mw: 18 * scale,
+      peer_mw: 18 * scale,
+      bytes_per_second: 20,
+    });
+    const interval = (trial) => ({
+      ms: 1000,
+      phone: [200000, trial ? 95000 : 100000],
+      peer: [0, trial ? 105000 : 100000],
+      bytes: trial ? 27 : 7,
+      meter_ms: { phone: 1000, peer: 1000, traffic: 1000 },
+    });
+    d.runs = Array.from({ length: 128 }, (_, i) => {
+      const idle = interval(false),
+        trial = interval(true);
+      const sample = {
+        number: i + 1,
+        setup: "matched",
+        order: i % 2 ? "trial-first" : "idle-first",
+        events: [[0, 1, 2]],
+        reason: "none",
+        recovery: "same-id",
+        idle,
+        trial,
+      };
+      const mode = i % 32;
+      const offset = Math.floor(i / 32);
+      for (const [j, key] of ["phone", "peer", "traffic"].entries()) {
+        const variant = (mode + j * 7) % 32;
+        const name = key === "traffic" ? "bytes" : key;
+        if (variant === 1) trial[name] = null;
+        else if (variant === 2) idle[name] = null;
+        else if (variant === 3) idle.meter_ms[key] = null;
+        else if (variant === 4) trial.meter_ms[key] = null;
+        else if (variant === 5 && j < 2) trial[key] = [10, 10];
+        else if (variant === 6 && j < 2) idle[key].reverse();
+        else if (variant === 7 && j < 2) trial[key][1] = 0;
+        else if (variant === 8) trial[name] = j === 2 ? 0 : idle[name];
+        else if (variant === 9) trial[name] = j === 2 ? 1 : j === 1 ? [0, 1] : [2, 1];
+        else if (variant >= 10 && variant < 19) {
+          idle.meter_ms[key] += ((variant - 10) % 3) - 1;
+          trial.meter_ms[key] += Math.floor((variant - 10) / 3) - 1;
+        } else if (variant === 19) idle.meter_ms[key] += 2;
+        else if (variant === 20) trial.meter_ms[key] -= 2;
+        else if (variant === 21) trial.meter_ms[key] += 2;
+        else if (variant >= 22) {
+          const delta = (variant % 3) - 1;
+          if (j === 2) trial.bytes += delta;
+          else trial[key][1] += j === 0 ? -delta : delta;
+        }
+      }
+      if (offset === 1) trial.ms++;
+      if (offset === 2) idle.ms--;
+      if (offset === 3) {
+        if (mode < 5) trial.ms += 2;
+        else if (mode < 10) idle.ms = null;
+        else if (mode < 15) sample.trial = null;
+        else if (mode < 20) sample.idle = null;
+        else sample.setup = ["changed", "unknown", "clock-reset", "interrupted", "charging"][mode % 5];
+      }
+      return sample;
+    });
+    const input = file("grid-" + unit + ".json");
+    fs.writeFileSync(input, JSON.stringify(d));
+    const expected = JSON.parse(run("study_radio", [input, "--json"], 3));
+    const p = await open("grid-" + unit, 390, "--resume", input);
+    const rendered = await p.evaluate((keys) => {
+      const select = document.getElementById("run");
+      return Array.from(select.options, ({ value }) => {
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        return keys.map((k) => document.getElementById("limit-" + k).dataset.state);
+      });
+    }, keys);
+    assert.equal(rendered.length, 128);
+    for (const [i, row] of expected.runs.entries()) {
+      for (const [j, key] of keys.entries()) {
+        const state = rendered[i][j],
+          added = row.rates[key].added;
+        const exceeded = row.stop.includes(key + ".over-budget");
+        const where = unit + " · " + i + " · " + key + " · " + state;
+        assert.equal(state === "over-budget", exceeded, where);
+        const comparable = ["at-limit", "within", "over-budget"].includes(state);
+        assert.equal(comparable, added !== null, where);
+        assert.equal(state === "at-limit", added === d.plan[key], where);
+        total++;
+        if (exceeded) stopped++;
+        if (added === null) unknown++;
+      }
+    }
+    const original = await save(p, "unchanged-" + unit, 3);
+    assert.deepEqual(JSON.parse(original.raw), d);
+    await p.close();
+  }
+  assert.ok(stopped > 0 && unknown > 0 && total > stopped + unknown);
+  console.log("OK browser vs analyzer", total, "comparisons,", stopped, "over,", unknown, "unavailable");
+}
+
 async function interrupted() {
   const p = await open("interrupted", 320);
   await p.locator("#state").selectOption("force-stopped");
@@ -288,10 +517,14 @@ async function missingParts() {
         "--renderer-process-limit=1",
       ],
     });
-    if (process.argv.includes("--stop-only")) {
+    if (process.argv.includes("--budget-only")) {
+      await budget();
+    } else if (process.argv.includes("--stop-only")) {
       await interrupted();
     } else {
       await manual();
+      await budget();
+      await budgetParity();
       await interrupted();
       await example();
       await missingParts();

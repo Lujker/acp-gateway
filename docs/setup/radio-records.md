@@ -131,12 +131,25 @@ form with synthetic observations. The example's data source is locked.
    only after observing a full window without contact. Skip unobserved
    windows.
 3. Enter idle and trial readings. Leave unknown values blank. Check
-   the order and whether conditions matched. Select the stop reason
-   and halt the trial if required. The form does not monitor devices
-   or calculate consumption.
+   the order and whether conditions matched. Check **Change from idle**
+   below the readings. The form compares the numbers as you type. You still
+   need to monitor the meters and devices yourself.
 4. Choose **Save JSON** after each run. Check the browser's downloads.
    If a download was blocked, copy the trial input from the text box
    into a UTF-8 file. Closing the page does not save your edits.
+
+![A missing phone duration, peer over the limit and traffic within budget](images/radio-budget-en.png)
+
+The peer in this example used 252 mW more than at idle with a limit of
+240 mW. The phone measurement lacks a duration and traffic is within budget.
+**Stop at the first excess**. Comparisons use exact counter readings.
+Equality is allowed. An ellipsis indicates more digits.
+
+If you must stop, record the reason and save the JSON. The form identifies
+the first affected run and blocks new runs and new windows from that point.
+You can finish an entry already in progress or correct a typo. Calculated
+warnings preserve the reason you selected. If you resume a file with later
+runs, their windows are excluded from the totals.
 
 Transfer the saved record to your computer. Replace `radio-input.json`
 with the actual filename. Generate a new form to continue. Use the

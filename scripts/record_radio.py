@@ -45,14 +45,16 @@ def render(data=None, *, lang="en"):
     study = _initial(data)
     ru = lang == "ru"
     phrases = {key: pair[0 if ru else 1] for key, pair in report_radio.LABELS.items()}
-    for key in (*sorted(lab.STOP), "different-id", "replayed", "interrupted"):
-        phrases[key] = report_radio.REASONS[key][0 if ru else 1].removesuffix(".")
+    for key, pair in sorted(report_radio.REASONS.items()):
+        phrases[key] = pair[0 if ru else 1].removesuffix(".")
     config = {
         "study": _exact(study),
         "imported": data is not None,
         "labels": phrases,
         "maxWindows": lab.MAX_WINDOWS,
         "maxCount": str(lab.MAX_COUNTER),
+        "clocks": lab.CLOCKS,
+        "energy": lab.ENERGY,
         "roles": {link: sorted(roles) for link, roles in lab.ROLES.items()},
         "meters": sorted(lab.METERS),
         "blocked": sorted(lab.BLOCKED),
