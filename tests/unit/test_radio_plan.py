@@ -252,3 +252,111 @@ def test_phone_input_never_echoes_submitted_text(capsys, monkeypatch, fields):
         pairs.main()
     assert exc.value.code == 2
     assert "PRIVATE" not in capsys.readouterr().err
+
+
+def snapshot(power="on", multi="yes", extended="no", *, api=37):
+    return pairs.profile(f"ACP-RADIO1 {api} yes yes yes yes {power} {multi} {extended}")
+
+
+@pytest.mark.parametrize(
+    ("power", "status"),
+    [("off", "excluded"), ("changing", "unknown"), ("unknown", "unknown")],
+)
+def test_profile_limits_only_bluetooth_on_the_relevant_phone(power, status):
+    device = snapshot(power, "unknown", "unknown")
+    baseline = rows(phone(37), phone(37))
+    for second, first in [(phone(37), device), (device, phone(37))]:
+        for name, row in rows(second, first).items():
+            if row["link"] == "ble":
+                assert row["status"] == status
+                assert not row["implemented"]
+            else:
+                assert row == baseline[name]
+    result = rows(pc(), device)
+    assert result["client"]["status"] == "candidate"
+    assert result["peripheral-server"]["status"] == status
+    assert result["central-client"]["status"] == "excluded"
+    assert all(r["status"] == "observe-only" for r in rows(pc(), device, state="doze").values())
+
+
+def test_profile_never_derives_advertising_or_gatt_from_an_unrelated_flag():
+    for multi, extended in itertools.product(pairs.ANSWERS, repeat=2):
+        device = snapshot("on", multi, extended)
+        for name, row in rows(snapshot(), device).items():
+            if row["link"] != "ble":
+                continue
+            assert not row["implemented"]
+            if name.startswith("central") or multi == "yes":
+                assert row["status"] == "candidate"
+            else:
+                assert row["unknown"] == ["phone-advertising"]
+            reverse = rows(device, snapshot())[row["peer_role"]]
+            assert reverse["status"] == row["status"]
+    assert snapshot("unknown", "unknown", "unknown", api=29)["api"] == 29
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ACP-RADIO2 37 yes yes yes yes on yes yes",
+        "ACP-RADIO1 28 yes yes yes yes unknown unknown unknown",
+        "ACP-RADIO1 30 yes yes yes yes on yes no",
+        "ACP-RADIO1 37 yes no yes yes on no no",
+        "ACP-RADIO1 37 yes unknown yes yes off unknown unknown",
+        "ACP-RADIO1 37 yes yes yes yes off yes no",
+        "ACP-RADIO1 37 yes yes yes yes changing unknown yes",
+        "ACP-RADIO1 37 yes yes yes yes unknown no unknown",
+        "ACP-RADIO1 37 yes yes yes yes enabled yes yes",
+        "ACP-RADIO1 37 yes yes yes yes on true false",
+        "ACP-RADIO1 37 yes yes yes yes on  yes yes",
+        "ACP-RADIO1 37 yes yes yes yes on yes",
+        "ACP-RADIO1 37 yes yes yes yes on yes yes extra",
+        "ACP-RADIO1 37 yes yes yes yes on yes yes" + " " * 120,
+        "ACP-NWH1 10 5 1000 5 0",
+        "ACP-RADIO1 \uff13\uff17 yes yes yes yes on yes yes",
+    ],
+)
+def test_profile_rejects_mixed_inconsistent_or_partial_lines(text):
+    with pytest.raises(ValueError):
+        pairs.profile(text)
+
+
+def test_profile_cli_mixes_inputs_without_touching_adapters(capsys, monkeypatch, tmp_path):
+    def forbidden(*a, **k):
+        pytest.fail("No platform probes in the planner")
+
+    monkeypatch.setattr(inventory, "snapshot", forbidden)
+    monkeypatch.setattr(inventory.subprocess, "run", forbidden)
+    tag = "ACP-RADIO1 37 yes yes yes yes on yes no"
+    win = tmp_path / "pc.json"
+    win.write_text(json.dumps(pc()))
+    manual = ["37", "yes", "yes", "yes", "yes"]
+    other = [
+        ["--pc", str(win)],
+        ["--other-phone", *manual],
+        ["--other-phone-snapshot", tag],
+    ]
+    for options in other:
+        argv = ["plan_radio.py", "--phone-snapshot", tag + "\r\n", *options]
+        monkeypatch.setattr(sys, "argv", [*argv, "--json"])
+        pairs.main()
+        report = json.loads(capsys.readouterr().out)
+        assert report["phone"] == snapshot()
+        assert report["evidence"] == "properties-only"
+        assert tag not in json.dumps(report)
+        for lang in ["ru", "en"]:
+            monkeypatch.setattr(sys, "argv", [*argv, "--lang", lang])
+            pairs.main()
+            out = capsys.readouterr().out
+            assert ("включён" if lang == "ru" else "powered on") in out
+            assert "GATT" in out and "None" not in out
+    for extra in [["--phone", *manual], ["--pc", str(win)]]:
+        monkeypatch.setattr(sys, "argv", [*argv, *extra])
+        with pytest.raises(SystemExit) as conflict:
+            pairs.main()
+        assert conflict.value.code == 2
+    monkeypatch.setattr(sys, "argv", ["plan_radio.py", "--other-phone-snapshot", "PRIVATE"])
+    with pytest.raises(SystemExit) as invalid:
+        pairs.main()
+    assert invalid.value.code == 2
+    assert "PRIVATE" not in capsys.readouterr().err

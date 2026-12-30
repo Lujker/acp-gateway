@@ -1,9 +1,13 @@
 package io.github.lujker.acpgw.radiostudy;
 
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.PowerManager;
 import android.os.SystemClock;
 
@@ -21,6 +25,48 @@ final class LocalProperties {
         } catch (RuntimeException unavailable) {
             return null;
         }
+    }
+
+    RadioProfile profile() {
+        return new RadioProfile(
+                Build.VERSION.SDK_INT,
+                feature(PackageManager.FEATURE_WIFI),
+                feature(PackageManager.FEATURE_BLUETOOTH_LE),
+                feature(PackageManager.FEATURE_WIFI_DIRECT),
+                feature(PackageManager.FEATURE_WIFI_AWARE),
+                this::adapter);
+    }
+
+    private RadioProfile.Adapter adapter() {
+        BluetoothManager service = host.getSystemService(BluetoothManager.class);
+        BluetoothAdapter local = service == null ? null : service.getAdapter();
+        if (local == null) return null;
+        return new RadioProfile.Adapter() {
+            @Override
+            public RadioProfile.Power state() {
+                switch (local.getState()) {
+                    case BluetoothAdapter.STATE_ON:
+                        return RadioProfile.Power.ON;
+                    case BluetoothAdapter.STATE_OFF:
+                        return RadioProfile.Power.OFF;
+                    case BluetoothAdapter.STATE_TURNING_OFF:
+                    case BluetoothAdapter.STATE_TURNING_ON:
+                        return RadioProfile.Power.CHANGING;
+                    default:
+                        return RadioProfile.Power.UNKNOWN;
+                }
+            }
+
+            @Override
+            public boolean multiple() {
+                return local.isMultipleAdvertisementSupported();
+            }
+
+            @Override
+            public boolean extended() {
+                return local.isLeExtendedAdvertisingSupported();
+            }
+        };
     }
 
     private Boolean saver() {

@@ -50,4 +50,22 @@
     <string name="transfer_note">To fill the field notebook, touch and hold the text, select all and copy. The line includes readings, duration and battery saver mode.</string>
     <string name="raw">Show nWh and ms</string>
     <string name="normal">Use readable units</string>
+    <string name="inspect">Check Bluetooth and show summary</string>
+    <string name="loading">Reading properties…</string>
+    <string name="repeat_profile">Refresh summary</string>
+    <string name="hide_profile">Hide summary</string>
+    <string name="copy_profile">Hold the line to copy it for the trial plan. It contains no device name or address.</string>
+    <string name="unavailable_profile">Summary unavailable</string>
+    <string name="try_again">Try again later.</string>
+    <string name="bt_on">Bluetooth is on</string>
+    <string name="bt_off">Bluetooth is off</string>
+    <string name="bt_changing">Bluetooth state is changing</string>
+    <string name="bt_unknown">Bluetooth state unknown</string>
+    <string name="multiple">Multiple advertisements</string>
+    <string name="extended">Extended advertising</string>
+    <string name="hint_on">Properties at the time of this check. Actual advertising and GATT need separate tests.</string>
+    <string name="hint_off">BLE trials are unavailable in this state. Phone settings are unchanged.</string>
+    <string name="hint_change">Check again once the state is stable.</string>
+    <string name="hint_older">On Android 10 and 11 the meter only shows features declared by the phone.</string>
+    <string name="hint_unknown">Check BLE support and Bluetooth status on the phone.</string>
 </resources>

@@ -1,0 +1,24 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Column" android:visibility="gone">
+
+    <TextView android:id="@+id/power" style="@style/Reading"
+        android:accessibilityLiveRegion="polite" android:accessibilityHeading="true" />
+    <LinearLayout android:id="@+id/adverts" style="@style/Column"
+        android:background="@drawable/box" android:layout_marginTop="10dp"
+        android:paddingHorizontal="16dp" android:paddingVertical="8dp">
+        <include android:id="@+id/multiple" layout="@layout/feature" />
+        <include android:id="@+id/extended" layout="@layout/feature" />
+    </LinearLayout>
+    <TextView android:id="@+id/explain" style="@style/Line" />
+    <TextView android:id="@+id/profileLine" style="@style/Line"
+        android:background="@drawable/box" android:fontFamily="monospace"
+        android:breakStrategy="balanced"
+        android:importantForAutofill="no" android:saveEnabled="false"
+        android:minHeight="48dp" android:padding="12dp"
+        android:textColor="@color/ink" android:textDirection="ltr"
+        android:textIsSelectable="true" android:textSize="15sp" />
+    <TextView android:id="@+id/copyProfile" style="@style/Line" android:textSize="14sp"
+        android:text="@string/copy_profile" />
+    <Button android:id="@+id/dismissProfile" style="@style/Control"
+        android:text="@string/hide_profile" />
+</LinearLayout>

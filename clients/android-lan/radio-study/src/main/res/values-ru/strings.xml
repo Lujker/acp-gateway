@@ -50,4 +50,22 @@
     <string name="transfer_note">Для журнала наблюдений удерживайте текст, выберите всю строку и скопируйте. В ней есть показания, длительность и режим экономии.</string>
     <string name="raw">Показать нВт·ч и мс</string>
     <string name="normal">Обычные единицы</string>
+    <string name="inspect">Проверить Bluetooth и показать сводку</string>
+    <string name="loading">Читаю свойства…</string>
+    <string name="repeat_profile">Обновить сводку</string>
+    <string name="hide_profile">Скрыть сводку</string>
+    <string name="copy_profile">Удерживайте строку, чтобы скопировать её в план проверки. В ней нет имени или адреса устройства.</string>
+    <string name="unavailable_profile">Сводка пока недоступна</string>
+    <string name="try_again">Повторите проверку позже.</string>
+    <string name="bt_on">Bluetooth включён</string>
+    <string name="bt_off">Bluetooth выключен</string>
+    <string name="bt_changing">Состояние Bluetooth меняется</string>
+    <string name="bt_unknown">Bluetooth · нет данных</string>
+    <string name="multiple">Несколько объявлений</string>
+    <string name="extended">Расширенные объявления</string>
+    <string name="hint_on">Свойства на момент проверки. Возможность передать объявление и работу GATT нужно проверять отдельно.</string>
+    <string name="hint_off">При таком состоянии проверка BLE недоступна. Настройки телефона сохранены.</string>
+    <string name="hint_change">Повторите проверку, когда состояние стабилизируется.</string>
+    <string name="hint_older">На Android 10 и 11 измеритель показывает только заявленные возможности телефона.</string>
+    <string name="hint_unknown">Уточните поддержку BLE и состояние Bluetooth на телефоне.</string>
 </resources>

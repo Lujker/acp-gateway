@@ -214,6 +214,12 @@ user-selected battery readings. It cannot pair, scan, control a radio or
 open a controller profile. It has no telemetry. A new process starts
 without a pending sample.
 
+Before starting an interval, **Check Bluetooth and show summary** adds a
+[planner line](../../docs/setup/radio-study.md#check-bluetooth-on-the-phone)
+with the four declarations, Bluetooth power and two advertising flags.
+On API 29–30 only the declarations are read. The check never scans or
+advertises. Leaving the screen discards the summary and any late result.
+
 For a completed, measurable interval of up to a day, **Show nWh and ms**
 includes a selectable line for the [offline field notebook](../../docs/setup/radio-records.md#transfer-an-android-interval).
 The operator can copy the readings, elapsed milliseconds, difference and

@@ -3,6 +3,8 @@ package io.github.lujker.acpgw.radiostudy;
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
@@ -12,6 +14,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.view.View;
 import android.view.ViewGroup;
@@ -32,6 +35,7 @@ import org.robolectric.annotation.GraphicsMode;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.util.ArrayDeque;
 
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -262,6 +266,135 @@ public final class RadioActivityTest {
         }
     }
 
+    private void featuresForExample() {
+        PackageManager manager = activity.getPackageManager();
+        shadowOf(manager).setSystemFeature(PackageManager.FEATURE_WIFI, true);
+        shadowOf(manager).setSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE, true);
+        shadowOf(manager).setSystemFeature(PackageManager.FEATURE_WIFI_DIRECT, true);
+        shadowOf(manager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, false);
+        activity.show(new Interval(example().initial));
+    }
+
+    private void profileScreen(String locale) throws IOException {
+        featuresForExample();
+        BluetoothAdapter adapter = activity.getSystemService(BluetoothManager.class).getAdapter();
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON);
+        shadowOf(adapter).setIsMultipleAdvertisementSupported(true);
+        shadowOf(adapter).setIsLeExtendedAdvertisingSupported(false);
+        assertFalse(shown(R.id.profileLine));
+        ArrayDeque<Runnable> tasks = new ArrayDeque<>();
+        activity.worker = tasks::add;
+        hit(R.id.inspect);
+        assertFalse(activity.findViewById(R.id.inspect).isEnabled());
+        assertFalse(shown(R.id.profileLine));
+        tasks.remove().run();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(tasks.isEmpty());
+        assertTrue(shown(R.id.adverts));
+        TextView summary = activity.findViewById(R.id.profileLine);
+        assertTrue(summary.isTextSelectable());
+        assertFalse(summary.isSaveEnabled());
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, summary.getImportantForAutofill());
+        assertEquals(
+                View.IMPORTANT_FOR_CONTENT_CAPTURE_NO, summary.getImportantForContentCapture());
+        assertEquals("ACP-RADIO1 37 yes yes yes no on yes no", summary.getText().toString());
+        assertEquals(activity.getString(R.string.absent), value(R.id.extended, R.id.state));
+        render("profile-" + locale, 390, 1250);
+        assertTrue(summary.getLayout().getLineWidth(1) > summary.getWidth() / 3f);
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_TURNING_OFF);
+        hit(R.id.inspect);
+        assertEquals(0, summary.length());
+        tasks.remove().run();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(shown(R.id.adverts));
+        assertEquals(
+                "ACP-RADIO1 37 yes yes yes no changing unknown unknown",
+                summary.getText().toString());
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_OFF);
+        hit(R.id.inspect);
+        tasks.remove().run();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(summary.getText().toString().endsWith(" off unknown unknown"));
+        assertFalse(shown(R.id.adverts));
+        hit(R.id.dismissProfile);
+        assertFalse(shown(R.id.profileLine));
+        assertEquals(0, summary.length());
+    }
+
+    @Test
+    public void radioProfileRussian() throws IOException {
+        profileScreen("ru");
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-w390dp-h844dp-mdpi")
+    public void radioProfileEnglish() throws IOException {
+        profileScreen("en");
+    }
+
+    @Test
+    @Config(sdk = {29, 35})
+    public void radioProfileGatesByPlatform() {
+        featuresForExample();
+        BluetoothAdapter adapter = activity.getSystemService(BluetoothManager.class).getAdapter();
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON);
+        shadowOf(adapter).setIsMultipleAdvertisementSupported(true);
+        RadioProfile facts = new LocalProperties(activity).profile();
+        assertEquals(
+                Build.VERSION.SDK_INT >= 31 ? RadioProfile.Power.ON : RadioProfile.Power.UNKNOWN,
+                facts.power);
+    }
+
+    @Test
+    public void noCallbackOrSelectableTextAfterPauseStartAndReset() {
+        featuresForExample();
+        TextView line = activity.findViewById(R.id.profileLine);
+        ArrayDeque<Runnable> jobs = new ArrayDeque<>();
+        activity.worker = jobs::add;
+        assertTrue(jobs.isEmpty());
+        hit(R.id.inspect);
+        controller.pause();
+        controller.resume();
+        jobs.remove().run();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(0, line.length());
+        assertFalse(shown(R.id.profilePanel));
+        hit(R.id.inspect);
+        hit(R.id.record);
+        jobs.remove().run();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(0, line.length());
+        assertFalse(shown(R.id.inspect));
+        assertFalse(shown(R.id.profilePanel));
+        hit(R.id.clear);
+        hit(R.id.inspect);
+        jobs.remove().run();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(shown(R.id.profileLine));
+        hit(R.id.clear);
+        assertFalse(shown(R.id.profileLine));
+        assertEquals(0, line.length());
+        assertTrue(jobs.isEmpty());
+    }
+
+    @Test
+    public void failedProfileNeverExposesInternalErrorOrAnEarlierLine() {
+        featuresForExample();
+        activity.profile(new LocalProperties(activity).profile());
+        assertTrue(shown(R.id.profileLine));
+        activity.worker =
+                job -> {
+                    throw new IllegalStateException("PRIVATE");
+                };
+        hit(R.id.inspect);
+        assertTrue(shown(R.id.profilePanel));
+        assertFalse(shown(R.id.profileLine));
+        assertEquals(0, activity.<TextView>findViewById(R.id.profileLine).length());
+        assertEquals(
+                activity.getString(R.string.unavailable_profile),
+                activity.<TextView>findViewById(R.id.power).getText().toString());
+    }
+
     private void exampleScreens(String language) throws IOException {
         activity.feature(R.id.wifi, R.string.wifi, true);
         activity.feature(R.id.direct, R.string.direct, true);
@@ -319,6 +452,19 @@ public final class RadioActivityTest {
         try {
             controller.recreate();
             activity = controller.get();
+            featuresForExample();
+            BluetoothAdapter adapter =
+                    activity.getSystemService(BluetoothManager.class).getAdapter();
+            shadowOf(adapter).setState(BluetoothAdapter.STATE_ON);
+            activity.profile(new LocalProperties(activity).profile());
+            render("large-profile", 320, 2600);
+            for (int id : new int[] {R.id.multiple, R.id.extended}) {
+                View row = activity.findViewById(id);
+                TextView title = row.findViewById(R.id.label);
+                TextView value = row.findViewById(R.id.state);
+                assertTrue(value.getTop() >= title.getBottom());
+                assertTrue(title.getLineCount() <= 2);
+            }
             activity.show(example());
             render("large", 320, 1900);
             hit(R.id.units);

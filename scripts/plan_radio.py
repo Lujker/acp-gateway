@@ -40,6 +40,33 @@ def phone(fields=None):
     return {"api": int(api), **{k: ANSWERS[x] for k, x in zip(FLAGS, answers, strict=True)}}
 
 
+def profile(text):
+    """Read the Android lab's fixed, manually selected summary. No device ID or location."""
+    error = "Expected an ACP-RADIO1 line from the Android study app"
+    if len(text) > 96:
+        raise ValueError(error)
+    parts = text.strip().split(" ")
+    if len(parts) != 9 or parts[0] != "ACP-RADIO1":
+        raise ValueError(error)
+    info = phone(parts[1:6])
+    power, multiple, extended = parts[6:]
+    if (
+        info["api"] < 29
+        or power not in {"on", "off", "changing", "unknown"}
+        or multiple not in ANSWERS
+        or extended not in ANSWERS
+        or (power != "on" and (multiple != "unknown" or extended != "unknown"))
+        or (power != "unknown" and (info["api"] < 31 or not info["ble"]))
+    ):
+        raise ValueError(error)
+    info["bluetooth"] = {
+        "power": power,
+        "multiple": ANSWERS[multiple],
+        "extended": ANSWERS[extended],
+    }
+    return info
+
+
 def _valid_pc(data):
     if not isinstance(data, dict):
         return False
@@ -158,6 +185,18 @@ def _api(device):
     return None if device["api"] is None else device["api"] >= 29
 
 
+def _phone_ble(facts, side, device, role):
+    radio = device.get("bluetooth")
+    if radio is None:
+        return
+    power = radio["power"]
+    facts[side + "-power"] = {"on": True, "off": False}.get(power)
+    if role.startswith("peripheral-") and power == "on":
+        # Neither an extended feature nor lack of multiple advertising proves
+        # that a single advertisement will work or fail on this phone.
+        facts[side + "-advertising"] = True if radio["multiple"] else None
+
+
 def _requirements(link, role, first, peer, lan):
     """False contradicts a prerequisite. None means a required fact is missing."""
     android = "api" in peer
@@ -171,6 +210,10 @@ def _requirements(link, role, first, peer, lan):
             result["pc-server"] = False
         result["lan"] = True if lan == "shared" else False if lan == "absent" else None
         return result
+    if link == "ble":
+        _phone_ble(result, "phone", first, role)
+        if android:
+            _phone_ble(result, "peer", peer, PARTNER[role])
     if android:
         result["peer-" + flag] = peer[flag]
     elif link == "ble":
@@ -277,6 +320,10 @@ def describe(report, lang):
         ("phone", t("телефон", "phone")),
         ("peer", t("второй телефон", "peer phone")),
     ):
+        names[key + "-power"] = device + " · " + t("готовность Bluetooth", "Bluetooth readiness")
+        names[key + "-advertising"] = (
+            device + " · " + t("проверить объявления BLE", "check BLE advertising")
+        )
         for flag, text in zip(
             ("api", *FLAGS), ("API 29+", "Wi-Fi", "BLE", "Direct", "Aware"), strict=True
         ):
@@ -302,6 +349,26 @@ def describe(report, lang):
             "Properties only. No link, permission or uptime verified.",
         )
     )
+    for side, device in ((t("Телефон", "Phone"), report["phone"]), (t("Второй", "Peer"), peer)):
+        radio = device.get("bluetooth")
+        if radio is None:
+            continue
+        power = {
+            "on": t("включён", "powered on"),
+            "off": t("выключен", "powered off"),
+            "changing": t("смена состояния", "state changing"),
+            "unknown": t("нет данных", "unknown"),
+        }[radio["power"]]
+        answer = {True: t("да", "yes"), False: t("нет", "no"), None: "?"}
+        print(
+            side
+            + " · Bluetooth "
+            + power
+            + t(" · несколько объявлений ", " · multiple advertisements ")
+            + answer[radio["multiple"]]
+            + t(" · расширенные ", " · extended ")
+            + answer[radio["extended"]]
+        )
     if peer.get("wsl"):
         print(
             t(
@@ -362,25 +429,35 @@ def describe(report, lang):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument(
+    first_phone = parser.add_mutually_exclusive_group()
+    first_phone.add_argument(
         "--phone",
         metavar=PHONE,
         nargs=5,
         help="Android API, then yes / no / unknown in the order shown by the study app",
     )
+    first_phone.add_argument("--phone-snapshot", metavar="LINE", help="Quoted ACP-RADIO1 summary")
     other = parser.add_mutually_exclusive_group(required=True)
     other.add_argument(
         "--pc", metavar="FILE", help="inspect_radio.py --json output, or - for stdin"
     )
     other.add_argument("--other-phone", metavar=PHONE, nargs=5, help="A second Android device")
+    other.add_argument("--other-phone-snapshot", metavar="LINE", help="Second ACP-RADIO1 summary")
     parser.add_argument("--lan", choices=NETWORKS, default="unknown")
     parser.add_argument("--state", choices=STATES, default="foreground")
     parser.add_argument("--lang", choices=("ru", "en"), default="en")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     try:
-        first = phone(args.phone)
-        peer = read_pc(args.pc) if args.pc is not None else phone(args.other_phone)
+        first = (
+            profile(args.phone_snapshot) if args.phone_snapshot is not None else phone(args.phone)
+        )
+        if args.pc is not None:
+            peer = read_pc(args.pc)
+        elif args.other_phone_snapshot is not None:
+            peer = profile(args.other_phone_snapshot)
+        else:
+            peer = phone(args.other_phone)
     except ValueError as exc:
         parser.error(str(exc))
     report = plan(first, peer, args.lan, args.state)

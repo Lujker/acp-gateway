@@ -23,6 +23,9 @@
             <include android:id="@+id/aware" layout="@layout/feature" />
         </LinearLayout>
 
+        <Button android:id="@+id/inspect" style="@style/Control" android:text="@string/inspect" />
+        <include android:id="@+id/profilePanel" layout="@layout/profile" />
+
         <TextView style="@style/Section" android:text="@string/measure" />
         <TextView android:id="@+id/note" style="@style/Line" android:accessibilityLiveRegion="polite" />
 

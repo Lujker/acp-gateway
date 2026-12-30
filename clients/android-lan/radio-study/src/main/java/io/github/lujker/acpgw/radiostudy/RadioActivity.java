@@ -2,20 +2,28 @@ package io.github.lujker.acpgw.radiostudy;
 
 import android.app.Activity;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.math.BigDecimal;
 import java.text.NumberFormat;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 
 /** Display local declarations and a manual, in-memory comparison of two readings. */
 public final class RadioActivity extends Activity {
     private LocalProperties properties;
     private Study study;
+    private boolean foreground;
+    private final Consumer<RadioProfile> receiver = this::profile;
+    Executor worker = task -> new Thread(task, "local-radio-properties").start();
 
     @Override
     protected void onCreate(Bundle state) {
@@ -23,6 +31,8 @@ public final class RadioActivity extends Activity {
         setContentView(R.layout.meter);
         if (Build.VERSION.SDK_INT >= 30) {
             text(R.id.transfer)
+                    .setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+            text(R.id.profileLine)
                     .setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
         }
         View page = findViewById(R.id.page);
@@ -42,11 +52,14 @@ public final class RadioActivity extends Activity {
             body.getLayoutParams().width =
                     Math.round(560 * getResources().getDisplayMetrics().density);
         }
+        fitFeatures(getResources().getConfiguration());
         study = (Study) getApplication();
         properties = new LocalProperties(this);
         if (study.interval == null) study.interval = new Interval(properties.read());
 
         text(R.id.study).setText(getString(R.string.study, Build.VERSION.SDK_INT));
+        findViewById(R.id.inspect).setOnClickListener(v -> inspect());
+        findViewById(R.id.dismissProfile).setOnClickListener(v -> hideProfile());
         findViewById(R.id.record)
                 .setOnClickListener(
                         v -> {
@@ -62,6 +75,7 @@ public final class RadioActivity extends Activity {
         findViewById(R.id.clear)
                 .setOnClickListener(
                         v -> {
+                            hideProfile();
                             features();
                             show(new Interval(properties.read()));
                         });
@@ -69,8 +83,108 @@ public final class RadioActivity extends Activity {
         show(study.interval);
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        foreground = true;
+    }
+
+    @Override
+    protected void onPause() {
+        foreground = false;
+        hideProfile();
+        super.onPause();
+    }
+
+    private void hideProfile() {
+        study.probe.forget(receiver);
+        text(R.id.profileLine).setText("");
+        findViewById(R.id.profilePanel).setVisibility(View.GONE);
+        text(R.id.inspect).setEnabled(true);
+        text(R.id.inspect).setText(R.string.inspect);
+    }
+
+    private void inspect() {
+        if (!foreground || study.interval.first != null || !text(R.id.inspect).isEnabled()) return;
+        hideProfile();
+        text(R.id.inspect).setEnabled(false);
+        text(R.id.inspect).setText(R.string.loading);
+        if (!study.probe.start(
+                worker, getMainExecutor(), new LocalProperties(study)::profile, receiver)) {
+            profile(null);
+        }
+    }
+
+    void profile(RadioProfile row) {
+        if (!foreground || study.interval.first != null) return;
+        boolean powered = row != null && row.power == RadioProfile.Power.ON;
+        text(R.id.inspect).setEnabled(true);
+        text(R.id.inspect).setText(R.string.repeat_profile);
+        findViewById(R.id.adverts).setVisibility(powered ? View.VISIBLE : View.GONE);
+        int visibility = row == null ? View.GONE : View.VISIBLE;
+        text(R.id.profileLine).setVisibility(visibility);
+        text(R.id.copyProfile).setVisibility(visibility);
+        text(R.id.profileLine).setText(row == null ? "" : row.line());
+        findViewById(R.id.profilePanel).setVisibility(View.VISIBLE);
+        if (row == null) {
+            profileMessage(R.string.unavailable_profile, R.string.try_again);
+            return;
+        }
+        feature(R.id.wifi, R.string.wifi, row.wifi);
+        feature(R.id.le, R.string.le, row.ble);
+        feature(R.id.direct, R.string.direct, row.direct);
+        feature(R.id.aware, R.string.aware, row.aware);
+        switch (row.power) {
+            case ON:
+                feature(R.id.multiple, R.string.multiple, row.multiple);
+                feature(R.id.extended, R.string.extended, row.extended);
+                profileMessage(R.string.bt_on, R.string.hint_on);
+                break;
+            case OFF:
+                profileMessage(R.string.bt_off, R.string.hint_off);
+                break;
+            case CHANGING:
+                profileMessage(R.string.bt_changing, R.string.hint_change);
+                break;
+            case UNKNOWN:
+                profileMessage(
+                        R.string.bt_unknown,
+                        row.api < 31 ? R.string.hint_older : R.string.hint_unknown);
+                break;
+        }
+    }
+
+    private void profileMessage(int title, int hint) {
+        text(R.id.power).setText(title);
+        text(R.id.explain).setText(hint);
+    }
+
     private TextView text(int id) {
         return findViewById(id);
+    }
+
+    private void fitFeatures(Configuration screen) {
+        // Leave room for complete words in both columns after page and card padding.
+        if (Math.min(screen.screenWidthDp, 560) - 72 >= 248 * screen.fontScale) return;
+        for (int id :
+                new int[] {
+                    R.id.wifi, R.id.le, R.id.direct, R.id.aware, R.id.multiple, R.id.extended
+                }) {
+            LinearLayout row = findViewById(id);
+            row.setOrientation(LinearLayout.VERTICAL);
+            for (int label : new int[] {R.id.label, R.id.state}) {
+                TextView text = row.findViewById(label);
+                LinearLayout.LayoutParams size = (LinearLayout.LayoutParams) text.getLayoutParams();
+                size.width = LinearLayout.LayoutParams.MATCH_PARENT;
+                size.weight = 0;
+                text.setGravity(Gravity.START);
+                text.setPadding(
+                        0,
+                        label == R.id.label ? text.getPaddingTop() : 0,
+                        0,
+                        label == R.id.state ? text.getPaddingBottom() : 0);
+            }
+        }
     }
 
     private void features() {
@@ -189,6 +303,8 @@ public final class RadioActivity extends Activity {
     void show(Interval interval) {
         study.interval = interval;
         boolean ready = interval.first == null;
+        if (!ready) hideProfile();
+        findViewById(R.id.inspect).setVisibility(ready ? View.VISIBLE : View.GONE);
         String line = study.raw ? interval.meterLine() : null;
         text(R.id.transfer).setText(line == null ? "" : line);
         findViewById(R.id.transferPanel).setVisibility(line == null ? View.GONE : View.VISIBLE);

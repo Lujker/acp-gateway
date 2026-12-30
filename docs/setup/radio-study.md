@@ -147,6 +147,44 @@ changed saver settings, unavailable readings or an increase in remaining
 energy. Equal readings mean that a change could not be resolved. Do not
 record zero consumption.
 
+### Check Bluetooth on the phone
+
+Before starting an interval, tap **Check Bluetooth and show summary**.
+This reads only local properties. It does not enable Bluetooth, scan or
+advertise. On Android 10 and 11 the state stays unknown because the
+meter declares no legacy Bluetooth permissions. On Android 12 and later,
+when BLE is declared, the app checks the [adapter state](https://developer.android.com/reference/android/bluetooth/BluetoothAdapter#getState())
+and, when powered on, the multiple and extended advertising features.
+
+<p align="center">
+  <img src="images/android-lan/profile-en.png" width="36%" alt="Example with Bluetooth on, multiple advertisements available and extended advertising unlisted. A selectable planner line appears below the flags.">
+</p>
+
+In this Robolectric example the phone declares Wi-Fi, BLE and Direct.
+Check whether it could advertise to a PC that can only act as a central.
+Select the entire `ACP-RADIO1` line. The summary closes when leaving the
+app or taking a first reading. If copied, text may remain on the system
+clipboard and in the shell history. It contains no names, addresses or keys.
+
+```console
+python scripts/plan_radio.py --pc pc.json --phone-snapshot "ACP-RADIO1 37 yes yes yes no on yes no" --lan shared
+python scripts/plan_radio.py --phone-snapshot "ACP-RADIO1 37 yes yes yes no on yes no" --other-phone-snapshot "ACP-RADIO1 35 yes yes yes no off unknown unknown"
+```
+
+The first command compares the phone with a PC snapshot. In the second,
+Bluetooth is off on the other phone. All four BLE arrangements are ruled
+out for this pair until a new check. Wi-Fi is evaluated independently.
+
+| Observation | Interpretation |
+| --- | --- |
+| State changing or unavailable | Check again later. A state change during the read discards both advertising flags. |
+| Multiple advertisements supported | Consider a peripheral trial. Consent, actual advertising and GATT still need separate checks. |
+| Multiple advertisements unavailable or unknown | A single advertisement still needs investigation. The extended feature alone cannot settle this. |
+
+Repeat the check after changing conditions. Entering four feature flags
+manually, as shown below, remains supported. These do not describe the
+current Bluetooth state.
+
 ### Choose roles before a trial
 
 The [trial planner](../../scripts/plan_radio.py) compares properties for
@@ -157,7 +195,7 @@ command. All phone properties will remain unknown.
 python scripts/inspect_radio.py --json | python scripts/plan_radio.py --pc -
 ```
 
-If you have the phone, pass the API number and four values in display order
+For manual entry, pass the API number and four values in display order
 after `--phone`. In this example the first phone uses API 37 and declares
 Wi-Fi, Bluetooth LE and Direct. Aware is unknown.
 
