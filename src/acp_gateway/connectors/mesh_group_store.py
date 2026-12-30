@@ -44,7 +44,7 @@ CREATE TABLE membership (
 PRAGMA user_version=1;
 COMMIT;
 """
-_LAYOUT = JournalLayout("groups", "membership", _SCHEMA, (1,), b"acpgw-membership-v1:")
+_LAYOUT = JournalLayout("groups", "membership", _SCHEMA, (1, 2), b"acpgw-membership-v1:")
 
 
 def now():
@@ -132,6 +132,12 @@ class Ledger:
             "OR (state!='active' AND (confirm_by<=? OR confirm_tick<=?)))",
             (self.utc, self.tick, self.utc, self.tick),
         ).rowcount
+
+    def recheck(self):
+        """Recheck within the held lease. Only an observed expiry needs an early commit."""
+        self.require_time()
+        self._after_sync()
+        self.require_time()
 
     def require_time(self):
         if not self.reliable:
