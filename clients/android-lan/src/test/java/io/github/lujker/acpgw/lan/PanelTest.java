@@ -241,6 +241,8 @@ public final class PanelTest {
             panel.choose(phone);
             panel.connection(WifiLinks.State.WAITING);
             render("large-choose-ru", 320, 1360);
+            panel.connection(WifiLinks.State.PERMISSION);
+            render("large-permission-ru", 320, 1550);
             pc.state = 2;
             pc.flags = 1;
             app.read(ReportTest.ID, path).execute();
@@ -251,6 +253,31 @@ public final class PanelTest {
         } finally {
             org.robolectric.RuntimeEnvironment.setFontScale(1f);
         }
+    }
+
+    @Test
+    @Config(sdk = 37, qualifiers = "ru-rRU-w390dp-h844dp-mdpi")
+    public void consentIsOfferedOnlyWhenMissingAndNeverReplacesACachedId() throws Exception {
+        pair();
+        panel.choose(phone);
+        panel.connection(WifiLinks.State.PERMISSION);
+        assertTrue(visible(R.id.allow_wifi));
+        assertFalse(activity.findViewById(R.id.open).isEnabled());
+        render("permission-ru", 390, 900);
+        panel.connection(WifiLinks.State.WAITING);
+        assertFalse(visible(R.id.allow_wifi));
+        app.read(ReportTest.ID, path).execute();
+        app.pause();
+        panel.report(app);
+        panel.connection(WifiLinks.State.PERMISSION);
+        assertTrue(visible(R.id.allow_wifi));
+        assertEquals(ReportTest.ID, text(R.id.result_id));
+        assertEquals(activity.getString(R.string.cached), text(R.id.freshness));
+        assertFalse(activity.findViewById(R.id.refresh).isEnabled());
+        assertFalse(visible(R.id.op_run));
+        assertFalse(visible(R.id.op_ask));
+        assertFalse(visible(R.id.op_cancel));
+        render("permission-cache-ru", 390, 1030);
     }
 
     @Test
@@ -312,6 +339,8 @@ public final class PanelTest {
         panel.choose(phone);
         panel.connection(WifiLinks.State.AMBIGUOUS);
         render("ambiguous-en", 320, 760);
+        panel.connection(WifiLinks.State.PERMISSION);
+        render("permission-en", 320, 940);
         pc.state = 2;
         pc.flags = 1;
         app.read(ReportTest.ID, path).execute();

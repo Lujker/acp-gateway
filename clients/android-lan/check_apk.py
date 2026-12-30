@@ -11,7 +11,11 @@ from zipfile import ZipFile
 
 APP = "io.github.lujker.acpgw.lan"
 NS = "{http://schemas.android.com/apk/res/android}"
-PERMISSIONS = {"android.permission.ACCESS_NETWORK_STATE", "android.permission.INTERNET"}
+PERMISSIONS = {
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_LOCAL_NETWORK",
+}
 
 
 def require(ok, message):
@@ -29,7 +33,7 @@ def verify_manifest(root, debug):
     )
     sdk = root.find("uses-sdk")
     require(sdk.get(NS + "minSdkVersion") == "29", "Check Android 10 support")
-    require(sdk.get(NS + "targetSdkVersion") == "36", "Recheck the LAN permission model")
+    require(sdk.get(NS + "targetSdkVersion") == "37", "Recheck the LAN permission model")
     declared = {p.get(NS + "name") for p in root.findall("uses-permission")}
     require(declared == PERMISSIONS, f"Unexpected permissions: {declared}")
     app = root.find("application")

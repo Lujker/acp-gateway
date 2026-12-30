@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Launcher only. No deep links, background sync or commands from intents. */
 public final class MainActivity extends Activity {
+    private static final int REQUEST_LAN = 73;
     private static final AtomicInteger PICKER = new AtomicInteger();
     private GatewayApplication app;
     private ForegroundWork worker;
@@ -24,7 +25,7 @@ public final class MainActivity extends Activity {
     private PairOffer offer;
     private LocalDocument picker, selected;
     private int request, returnNotice;
-    private boolean foreground, returnToChoice, offerBeingSaved;
+    private boolean foreground, returnToChoice, offerBeingSaved, requesting;
     private Runnable unregisterBack;
 
     @Override
@@ -187,6 +188,7 @@ public final class MainActivity extends Activity {
                 panel.network(profile);
             }
         } else if (id == R.id.setup_help) panel.commands();
+        else if (reports != null && id == R.id.allow_wifi) requestLan();
         else if (reports != null) reports.tap(id);
         else if (id == R.id.reopen) open();
         else if (id == R.id.create) update(PhoneStore::create, 0);
@@ -194,6 +196,32 @@ public final class MainActivity extends Activity {
         else if (id == R.id.export_file) chooseFile(false);
         else if (id == R.id.pair_file || id == R.id.pick_again) chooseFile(true);
         else if (id == R.id.finish_pair || id == R.id.network_change) saveConnection();
+    }
+
+    private void requestLan() {
+        if (requesting) return;
+        if (Build.VERSION.SDK_INT < 37 || WifiLinks.allowed(this)) {
+            reports.permissionChanged();
+            return;
+        }
+        requesting = true;
+        try {
+            requestPermissions(
+                    new String[] {android.Manifest.permission.ACCESS_LOCAL_NETWORK}, REQUEST_LAN);
+        } catch (RuntimeException unavailable) {
+            requesting = false;
+            reports.permissionChanged();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        super.onRequestPermissionsResult(code, names, results);
+        if (code != REQUEST_LAN || !requesting) return;
+        requesting = false;
+        // Interrupted dialogs return empty arrays. Always recheck the system, never use a
+        // callback as authority and never reconstruct an operation from an old screen.
+        if (foreground && reports != null && !worker.busy()) reports.permissionChanged();
     }
 
     // The picker is not restored after process death. It has no authority without this instance.

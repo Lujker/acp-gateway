@@ -1,7 +1,7 @@
 package io.github.lujker.acpgw.lan;
 
 import android.app.Activity;
-import android.net.ConnectivityManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -18,6 +18,7 @@ final class ReportPage implements Closeable {
     private final Runnable storageFailure;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable tick = this::tick;
+    private final Runnable watch = this::watch;
     private WifiLinks wifi;
     private boolean stopped;
 
@@ -41,23 +42,60 @@ final class ReportPage implements Closeable {
     }
 
     void open(boolean choose) {
-        wifi =
-                new WifiLinks(
-                        host.getSystemService(ConnectivityManager.class),
-                        profile().pc.lan,
-                        this::changed);
+        subscribe();
+        render(choose);
+    }
+
+    private void subscribe() {
+        if (wifi != null || !WifiLinks.allowed(host)) return;
+        wifi = new WifiLinks(host, profile().pc.lan, this::changed);
         try {
             wifi.start();
+            if (Build.VERSION.SDK_INT >= 37) ui.postDelayed(watch, 1000);
         } catch (IOException unavailable) {
             wifi.close();
             wifi = null;
         }
-        render(choose);
+    }
+
+    private WifiLinks.State status() {
+        if (!WifiLinks.allowed(host)
+                || (wifi != null && wifi.state() == WifiLinks.State.PERMISSION)) {
+            confirmation.dismiss();
+            if (wifi != null) {
+                controller.pause();
+                ui.removeCallbacks(watch);
+                wifi.close();
+                wifi = null;
+            }
+            return WifiLinks.State.PERMISSION;
+        }
+        return wifi == null ? null : wifi.state();
+    }
+
+    // A revocation does not have to change the Wi-Fi network. Watch only a live foreground
+    // subscription on Android 17+, independent of the displayed report's refresh interval.
+    // This never contacts the PC. The worker checks access again at every route checkpoint.
+    private void watch() {
+        if (wifi == null) return;
+        WifiLinks.State state = status();
+        if (state == WifiLinks.State.PERMISSION) {
+            panel.connection(state);
+            if (!worker.busy()) panel.tick(controller);
+        } else ui.postDelayed(watch, 1000);
+    }
+
+    void permissionChanged() {
+        // A system decision may only enable observation. No reads or pending actions here.
+        subscribe();
+        panel.connection(status());
+        if (!worker.busy()) panel.tick(controller);
     }
 
     @Override
     public void close() {
         ui.removeCallbacks(tick);
+        ui.removeCallbacks(watch);
         confirmation.dismiss();
         controller.close();
         if (wifi != null) wifi.close();
@@ -67,7 +105,7 @@ final class ReportPage implements Closeable {
     private void changed() {
         confirmation.dismiss();
         controller.pause();
-        panel.connection(wifi.state());
+        panel.connection(status());
         if (!worker.busy()) panel.tick(controller);
     }
 
@@ -81,7 +119,7 @@ final class ReportPage implements Closeable {
             panel.report(controller);
             schedule();
         }
-        panel.connection(wifi == null ? null : wifi.state());
+        panel.connection(status());
     }
 
     // Once the UI shows minutes (and has no active countdown), update on a minute boundary.
@@ -173,8 +211,10 @@ final class ReportPage implements Closeable {
 
     private void refused(int notice) {
         controller.pause();
+        WifiLinks.State state = status();
+        panel.connection(state);
         panel.tick(controller);
-        panel.notice(notice, true);
+        panel.notice(state == WifiLinks.State.PERMISSION ? 0 : notice, true);
     }
 
     private void contact(ReportController.Job job) {
@@ -199,8 +239,10 @@ final class ReportPage implements Closeable {
         if (!verified && panel.at(R.layout.choose)) {
             // Keep the user's ID editable. A previous report may belong to a different task.
             panel.busy(false, false);
+            panel.connection(status());
         } else render(false);
         if (stopped) panel.notice(R.string.cancelled_link, false);
-        else if (!verified && !profile().needsCheck) panel.notice(R.string.connect_error, true);
+        else if (!verified && !profile().needsCheck && WifiLinks.allowed(host))
+            panel.notice(R.string.connect_error, true);
     }
 }

@@ -4,12 +4,12 @@ plugins {
 
 android {
     namespace = 'io.github.lujker.acpgw.lan'
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = 'io.github.lujker.acpgw.lan'
         minSdk = 29
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = '0.1-dev'
     }

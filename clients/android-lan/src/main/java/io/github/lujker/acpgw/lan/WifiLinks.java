@@ -2,12 +2,16 @@ package io.github.lujker.acpgw.lan;
 
 import static android.net.NetworkCapabilities.*;
 
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -27,6 +31,7 @@ final class WifiLinks implements Closeable {
         WAITING,
         AMBIGUOUS,
         PROTECTED,
+        PERMISSION,
         READY
     }
 
@@ -50,6 +55,7 @@ final class WifiLinks implements Closeable {
         Address address;
     }
 
+    private final Context context;
     private final ConnectivityManager manager;
     private final Ipv4Lan lan;
     private final Runnable changed;
@@ -62,10 +68,21 @@ final class WifiLinks implements Closeable {
     private State state = State.WAITING;
     private WifiRoute selected;
 
-    WifiLinks(ConnectivityManager manager, Ipv4Lan lan, Runnable changed) {
-        this.manager = manager;
+    WifiLinks(Context context, Ipv4Lan lan, Runnable changed) {
+        this.context = context.getApplicationContext();
+        this.manager = this.context.getSystemService(ConnectivityManager.class);
         this.lan = lan;
         this.changed = changed;
+    }
+
+    static boolean allowed(Context context) {
+        if (Build.VERSION.SDK_INT < 37) return true;
+        try {
+            return context.checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                    == PackageManager.PERMISSION_GRANTED;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     static NetworkRequest request() {
@@ -76,6 +93,7 @@ final class WifiLinks implements Closeable {
     }
 
     void start() throws IOException {
+        if (!allowed(context)) throw unavailable();
         synchronized (this) {
             if (registered || closed || manager == null) throw unavailable();
             registered = true;
@@ -116,9 +134,17 @@ final class WifiLinks implements Closeable {
         return state;
     }
 
-    synchronized WifiRoute route() throws IOException {
-        if (selected == null) throw unavailable();
-        return selected;
+    WifiRoute route() throws IOException {
+        // Both the foreground reservation and each exchange checkpoint must still be allowed.
+        boolean permitted = allowed(context);
+        synchronized (this) {
+            if (selected == null) throw unavailable();
+            if (permitted) return selected;
+            selected = null;
+            state = State.PERMISSION;
+        }
+        notifyUi();
+        throw unavailable();
     }
 
     private static boolean eligible(NetworkCapabilities caps) {
@@ -150,6 +176,8 @@ final class WifiLinks implements Closeable {
     }
 
     private boolean choose() {
+        // Losing permission ends this subscription even if the same address immediately returns.
+        if (state == State.PERMISSION) return false;
         Network found = null;
         Address address = null;
         State next = State.WAITING;
@@ -247,7 +275,7 @@ final class WifiLinks implements Closeable {
                                     defaultNetwork = null;
                                     defaultAllowed =
                                             true; // An isolated Wi-Fi need not be the system
-                                                  // default.
+                                    // default.
                                 }
                             });
                 }
@@ -270,6 +298,10 @@ final class WifiLinks implements Closeable {
             state = State.WAITING;
             choose(); // Even if the same address is eligible again it gets a new identity.
         }
+        notifyUi();
+    }
+
+    private void notifyUi() {
         ui.post(
                 () -> {
                     synchronized (this) {

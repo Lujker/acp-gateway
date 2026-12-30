@@ -52,6 +52,13 @@
         android:padding="13dp" />
 
     <Button
+        android:id="@+id/allow_wifi"
+        style="@style/Action"
+        android:text="@string/allow_wifi"
+        android:layout_marginTop="10dp"
+        android:visibility="gone" />
+
+    <Button
         android:id="@+id/stop_wait"
         style="@style/Subtle"
         android:text="@string/cancel_link"

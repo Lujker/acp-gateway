@@ -833,4 +833,231 @@ public final class MainActivityTest {
         lifecycle = null;
         assertNull(host.callback);
     }
+
+    private static final String LAN = "android.permission.ACCESS_LOCAL_NETWORK";
+
+    @Test
+    @Config(sdk = 37)
+    public void denialDoesNotObserveWifiOrRequestAnythingUntilExplicitConsent() throws Exception {
+        PhoneStoreTest.linked(app.storage);
+        shadowOf(app).denyPermissions(LAN);
+        start();
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        assertNull(shadowOf(screen).getLastRequestedPermission());
+        assertTrue(visible(R.id.task_id));
+        assertFalse(find(R.id.open).isEnabled());
+        assertTrue(visible(R.id.allow_wifi));
+        sent();
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void requestOnlyOnTapAndIgnoreGrantDataWithoutActualPermission() throws Exception {
+        PhoneStoreTest.linked(app.storage);
+        shadowOf(app).denyPermissions(LAN);
+        start();
+        assertTrue(visible(R.id.allow_wifi));
+        tap(R.id.allow_wifi);
+        org.robolectric.shadows.ShadowActivity.PermissionsRequest asked =
+                shadowOf(screen).getLastRequestedPermission();
+        assertNotNull(asked);
+        assertArrayEquals(new String[] {LAN}, asked.requestedPermissions);
+        screen.onRequestPermissionsResult(asked.requestCode, new String[] {LAN}, new int[] {0});
+        drain();
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        assertTrue(visible(R.id.allow_wifi));
+        sent();
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void cancelledPermissionRequestLeavesThePageUsableOffline() throws Exception {
+        PhoneStoreTest.linked(app.storage);
+        shadowOf(app).denyPermissions(LAN);
+        start();
+        tap(R.id.allow_wifi);
+        int request = shadowOf(screen).getLastRequestedPermission().requestCode;
+        screen.onRequestPermissionsResult(request, new String[0], new int[0]);
+        drain();
+        assertTrue(visible(R.id.allow_wifi));
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        tap(R.id.navigation);
+        assertTrue(visible(R.id.network_change));
+        sent();
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void freshPermissionEnablesCallbacksWithoutARead() throws Exception {
+        PhoneStoreTest.linked(app.storage);
+        shadowOf(app).denyPermissions(LAN);
+        start();
+        tap(R.id.allow_wifi);
+        org.robolectric.shadows.ShadowActivity.PermissionsRequest asked =
+                shadowOf(screen).getLastRequestedPermission();
+        tap(R.id.allow_wifi);
+        assertSame(asked, shadowOf(screen).getLastRequestedPermission());
+        shadowOf(app).grantPermissions(LAN);
+        assertTrue(WifiLinks.allowed(screen));
+        screen.onRequestPermissionsResult(asked.requestCode, new String[] {LAN}, new int[] {0});
+        drain();
+        assertFalse(visible(R.id.allow_wifi));
+        connect();
+        assertTrue(find(R.id.open).isEnabled());
+        sent();
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void permissionGrantedWhilePausedDoesNotSendOrRecoverOldRights() throws Exception {
+        PhoneStoreTest.linked(app.storage);
+        shadowOf(app).denyPermissions(LAN);
+        start();
+        tap(R.id.allow_wifi);
+        int request = shadowOf(screen).getLastRequestedPermission().requestCode;
+        lifecycle.pause();
+        shadowOf(app).grantPermissions(LAN);
+        screen.onRequestPermissionsResult(request, new String[] {LAN}, new int[] {0});
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        lifecycle.resume();
+        drain();
+        connect();
+        sent();
+        fill(R.id.task_id, ReportTest.ID);
+        tap(R.id.open);
+        drain();
+        assertTrue(visible(R.id.op_run));
+        shadowOf(app).denyPermissions(LAN);
+        pauseAndResume();
+        assertEquals(screen.getString(R.string.cached), label(R.id.freshness));
+        assertEquals(ReportTest.ID, label(R.id.result_id));
+        assertFalse(visible(R.id.op_run));
+        assertTrue(visible(R.id.allow_wifi));
+        assertFalse(find(R.id.refresh).isEnabled());
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        sent(Report.Op.SHOW);
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void permissionLostAtConfirmationSuppressesActionAndClosesWifi() throws Exception {
+        shadowOf(app).grantPermissions(LAN);
+        read();
+        assertFalse(visible(R.id.allow_wifi));
+        assertNull(shadowOf(screen).getLastRequestedPermission());
+        tap(R.id.op_run);
+        shadowOf(app).denyPermissions(LAN);
+        accept();
+        drain();
+        assertFalse(visible(R.id.op_run));
+        assertTrue(visible(R.id.allow_wifi));
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        assertFalse(phone().needsCheck);
+        sent(Report.Op.SHOW);
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void permissionLostAfterConfirmationIsEnforcedByTheWorker() throws Exception {
+        shadowOf(app).grantPermissions(LAN);
+        read();
+        tap(R.id.op_cancel);
+        accept();
+        assertFalse(app.jobs.isEmpty());
+        shadowOf(app).denyPermissions(LAN);
+        drain();
+        assertFalse(visible(R.id.op_cancel));
+        assertTrue(visible(R.id.allow_wifi));
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        assertFalse(phone().needsCheck);
+        sent(Report.Op.SHOW);
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void permissionLostAfterWireWritePreservesOnlyTheRecheck() throws Exception {
+        shadowOf(app).grantPermissions(LAN);
+        read();
+        tap(R.id.op_run);
+        app.pc.state = 2;
+        app.pc.flags = 1;
+        app.pc.afterReply = () -> shadowOf(app).denyPermissions(LAN);
+        accept();
+        drain();
+        assertTrue(visible(R.id.allow_wifi));
+        assertTrue(phone().needsCheck);
+        assertEquals(screen.getString(R.string.state_unknown), label(R.id.result_title));
+        assertFalse(visible(R.id.choose_other));
+        assertFalse(visible(R.id.op_run));
+        sent(Report.Op.SHOW, Report.Op.RUN);
+        app.pc.afterReply = null;
+        shadowOf(app).grantPermissions(LAN);
+        pauseAndResume();
+        connect();
+        sent(Report.Op.SHOW, Report.Op.RUN);
+        tap(R.id.refresh);
+        drain();
+        assertEquals("47", label(R.id.count_passed));
+        sent(Report.Op.SHOW, Report.Op.RUN, Report.Op.SHOW);
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void losingPermissionInTheConfirmationDialogDismissesIt() throws Exception {
+        shadowOf(app).grantPermissions(LAN);
+        read();
+        tap(R.id.op_run);
+        AlertDialog decision = popup();
+        shadowOf(app).denyPermissions(LAN);
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS);
+        assertFalse(decision.isShowing());
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        assertTrue(visible(R.id.allow_wifi));
+        yes(decision).performClick();
+        drain();
+        sent(Report.Op.SHOW);
+    }
+
+    @Test
+    @Config(sdk = 35)
+    public void previousVersionsCanReadWithoutRequestingANewPermission() throws Exception {
+        shadowOf(app).denyPermissions(LAN);
+        read();
+        assertNull(shadowOf(screen).getLastRequestedPermission());
+        assertFalse(visible(R.id.allow_wifi));
+        sent(Report.Op.SHOW);
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void permissionLostWhileTypingClosesBothCallbacksWithoutARead() throws Exception {
+        shadowOf(app).grantPermissions(LAN);
+        paired();
+        fill(R.id.task_id, ReportTest.ID);
+        shadowOf(app).denyPermissions(LAN);
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS);
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        assertTrue(visible(R.id.allow_wifi));
+        assertFalse(find(R.id.open).isEnabled());
+        assertEquals(ReportTest.ID, label(R.id.task_id));
+        sent();
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void permissionLostWithAnOldCopyDoesNotWaitForAnotherMinute() throws Exception {
+        shadowOf(app).grantPermissions(LAN);
+        read();
+        app.wall.addAndGet(120_000);
+        pauseAndResume();
+        connect();
+        assertTrue(label(R.id.age).contains("2 мин"));
+        shadowOf(app).denyPermissions(LAN);
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS);
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        assertTrue(visible(R.id.allow_wifi));
+        assertFalse(find(R.id.refresh).isEnabled());
+        assertEquals(ReportTest.ID, label(R.id.result_id));
+        sent(Report.Op.SHOW);
+    }
 }

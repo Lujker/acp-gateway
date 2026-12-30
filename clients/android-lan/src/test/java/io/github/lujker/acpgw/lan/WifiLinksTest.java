@@ -54,7 +54,7 @@ public final class WifiLinksTest {
         host.setActiveNetworkInfo(null);
         first = ShadowNetwork.newInstance(70);
         second = ShadowNetwork.newInstance(71);
-        links = new WifiLinks(manager, LAN, changes::incrementAndGet);
+        links = new WifiLinks(RuntimeEnvironment.getApplication(), LAN, changes::incrementAndGet);
         assertEquals(0, host.getNetworkCallbacks().size());
         links.start();
         Set<NetworkCallback> registered = new HashSet<>(host.getNetworkCallbacks());
@@ -107,7 +107,7 @@ public final class WifiLinksTest {
     }
 
     @Test
-    public void onlyTwoPermissionsNoProviderOrBackgroundComponents() throws Exception {
+    public void onlyNetworkPermissionsNoProviderOrBackgroundComponents() throws Exception {
         Context app = RuntimeEnvironment.getApplication();
         android.content.pm.PackageInfo info =
                 app.getPackageManager()
@@ -121,7 +121,8 @@ public final class WifiLinksTest {
                 new HashSet<>(
                         Arrays.asList(
                                 Manifest.permission.INTERNET,
-                                Manifest.permission.ACCESS_NETWORK_STATE));
+                                Manifest.permission.ACCESS_NETWORK_STATE,
+                                Manifest.permission.ACCESS_LOCAL_NETWORK));
         assertEquals(allowed, new HashSet<>(Arrays.asList(info.requestedPermissions)));
         assertNull(info.services);
         assertNull(info.receivers);

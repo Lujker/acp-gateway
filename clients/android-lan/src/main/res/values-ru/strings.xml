@@ -125,4 +125,7 @@
     <string name="confirm_ask">Запросить</string>
     <string name="confirm_cancel">Отменить</string>
     <string name="task_label">ID отчёта · 32 знака (0–9, a–f)</string>
+    <string name="lan_missing">Доступ к локальной сети закрыт</string>
+    <string name="lan_help">Для связи с ПК по Wi-Fi разрешите доступ к локальной сети. Если Android не показывает запрос, проверьте «Устройства поблизости» в разрешениях приложения. Сохранённый отчёт можно читать без сети.</string>
+    <string name="allow_wifi">Разрешить доступ к локальной сети</string>
 </resources>

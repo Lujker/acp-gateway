@@ -125,4 +125,7 @@
     <string name="confirm_ask">Request</string>
     <string name="confirm_cancel">Cancel task</string>
     <string name="task_label">Report ID · 32 characters (0–9, a–f)</string>
+    <string name="lan_missing">Local network access is off</string>
+    <string name="lan_help">To contact your PC over Wi-Fi, allow local network access in Android. If no prompt appears, check Nearby devices in app permissions. Saved reports stay available offline.</string>
+    <string name="allow_wifi">Allow local network access</string>
 </resources>

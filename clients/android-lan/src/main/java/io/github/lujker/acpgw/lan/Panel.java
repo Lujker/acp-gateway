@@ -236,9 +236,13 @@ final class Panel {
     void connection(WifiLinks.State state) {
         online = state == WifiLinks.State.READY;
         int label = R.string.wifi_missing, help = R.string.wifi_missing_note;
+        visible(R.id.allow_wifi, state == WifiLinks.State.PERMISSION);
         if (online) {
             label = R.string.wifi_ready;
             help = 0;
+        } else if (state == WifiLinks.State.PERMISSION) {
+            label = R.string.lan_missing;
+            help = R.string.lan_help;
         } else if (state == WifiLinks.State.WAITING) {
             label = R.string.wifi_wait;
             help = R.string.wifi_wait_note;
