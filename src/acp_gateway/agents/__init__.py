@@ -1,13 +1,7 @@
 """Connections to ACP agents."""
 
-from acp_gateway.agents.client import (
-    AgentClient,
-    AgentReply,
-    PermissionHandler,
-    PermissionOption,
-    PermissionRequest,
-    reject_all,
-)
+from typing import TYPE_CHECKING
+
 from acp_gateway.agents.errors import (
     AgentError,
     AgentUnavailable,
@@ -22,6 +16,16 @@ from acp_gateway.agents.errors import (
     TransportDisconnected,
     TurnFailed,
 )
+
+if TYPE_CHECKING:
+    from acp_gateway.agents.client import (
+        AgentClient,
+        AgentReply,
+        PermissionHandler,
+        PermissionOption,
+        PermissionRequest,
+        reject_all,
+    )
 
 __all__ = [
     "AgentClient",
@@ -43,3 +47,19 @@ __all__ = [
     "TurnFailed",
     "reject_all",
 ]
+
+
+def __getattr__(name: str):
+    # Local mesh and configuration commands use agent errors and transport
+    # helpers, but do not need the ACP client or its full schema.
+    if name not in __all__:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from acp_gateway.agents import client
+
+    value = getattr(client, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()).union(__all__))

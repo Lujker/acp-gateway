@@ -1,3 +1,4 @@
+from pathlib import PurePosixPath
 from types import SimpleNamespace
 
 import httpx
@@ -35,7 +36,13 @@ def test_managed_listener_passes_key_only_through_environment(managed, monkeypat
 def test_goose_service_keeps_secrets_out_of_unit(managed, tmp_path, monkeypatch):
     from acp_gateway import service
 
-    monkeypatch.setattr(ex.sys, "platform", "linux")
+    # Only the unit renderer sees Linux path syntax and a synthetic search
+    # path. File writes and access checks still use the host's own platform.
+    monkeypatch.setattr(ex, "sys", SimpleNamespace(platform="linux", executable="/usr/bin/python"))
+    monkeypatch.setattr(ex, "Path", PurePosixPath)
+    monkeypatch.setattr(
+        ex, "os", SimpleNamespace(pathsep=":", environ={"PATH": "/usr/bin:/bin"}, defpath="/bin")
+    )
     monkeypatch.setattr(ex, "goose_binary", lambda: "/tools/goose")
     monkeypatch.setattr(service, "unit_path", lambda: tmp_path / "units" / "gateway.service")
     commands = []
@@ -44,7 +51,8 @@ def test_goose_service_keeps_secrets_out_of_unit(managed, tmp_path, monkeypatch)
     unit = tmp_path / "units" / "acpgw-goose-goose.service"
     contents = unit.read_text()
     assert '"agents" "serve" "goose"' in contents
-    assert "PATH=/tools:" in contents
+    assert 'Environment="PATH=/tools:/usr/bin:/bin"' in contents
+    assert commands == [("show-environment",), ("daemon-reload",)]
     assert all(v not in contents for v in dotenv_values(managed.env_file).values())
     unit.write_text("unmanaged")
     with pytest.raises(ValueError, match="unmanaged"):

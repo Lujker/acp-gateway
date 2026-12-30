@@ -6,6 +6,7 @@ import ipaddress
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
+from urllib.parse import urlsplit
 
 COMPUTER_ID = r"[a-z][a-z0-9_-]{0,63}"
 # Dotted names cannot collide with an existing computer ID. Schema limits are
@@ -71,10 +72,42 @@ class AddressBook:
         return f"{self.computer(computer)}/{alias}" if sep else alias
 
 
+def validate_connect_path(path: str) -> str:
+    if (
+        not isinstance(path, str)
+        or len(path) > 1024
+        or not re.fullmatch(r"/[A-Za-z0-9/_~.-]*", path)
+        or any(part in {".", ".."} for part in path.split("/"))
+        or "//" in path
+    ):
+        raise ValueError("connection path must be an absolute URL path without query or traversal")
+    return path
+
+
+def validate_url(url: str):
+    try:
+        parts = urlsplit(url)
+        if (
+            parts.scheme not in {"ws", "wss"}
+            or not parts.hostname
+            or parts.username is not None
+            or parts.password is not None
+            or parts.query
+            or parts.fragment
+            or any(c.isspace() for c in url)
+            or (parts.port is not None and not 1 <= parts.port <= 65535)
+        ):
+            raise ValueError
+        validate_connect_path(parts.path or "/")
+    except ValueError:
+        raise ValueError(
+            "dispatcher URL must be ws:// or wss://host[:port][/path] without credentials or query"
+        ) from None
+    return parts
+
+
 def public_endpoint(value: str, connect_path: str) -> str:
     """Canonical advertised WSS address. A reverse proxy may rewrite the path."""
-    from acp_gateway.connectors.control import validate_connect_path, validate_url
-
     try:
         if (
             not isinstance(value, str)
@@ -107,8 +140,6 @@ def public_endpoint(value: str, connect_path: str) -> str:
 
 def client_endpoint(value: str) -> str:
     """Support bare destinations without changing existing explicit WS(S) recipes."""
-    from acp_gateway.connectors.control import validate_url
-
     if "://" not in value:
         return public_endpoint(value, "/connect")
     validate_url(value)

@@ -55,10 +55,6 @@ def run(cfg, args):
 
         return run_group(cfg, args)
 
-    from acp_gateway.connectors.mesh import MeshNetwork
-    from acp_gateway.connectors.mesh_identity import MeshIdentity
-
-    store = MeshIdentity(cfg.settings.resolved_data_dir())
     if args.mesh_action == "interfaces":
         from acp_gateway.connectors.mesh_lan_links import inventory
 
@@ -68,6 +64,10 @@ def run(cfg, args):
         if not rows:
             print_line("No unambiguous private IPv4 LAN interfaces.")
         return 0
+
+    from acp_gateway.connectors.mesh_identity import MeshIdentity
+
+    store = MeshIdentity(cfg.settings.resolved_data_dir())
     if args.mesh_action == "lan-key":
         from acp_gateway.connectors.mesh_lan_keys import install, revoke
 
@@ -89,6 +89,8 @@ def run(cfg, args):
     print_line(f"Valid until {current.expires.isoformat()}")
     if args.mesh_action != "check":
         return 0
+
+    from acp_gateway.connectors.mesh import MeshNetwork
 
     config = cfg.settings.connector.mesh
     if config is None:

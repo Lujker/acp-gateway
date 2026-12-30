@@ -136,8 +136,7 @@ class ConnectorSettings(_Section):
 
     @model_validator(mode="after")
     def _listener(self):
-        from acp_gateway.connectors.addresses import public_endpoint
-        from acp_gateway.connectors.control import validate_connect_path
+        from acp_gateway.connectors.addresses import public_endpoint, validate_connect_path
 
         validate_connect_path(self.connect_path)
         if self.public_url is not None:

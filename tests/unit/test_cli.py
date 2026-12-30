@@ -205,3 +205,94 @@ def test_update_still_redacts_transport_errors_before_config_load(monkeypatch, c
     error = capsys.readouterr().err
     assert "request failed" in error
     assert SECRET not in error
+
+
+def test_agent_package_defers_the_schema_but_keeps_all_public_imports():
+    code = textwrap.dedent(
+        """
+        import sys
+        import acp_gateway.agents as agents
+        from acp_gateway.agents import AgentError, AgentUnavailable
+
+        assert issubclass(AgentUnavailable, AgentError)
+        assert set(agents.__all__) <= set(dir(agents))
+        assert not hasattr(agents, "unknown_option")
+        assert "acp_gateway.agents.client" not in sys.modules
+        assert "acp" not in sys.modules
+
+        from acp_gateway.agents import AgentClient
+        from acp_gateway.agents import client, errors
+        assert AgentClient is client.AgentClient is agents.AgentClient
+        assert AgentUnavailable is errors.AgentUnavailable
+        from acp_gateway.agents import *
+        assert {k for k in agents.__all__ if k in globals()} == set(agents.__all__)
+        for name in agents.__all__:
+            module = errors if hasattr(errors, name) else client
+            assert globals()[name] is getattr(module, name) is getattr(agents, name)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_local_checks_do_not_import_the_agent_or_web_clients(tmp_path):
+    cfg = tmp_path / "offline.yaml"
+    cfg.write_text("connector:\n  public_url: dispatch.example.org\n", encoding="utf-8")
+    code = textwrap.dedent(
+        """
+        import sys
+        from types import SimpleNamespace
+        from acp_gateway.cli.main import main
+
+        def local(event, args):
+            assert event not in {"socket.connect", "socket.sendto", "socket.getaddrinfo"}, event
+
+        sys.addaudithook(local)
+        sys.modules["ifaddr"] = SimpleNamespace(get_adapters=lambda: [])
+        opts = ["--config", sys.argv[1]]
+        for cmd in (
+            ["config", "check"],
+            ["addresses", "--json"],
+            ["mesh", "interfaces", "--subnets"],
+        ):
+            assert main(opts + cmd) == 0
+            imports = {
+                "acp", "acp_gateway.agents.client", "httpx", "acp_gateway.connectors.control",
+                "acp_gateway.connectors.mesh", "acp_gateway.connectors.mesh_identity",
+            }
+            loaded = sorted(imports.intersection(sys.modules))
+            assert not loaded, (cmd, loaded)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(cfg)], capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [
+        (["inbox", "--explain"], "no snapshot from the dispatcher"),
+        (["inbox"], "the gateway API is unavailable"),
+    ],
+)
+def test_configured_transport_error_stays_generic_without_revealing_the_request(
+    tmp_path, monkeypatch, capsys, command, message
+):
+    import httpx
+
+    from acp_gateway.cli import inbox
+
+    def fail(_cfg, _args):
+        raise httpx.RequestError(f"request failed: token={SECRET}")
+
+    cfg = tmp_path / "local.yaml"
+    cfg.write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr(inbox, "run", fail)
+    assert main(["--config", str(cfg), *command]) == 1
+    streams = capsys.readouterr()
+    assert message in streams.err
+    assert not streams.out and SECRET not in streams.err

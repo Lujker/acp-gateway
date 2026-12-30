@@ -650,8 +650,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     return _run_configured(args)
 
 
+def _http_error_type() -> type[Exception]:
+    # Evaluated only when matching an exception. A local command that never
+    # calls the HTTP API does not need to import the client on startup.
+    from httpx import HTTPError
+
+    return HTTPError
+
+
 def _run_configured(args) -> int:
-    import httpx
     from pydantic import ValidationError
 
     from acp_gateway.config import load_config
@@ -670,6 +677,8 @@ def _run_configured(args) -> int:
             args.config, args.env_file, live=args.live, as_json=args.json, timeout=args.timeout
         )
     if args.command == "agents" and args.agent_command in {"install", "provider"}:
+        import httpx
+
         from acp_gateway.cli.executors import run_bootstrap
 
         try:
@@ -906,7 +915,7 @@ def _run_configured(args) -> int:
     except (OSError, ValueError, EOFError) as exc:
         _print_error(exc)
         return 78 if args.command == "connector" else 1
-    except httpx.HTTPError:
+    except _http_error_type():
         if args.command == "inbox" and args.explain:
             print("error: no snapshot from the dispatcher. Cause unknown.", file=sys.stderr)
             return 1

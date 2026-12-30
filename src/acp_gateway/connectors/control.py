@@ -16,7 +16,6 @@ import ssl
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from websockets.asyncio.server import serve
@@ -27,7 +26,7 @@ from acp_gateway.agents.errors import AgentError, AgentUnavailable, TLSFingerpri
 from acp_gateway.agents.tls import pin_certificate
 from acp_gateway.agents.transport import _NoRedirectConnect, pinned_client
 from acp_gateway.connectors import reconnect
-from acp_gateway.connectors.addresses import mesh_endpoint
+from acp_gateway.connectors.addresses import mesh_endpoint, validate_connect_path, validate_url
 from acp_gateway.connectors.mesh import LocalGroupInactive, MeshNetwork, MeshRefused
 from acp_gateway.connectors.mesh_health import ReceivedHealth, monitor
 from acp_gateway.connectors.mesh_report import ReportedRoute
@@ -668,40 +667,6 @@ def read_credential(path: Path) -> str:
         raise ValueError("invalid computer credential file")
     register_secret(credential)
     return credential
-
-
-def validate_connect_path(path: str) -> str:
-    if (
-        not isinstance(path, str)
-        or len(path) > 1024
-        or not re.fullmatch(r"/[A-Za-z0-9/_~.-]*", path)
-        or any(part in {".", ".."} for part in path.split("/"))
-        or "//" in path
-    ):
-        raise ValueError("connection path must be an absolute URL path without query or traversal")
-    return path
-
-
-def validate_url(url: str):
-    try:
-        parts = urlsplit(url)
-        if (
-            parts.scheme not in {"ws", "wss"}
-            or not parts.hostname
-            or parts.username is not None
-            or parts.password is not None
-            or parts.query
-            or parts.fragment
-            or any(c.isspace() for c in url)
-            or (parts.port is not None and not 1 <= parts.port <= 65535)
-        ):
-            raise ValueError
-        validate_connect_path(parts.path or "/")
-    except ValueError:
-        raise ValueError(
-            "dispatcher URL must be ws:// or wss://host[:port][/path] without credentials or query"
-        ) from None
-    return parts
 
 
 def normalize_pin(value: str) -> str:
