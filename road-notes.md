@@ -4230,3 +4230,12 @@ Live-БД, службы и номер версии не менялись. Дет
 - `gradle --offline :testDebugUnitTest` с MainActivityTest и PhoneStoreTest, `JUnitCore` на Windows → по 32 passed. После исправления WSL → 4 passed по отказам и возврату, Windows → 23 passed для MainActivityTest. Модель часа открытого отчёта без действующих прав даёт 119 обновлений экрана вместо 3600. Это не замер батареи.
 - API 33+ использует [системный обработчик возврата](https://developer.android.com/reference/android/window/OnBackInvokedDispatcher), старый метод оставлен для API 29–32. `gradle --offline :lintDebug` → 4 ошибки исправлены, 20 предупреждений требуют разбора. Windows SDK 35 с `-Xlint:all -Werror`, `ruff check .`, `ruff format --check .` прошли.
 - Это Robolectric со своим хранилищем в памяти и подставным каналом. Остаются сборка APK, сквозной опыт с экраном и реальным протоколом ПК, проверка Android Keystore и Wi-Fi на устройствах.
+
+<a id="p42313m"></a>
+## 2026-12-30 · P4.23.13 · Подписи полей и оформление Android
+
+- [Исправления интерфейса](https://github.com/Lujker/acp-gateway/commit/a31ca111f752dca1aa59a49f3629aad68867d694) оставляют у каждого поля одну видимую подпись при вводе. Добавлены [монохромный слой значка](https://developer.android.com/develop/ui/views/launch/icon_design_adaptive) и отдельная проверка API для новых средств Android.
+- Первоначально тест видел второй текст внутри поля проверки. После изменений `gradle --offline :testDebugUnitTest` с PanelTest и двумя способами возврата → 11 passed. На Windows `JUnitCore PanelTest MainActivityTest` → 32 passed. Проверены 24 отрисовки, Android SDK 35 с `-Werror`, `ruff check .`, `ruff format --check .`.
+- Первый перенос значка оставил устаревшие промежуточные файлы. После `:mergeDebugResources --rerun :packageDebugResources --rerun` сборка ресурсов прошла. `:lintDebug` → 0 ошибок, 4 предупреждения вместо 20.
+- Два предупреждения относятся к версии Android SDK. В двух остальных случаях проверены вызовы, `ClientIdentity` передаёт проверку имени и полного отпечатка в `verifyPeer`. Обнаруженный пустой обработчик в библиотеке относится к `org.bouncycastle.est.jcajce.JcaJceUtils$1`. Пульт не вызывает этот класс.
+- У исходного отладочного APK `apksigner verify` → подпись проверена. `aapt2 dump badging` → один экран запуска и два сетевых разрешения. Отладочный пакет не установлен и не опубликован. Дальше проверим исключение неиспользуемого кода и поведение на Android 17.
