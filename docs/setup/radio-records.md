@@ -201,6 +201,8 @@ separate private lab notebook.
 | `meters.phone`, `meters.peer` | Battery level in `remaining-nWh`, `remaining-uWh`, `remaining-mWh` or cumulative energy use in `used-nWh`, `used-uWh`, `used-mWh`. Select `unknown` if unavailable. |
 | `meters.traffic` | `app`, `interface` or `unknown`. Count received and sent bytes at a single observation point. Avoid adding both ends of a transfer. |
 
+[Measure interface traffic](radio-study.md#measure-interface-traffic) on Windows and Linux.
+
 ### Plan
 
 Set `plan` before the trial. Specify 1 to 128 paired runs in `runs`.

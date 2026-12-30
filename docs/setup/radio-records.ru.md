@@ -204,6 +204,8 @@ python scripts/report_radio.py "$HOME/radio-plan.json" --lang ru --out "$HOME/ra
 | `meters.phone`, `meters.peer` | Остаток батареи `remaining-nWh`, `remaining-uWh`, `remaining-mWh` или накопленный расход прибора `used-nWh`, `used-uWh`, `used-mWh`. Без прибора — `unknown`. |
 | `meters.traffic` | `app`, `interface` или `unknown`. Считайте принятые и отправленные байты в одной и той же точке, без сложения показаний обоих устройств. |
 
+[Как измерить трафик интерфейса](radio-study.ru.md#как-измерить-трафик-интерфейса) на Windows и Linux.
+
 ### План
 
 Задайте `plan` до начала опыта. В `runs` укажите число парных

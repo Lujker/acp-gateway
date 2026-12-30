@@ -249,6 +249,50 @@ changes between readings. Avoid comparing intervals if conditions change.
 On a desktop or in a guest without an accessible battery use a separate
 meter or enter `null`.
 
+### Measure interface traffic
+
+When app counters are unavailable, you can measure the combined volume
+on one dedicated interface. This includes **all applications**. It cannot
+establish the controller's silence after permission denial. Do not add
+the two devices' counts together.
+
+Look up the interface index on the computer. Substitute your own adapter
+name. In [Windows PowerShell](https://learn.microsoft.com/en-us/powershell/module/nettcpip/get-netipinterface?view=windowsserver2025-ps) use the IPv4 interface.
+
+```powershell
+Get-NetIPInterface -AddressFamily IPv4 -InterfaceAlias "Ethernet" | Select-Object -ExpandProperty InterfaceIndex
+```
+
+On Linux read the [local index](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-class-net) in sysfs.
+
+```sh
+cat /sys/class/net/eth0/ifindex
+```
+
+Replace 7 with the returned index. Run the [meter](../../scripts/measure_traffic.py)
+for 1 to 3600 seconds, separately for idle and active periods.
+
+```console
+python scripts/measure_traffic.py --index 7 --seconds 300 --json
+```
+
+Enter `bytes` for traffic and `ms` for `meter_ms.traffic`. Select the
+`interface` source. The sum includes received `rx` and sent `tx` bytes
+from [Linux counters](https://docs.kernel.org/networking/statistics.html) or [Windows interface statistics](https://learn.microsoft.com/en-us/dotnet/api/system.net.networkinformation.networkinterface.getipstatistics?view=net-10.0).
+The numbers may differ from app data volume. A `loopback=true` result
+is local to the same computer.
+
+Exit code 4 means volume is unknown. If a counter stayed unchanged
+(`unchanged-counter`), first verify that **both** counters advance
+during known two-way traffic on the same interface. Only then repeat
+the measurement with `--confirm-counters`. This allows a nonzero counter
+to stay unchanged. A final counter value of zero, rollback or a detected
+change of interface still leaves the volume blank.
+
+The meter observes two points in time. It can miss a network switch or
+a reset between observations. Mark changed conditions in the record if
+the network changed, the device slept or the intervals may differ.
+
 ## Run the comparison
 
 1. Use two dedicated devices with an approved test profile. Record the
