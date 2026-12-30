@@ -2,6 +2,7 @@
 
 import re
 import shlex
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -170,3 +171,46 @@ def test_both_group_guides_use_the_same_files_roles_and_deadlines():
     assert retire.out == stop.document
     outputs = [c.out for c in commands if hasattr(c, "out")]
     assert len(set(outputs)) == len(outputs) and all(f.parent == Path("exchange") for f in outputs)
+
+
+def test_discovery_consent_guides_agree_on_direction_and_artifacts():
+    parser = _build_parser()
+    examples = []
+    for suffix in ("", ".ru"):
+        guide = (GUIDES / f"mesh-links{suffix}.md").read_text(encoding="utf-8")
+        assert "sequenceDiagram" in guide and "128" in guide
+        for target in re.findall(r"\]\(([^)]+)\)", guide):
+            assert (GUIDES / target).is_file()
+        lines = re.findall(r"^acpgw (.+)$", guide, re.M)
+        commands = [parser.parse_args(shlex.split(line)) for line in lines]
+        assert all(
+            c.command == "mesh" and c.mesh_action == "link" and c.name == "home" for c in commands
+        )
+        examples.append([vars(c) | {"lang": None} for c in commands])
+    assert examples[0] == examples[1]
+    assert [c.link_action for c in commands] == [
+        "agree",
+        "agree",
+        "seal",
+        "forward",
+        "receive",
+        "confirm",
+        "apply",
+        "status",
+        "status",
+        "export",
+        "export",
+        "revoke",
+    ]
+    first, second, box, send, read, confirm, apply, left, right, copy, back, stop = commands
+    assert (first.role, second.role) == ("client", "relay")
+    assert (
+        first.peer == left.peer == stop.peer == back.to
+        and second.peer == right.peer == copy.peer == back.peer
+    )
+    assert not copy.to and first.peer != second.peer
+    sequence = [second, box, send, read, confirm, apply]
+    for before, after in pairwise(sequence):
+        assert before.out == after.document
+    files = [c.out for c in commands if hasattr(c, "out")]
+    assert len(set(files)) == len(files) and all(f.parent == Path("exchange") for f in files)

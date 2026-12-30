@@ -1,6 +1,6 @@
 # Set up a group of your own computers
 
-[Русский](mesh-groups.ru.md) · [Routes](mesh.md) · [LAN discovery](mesh-lan.md) · [Diagnostics](diagnostics.md)
+[Русский](mesh-groups.ru.md) · [Discovery key](mesh-links.md) · [Routes](mesh.md) · [LAN discovery](mesh-lan.md) · [Diagnostics](diagnostics.md)
 
 On `feature/dynamic-mesh` you can **agree on members and roles** across
 computers paired to one owner. The result is local. The `mesh group`

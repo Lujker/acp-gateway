@@ -1,6 +1,6 @@
 # Соберите группу своих компьютеров
 
-[English](mesh-groups.md) · [Маршруты](mesh.ru.md) · [Поиск в LAN](mesh-lan.ru.md) · [Диагностика](diagnostics.ru.md)
+[English](mesh-groups.md) · [Ключ поиска](mesh-links.ru.md) · [Маршруты](mesh.ru.md) · [Поиск в LAN](mesh-lan.ru.md) · [Диагностика](diagnostics.ru.md)
 
 В ветке `feature/dynamic-mesh` можно **согласовать состав и роли** между
 привязанными ПК одного владельца. Результат виден локально. Команды
