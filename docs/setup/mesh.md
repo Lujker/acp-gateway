@@ -362,6 +362,11 @@ Before the first relay attempt, the connector logs `order_reason` and
 To restore the original order, remove `route_selection` or set it to
 `configured`. Set the check interval to 0 as well to disable probes.
 
+With [two relays of your own](mesh-adaptive.md), the `feature/dynamic-mesh`
+branch also supports `adaptive`. It can learn from existing connection
+attempts, keep an unmeasured path in its slot and respect cost boundaries.
+Automatic probes are optional.
+
 ## 7. See how a task travels
 
 Use [connection diagnostics](diagnostics.md) to compare the age of the last

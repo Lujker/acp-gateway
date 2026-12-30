@@ -25,6 +25,7 @@ Historical documents are not current installation instructions.
 | Agree on device roles and revoke membership offline on the dynamic mesh branch | [Device groups](setup/mesh-groups.md), [по-русски](setup/mesh-groups.ru.md) |
 | Approve a discovery key on two paired computers | [Pair consent](setup/mesh-links.md), [по-русски](setup/mesh-links.ru.md) |
 | Enable a confirmed group pair for one LAN hop | [Use your own relay](setup/mesh-group-lan.md), [по-русски](setup/mesh-group-lan.ru.md) |
+| Choose between two approved relays without extra probes | [Adaptive fallbacks](setup/mesh-adaptive.md), [по-русски](setup/mesh-adaptive.ru.md) |
 | Find a pinned neighbor after its local IP changes on the dynamic mesh branch | [LAN discovery](setup/mesh-lan.md), [по-русски](setup/mesh-lan.ru.md) |
 | Save test counters on a disconnected PC on the dynamic mesh branch | [One local task](setup/offline.md), [по-русски](setup/offline.ru.md) |
 | Use two computers without a dispatcher on the dynamic mesh branch | [One shared report](setup/offline-share.md), [по-русски](setup/offline-share.ru.md) |

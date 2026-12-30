@@ -56,6 +56,12 @@ operation upgrades the separate local group registry to v2. Earlier builds
 cannot open that registry. Address changes and withdrawals were exercised
 on loopback. Acceptance on two physical computers is still open.
 
+[Adaptive ordering](setup/mesh-adaptive.md) can compare two previously
+approved relays after direct WSS fails. It uses existing connection attempts
+with no background checks by default. The [offline experiment](development.md#reproduce-the-fallback-ordering-experiment)
+includes common exits, missing measurements and reversed link speeds.
+An interrupted test stream kept a single agent request across five breaks.
+
 During an outage the [reconnect timer](setup/mesh.md#when-a-connection-returns)
 can act on a local address change or a long pause. A single early attempt is
 spread over time. An absent signal leaves the timer in place. The

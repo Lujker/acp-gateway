@@ -267,3 +267,39 @@ def test_group_lan_examples_select_the_approved_direction_and_do_not_mix_manual_
     assert invite.ttl == 3600 and not check.dispatcher_url and check.probe is None
     assert probe.probe == 1 and not probe.dispatcher_url
     assert stop.link_action == "revoke" and stop.peer == "pc_mini"
+
+
+def test_adaptive_example_uses_three_members_and_two_fixed_route_numbers():
+    parser = _build_parser()
+    examples = []
+    for suffix in ("", ".ru"):
+        guide = (GUIDES / f"mesh-adaptive{suffix}.md").read_text(encoding="utf-8")
+        for target in re.findall(r"\]\(([^)]+)\)", guide):
+            assert (GUIDES / target).is_file()
+        assert "flowchart LR" in guide and "0 → 2" in guide
+        desktop, mini, spare = topology(guide, first_pair=False)
+        lines = re.findall(r"^acpgw (.+)$", guide, re.M)
+        commands = [parser.parse_args(shlex.split(line)) for line in lines]
+        examples.append((desktop, mini, spare, lines))
+    assert examples[0] == examples[1]
+    assert desktop.route_selection == "adaptive"
+    assert not desktop.probe_interval_seconds and not desktop.report_health
+    assert desktop.fallback_costs == {"pc_mini": 0, "pc_spare": 0}
+    assert [c.mesh_action for c in commands] == ["group", "interfaces", "check", "check", "check"]
+    invite, _, check, *probes = commands
+    assert invite.group_action == "invite" and invite.name == "home"
+    assert invite.member == [
+        ["exchange/desk.reg", "worker"],
+        ["exchange/mini.reg", "relay"],
+        ["exchange/spare.reg", "relay"],
+    ]
+    assert check.dispatcher_url is None and check.probe is None
+    assert [c.probe for c in probes] == [1, 2]
+    for peer, relay, probe in zip(("pc_mini", "pc_spare"), (mini, spare), probes, strict=True):
+        assert desktop.routes("pc_desk")[probe.probe - 1] == ("pc_desk", peer)
+        assert relay.paths == (("pc_desk", peer),)
+        assert relay.group_pairs(peer) == {"pc_desk": ("home", True)}
+        assert desktop.group_pairs("pc_desk")[peer] == ("home", False)
+        assert desktop.peers[peer].port == relay.listen.port
+        assert desktop.lan_interfaces[0].network == relay.lan_interfaces[0].network
+        assert not relay.routes(peer)

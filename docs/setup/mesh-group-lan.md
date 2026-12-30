@@ -18,6 +18,8 @@ The desktop opens its own WSS connection to the dispatcher through the
 mini PC. Tasks still belong to the desktop. If the relay also loses the
 dispatcher, [separately enabled local actions](offline.md) remain available.
 
+For a second approved neighbor, see [how to choose between two relays](mesh-adaptive.md).
+
 ## Prepare both ends
 
 1. Pair both computers with the same owner first. Save a separate connection

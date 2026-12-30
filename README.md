@@ -152,6 +152,8 @@ network and task permissions unchanged. After both sides
 [approve a discovery key](docs/setup/mesh-links.md), you can
 [select the group for a LAN hop](docs/setup/mesh-group-lan.md).
 The relay can then change addresses without editing the route.
+With two relays, [follow the same task through five interruptions](docs/setup/mesh-adaptive.md).
+The connector can learn from past connections without background probes.
 
 If you tried an earlier build of this branch, read the
 [local journal v2 upgrade notes](docs/setup/offline.md) before updating.
