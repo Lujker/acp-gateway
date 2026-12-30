@@ -38,6 +38,8 @@ def test_one_offline_page_contains_the_computed_stages_and_provenance(tmp_path, 
     assert doc.select("html") == [{"lang": lang}]
     assert len(doc.select("style")) == 1
     assert len(doc.select("table")) == len(doc.select("caption")) == 3
+    for name in ("Окон" if lang == "ru" else "Count", "p50", "p95"):
+        assert doc.markup.count(f'<span aria-hidden="true">{name}</span>') == 3
     assert all(t["scope"] in ("row", "col") for t in doc.select("th"))
     assert [int(r["value"]) for r in doc.select("progress")] == [7, 6, 5]
     assert all(int(r["max"]) == 8 for r in doc.select("progress"))
@@ -183,3 +185,33 @@ def test_missing_phase_is_explained_once_without_hiding_other_measurement_gaps(p
     assert markup.count(page.REASONS["unavailable"][1]) == 1
     assert "Peer · " + page.LABELS[other][1] in markup
     assert f"phone_mw.{phase}.unavailable" in first["issues"]
+
+
+@pytest.mark.parametrize("lang", ["ru", "en"])
+def test_unanswered_windows_explain_interruptions_without_mixing_runs(lang):
+    data = lab.example()
+    data["runs"][0]["events"] = [[1, 2, 3], [0], [], [2, 3]]
+    data["runs"][1]["events"] = [[], [0, 0, 0]]
+    html = page.Report(data, lang).page("")
+    if lang == "ru":
+        assert "Окна без ответа" in html and "Замер 1 · окна 2\u20134" in html
+        assert (
+            "Без встречи" in html and "Только встреча" in html and "Соединение без ответа" in html
+        )
+    else:
+        assert "Unanswered windows" in html and "Run 1 · windows 2\u20134" in html
+        assert "No contact" in html and "Contact only" in html and "Connected without reply" in html
+    assert 'class="gaps"' in html
+
+    data["runs"][0]["events"] = [[0, 0, 0]]
+    data["runs"][1]["events"] = []
+    html = page.Report(data, lang).page("")
+    assert (
+        "Для каждого учтённого окна есть ответ"
+        if lang == "ru"
+        else "Every observed window had a reply"
+    ) in html
+    for state in lab.BLOCKED:
+        data["state"] = state
+        assert 'class="gaps"' not in page.Report(data, lang).page("")
+    assert 'class="gaps"' not in page.Report(lab.template(), lang).page("")

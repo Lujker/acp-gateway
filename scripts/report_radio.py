@@ -191,6 +191,8 @@ class Report:
             "Only reached stages contribute times.",
         )
         rows = []
+        columns = (self.t("Окон", "Count"), "p50", "p95")
+        heads = "".join(f'<th scope="col">{item}</th>' for item in columns)
         for name, stage in d["stages"].items():
             count = stage["count"]
             track = (
@@ -198,8 +200,12 @@ class Report:
                 if total
                 else ""
             )
-            rows.append(f"""<tr><th scope="row">{self.label(name)}{track}</th>
-<td>{count}</td><td>{self.number(stage["p50_ms"])}</td><td>{self.number(stage["p95_ms"])}</td></tr>""")
+            values = (count, stage["p50_ms"], stage["p95_ms"])
+            cells = "".join(
+                f'<td><span aria-hidden="true">{label}</span>{self.number(value)}</td>'
+                for label, value in zip(columns, values, strict=True)
+            )
+            rows.append(f'<tr><th scope="row">{self.label(name)}{track}</th>{cells}</tr>')
         return f"""
 <section class="totals">
 <div class="hero">
@@ -215,12 +221,44 @@ class Report:
 <div class="stages">
 <table><caption>{self.t("Время от начала окна", "Time since window start")} · {self.ms}</caption>
 <thead><tr><th scope="col">{self.t("Этап", "Stage")}</th>
-<th scope="col">{self.t("Окон", "Count")}</th>
-<th scope="col">p50</th><th scope="col">p95</th></tr></thead>
+{heads}</tr></thead>
 <tbody>{"".join(rows)}</tbody></table>
 <p class="fine">{hint}</p>
 </div>
+{self.gaps()}
 </section>"""
+
+    def gaps(self):
+        lost = self.data["unanswered"]
+        if lost is None:
+            return ""
+        if lost["longest"] is None:
+            text = self.t(
+                "Для каждого учтённого окна есть ответ", "Every observed window had a reply"
+            )
+            return f'<p class="complete">{text}</p>'
+        span = lost["longest"]
+        start, length = span["first"], span["windows"]
+        if length == 1:
+            interval = self.t("окно", "window") + f" {start}"
+        else:
+            interval = self.t("окна", "windows") + f" {start}\u2013{start + length - 1}"
+        where = self.t("Замер", "Run") + f" {span['run']} · {interval}"
+        counts = (
+            ("no_contact", self.t("Без встречи", "No contact")),
+            ("contact_only", self.t("Только встреча", "Contact only")),
+            ("connection_only", self.t("Соединение без ответа", "Connected without reply")),
+        )
+        breakdown = "".join(
+            f"<div><dt>{label}</dt><dd>{self.number(lost[key])}</dd></div>" for key, label in counts
+        )
+        caption = self.t("Окон подряд без ответа", "Most consecutive unanswered windows")
+        return f"""
+<div class="gaps">
+<h3>{self.t("Окна без ответа", "Unanswered windows")}</h3>
+<dl>{breakdown}</dl>
+<p>{caption} · <b>{self.number(length)}</b> · {where}</p>
+</div>"""
 
     def rates(self, row):
         plan = self.data["plan"]

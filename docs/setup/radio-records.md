@@ -63,6 +63,11 @@ and both requests respectively. The fourth closes the connection before
 TLS and the fifth drops the answer. The last window reads the same ID
 again. Interrupted reads must show the saved state.
 
+If both runs follow the script, six of the twelve windows have a reply.
+Two windows have no contact, two have contact without a connection, and
+two have a connection without a reply. The longest gap covers windows
+three through five. Both runs tie, so the report identifies the first.
+
 The PC times TCP admission after discovery, the challenge write after
 TLS and the JVM client's confirmation of a fresh reply from the start
 of each window. Timing includes communication with the JVM process.
@@ -185,8 +190,14 @@ python scripts/report_radio.py "$HOME/radio-plan.json" --lang en --out "$HOME/ra
 ```
 
 Open the file on your device. Check the source and first stop reason
-at the top. Below the timing table, each run shows the average power
-of the phone and peer. Compare **Change** with **Limit**. The report
+at the top. The example has five replies in eight windows.
+**Unanswered windows** accounts for the remaining three. One window had
+no contact, another ended before a connection, and the third had a
+connection without a verified reply. Within each run these gaps were
+isolated, with at most one unanswered window in a row.
+
+Each run below shows the average power of the phone and peer.
+Compare **Change** with **Limit**. The report
 is also saved on exits 3 and 4. Both tools read the same input record.
 
 ![Example report. Five of eight windows have verified replies. The increase of 120 mW on the phone is within the 200 mW limit.](images/radio-report-en.png)
@@ -302,6 +313,19 @@ event times in `events`.
 | 2 | Read or format error | Fix the indicated fields. Duplicate and extra keys are rejected. |
 | 3 | `stop` | Halt the trial. Review per-run `stop` reasons. Windows in subsequent runs count as `excluded` and do not enter the totals. |
 | 4 | `incomplete` | Look at `issues` for missing readings, changed conditions or a lack of replies. |
+
+The JSON field `unanswered` groups windows by the last stage reached.
+The counts `no_contact`, `contact_only` and `connection_only`, plus
+the number of verified replies, add up to `observed`. For the longest
+streak of unanswered windows, `longest` identifies the one-based `run`
+and `first` window and gives the length in `windows`. Ties use the
+first occurrence. A run boundary always breaks a streak. Time between
+windows is unknown, so a streak gives no duration for an outage.
+
+If every observed window had a reply, `longest` is `null`. With no
+observations or when silence is expected, `unanswered` itself is
+`null`. Missing observations and windows after a required stop do
+not enter this calculation.
 
 `reply_percent` uses observed windows. For each stage, p50 and p95 use
 the nearest rank in that stage's sorted sample, rounding the position up.

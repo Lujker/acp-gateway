@@ -307,10 +307,36 @@ def _run(data, row, number):
     return result
 
 
+def _unanswered(rows):
+    """Stop counting at a verified reply or run boundary. Never impute missing windows."""
+    losses = [0, 0, 0]
+    longest = None
+    for row in rows:
+        length = 0
+        for number, event in enumerate(row["events"], 1):
+            if len(event) == 3:
+                length = 0
+                continue
+            losses[len(event)] += 1
+            length += 1
+            if longest is None or length > longest["windows"]:
+                longest = {
+                    "run": row["number"],
+                    "first": number - length + 1,
+                    "windows": length,
+                }
+    return {
+        "no_contact": losses[0],
+        "contact_only": losses[1],
+        "connection_only": losses[2],
+        "longest": longest,
+    }
+
+
 def analyze(data):
     _header(data)
     runs = []
-    events = []
+    included = []
     issues = []
     excluded = 0
     if data["link"] == "lan" and data["lan"] == "absent":
@@ -328,7 +354,7 @@ def analyze(data):
             run["stop"].append("after-stop")
             excluded += len(row["events"])
         else:
-            events.extend(row["events"])
+            included.append(row)
         if runs and run["order"] == runs[-1]["order"]:
             run["issues"].append("order-not-alternated")
         runs.append(run)
@@ -340,7 +366,9 @@ def analyze(data):
         status = "incomplete"
     else:
         status = "recorded"
+    events = [event for row in included for event in row["events"]]
     counts = _stages(events)
+    observed = bool(events) and data["state"] not in BLOCKED
     return {
         **{key: value for key, value in data.items() if key != "runs"},
         "status": status,
@@ -350,8 +378,9 @@ def analyze(data):
         "excluded": excluded,
         "stages": counts,
         "reply_percent": round(100 * counts["reply"]["count"] / len(events), 2)
-        if events and data["state"] not in BLOCKED
+        if observed
         else None,
+        "unanswered": _unanswered(included) if observed else None,
         "runs": runs,
     }
 
@@ -463,6 +492,21 @@ def summary(report):
             _display(values["p95_ms"]),
         )
     print("Verified replies (%)", _display(report["reply_percent"]))
+    if gaps := report["unanswered"]:
+        print(
+            "Unanswered windows / No contact",
+            gaps["no_contact"],
+            "/ Contact only",
+            gaps["contact_only"],
+            "/ Connected without reply",
+            gaps["connection_only"],
+        )
+        if span := gaps["longest"]:
+            first, count = span["first"], span["windows"]
+            position = f"windows {first}-{first + count - 1}" if count > 1 else f"window {first}"
+            print(f"Longest gap ({count}) / Run {span['run']}, {position}")
+        else:
+            print("Every observed window had a reply")
     for code in report["issues"]:
         print("Review", code)
     for row in report["runs"]:

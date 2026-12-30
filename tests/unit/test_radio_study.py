@@ -386,3 +386,63 @@ def test_unrecorded_duration_is_null_only(study, invalid):
     study["runs"][0]["trial"] = invalid
     with pytest.raises(lab.InvalidStudy):
         lab.analyze(study)
+
+
+def test_unanswered_windows_show_the_last_stage_and_the_first_longest_gap(study, capsys):
+    for row in study["runs"]:
+        row["events"] = [[0, 0, 0], [], [10], [10, 20]]
+    result = lab.analyze(study)
+    assert result["unanswered"] == {
+        "no_contact": 2,
+        "contact_only": 2,
+        "connection_only": 2,
+        "longest": {"run": 1, "first": 2, "windows": 3},
+    }
+    lab.summary(result)
+    text = capsys.readouterr().out
+    assert "No contact 2" in text
+    assert "Run 1, windows 2-4" in text
+
+
+def test_unanswered_streaks_do_not_cross_runs_or_include_unobserved_or_excluded_windows(study):
+    first, second = study["runs"]
+    first["events"] = [[2, 3, 5], []]
+    second["events"] = [[0], [], [1, 2], [1, 2, 3]]
+    observed = lab.analyze(study)
+    assert observed["observed"] == 6 and observed["status"] == "incomplete"
+    assert observed["unanswered"] == {
+        "no_contact": 2,
+        "contact_only": 1,
+        "connection_only": 1,
+        "longest": {"run": 2, "first": 1, "windows": 3},
+    }
+    first["reason"] = "revoked"
+    excluded = lab.analyze(study)
+    assert excluded["excluded"] == 4 and excluded["observed"] == 2
+    assert excluded["unanswered"] == {
+        "no_contact": 1,
+        "contact_only": 0,
+        "connection_only": 0,
+        "longest": {"run": 1, "first": 2, "windows": 1},
+    }
+
+
+def test_unanswered_silence_unknown_and_complete_delivery_are_distinct(study):
+    assert lab.analyze(lab.template())["unanswered"] is None
+    for row in study["runs"]:
+        row["events"] = [[0, 0, 0]] * 4
+    assert lab.analyze(study)["unanswered"] == {
+        "no_contact": 0,
+        "contact_only": 0,
+        "connection_only": 0,
+        "longest": None,
+    }
+    for row in study["runs"]:
+        row["events"] = [[]] * 4
+    assert lab.analyze(study)["unanswered"]["longest"] == {"run": 1, "first": 1, "windows": 4}
+    for state in lab.BLOCKED:
+        study["state"] = state
+        assert lab.analyze(study)["unanswered"] is None
+        study["runs"][0]["events"][0] = [0]
+        assert lab.analyze(study)["unanswered"] is None
+        study["runs"][0]["events"][0] = []
