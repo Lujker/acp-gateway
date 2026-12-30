@@ -8,6 +8,7 @@ import sqlite3
 import stat
 import time
 from contextlib import ExitStack, closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -51,6 +52,20 @@ COMMIT;
 """
 
 
+@dataclass(frozen=True)
+class JournalLayout:
+    """Static layouts share the private file lease and commit witness, not data."""
+
+    directory: str
+    name: str
+    schema: str
+    versions: tuple[int, ...]
+    marker: bytes
+
+
+_TASKS = JournalLayout("offline", "tasks", _SCHEMA, (1, 2), b"acpgw-offline-v1:")
+
+
 class JournalBusy(ValueError):
     """Another local operation currently holds the nonblocking lease."""
 
@@ -83,7 +98,7 @@ def _acl(directory: Path, files):
         )
 
 
-def _prepare(data: Path, create: bool) -> Path:
+def _prepare(data: Path, create: bool, layout=_TASKS) -> Path:
     if not data.is_absolute() or (os.name == "nt" and not is_local_volume(data)):
         raise ValueError("offline tasks require a local absolute data directory")
     if data.resolve() != data:
@@ -100,19 +115,19 @@ def _prepare(data: Path, create: bool) -> Path:
     parent = _private(data, directory=True, parent=True)
     if not is_local_volume(data):
         raise ValueError("offline tasks require a supported local Linux or Windows volume")
-    directory = data / "offline"
+    directory = data / layout.directory
     if not directory.exists():
         if not create:
             raise ValueError("offline tasks are disabled")
         # No partial journal may become visible, even on a lost first enable.
         # Close every handle before renaming the directory on Windows.
-        with TemporaryDirectory(dir=data, prefix=".offline-init-") as temp:
-            stage = Path(temp) / "offline"
+        with TemporaryDirectory(dir=data, prefix=f".{layout.directory}-init-") as temp:
+            stage = Path(temp) / layout.directory
             stage.mkdir(mode=0o700)
             _acl(stage, [])
-            for name in ("tasks.lock", "tasks.db"):
+            for name in (layout.name + ".lock", layout.name + ".db"):
                 (stage / name).touch(mode=0o600, exist_ok=False)
-            with _open_store(stage, fresh=True):
+            with _open_store(stage, fresh=True, layout=layout):
                 pass
             if directory.exists() or directory.is_symlink():
                 raise ValueError("offline journal already exists, check offline status")
@@ -138,7 +153,8 @@ class _Journal:
     unsafe. Restoring both files together is outside this local trust boundary.
     """
 
-    def __init__(self, conn: sqlite3.Connection, fd: int, *, fresh: bool):
+    def __init__(self, conn: sqlite3.Connection, fd: int, *, fresh: bool, layout=_TASKS):
+        self._prefix = layout.marker
         self._conn = conn
         self._fd = fd
         self._changes = conn.total_changes
@@ -155,11 +171,10 @@ class _Journal:
         elif found != current:
             raise ValueError("offline journal marker missing or inconsistent")
 
-    @staticmethod
-    def _marker(head):
+    def _marker(self, head):
         if not isinstance(head, bytes) or len(head) != 16:
             raise ValueError("invalid offline journal marker")
-        return b"acpgw-offline-v1:" + head.hex().encode("ascii")
+        return self._prefix + head.hex().encode("ascii")
 
     def execute(self, sql, parameters=()):
         return self._conn.execute(sql, parameters)
@@ -193,9 +208,17 @@ def journal(data: Path, *, create=False, existing_table=None):
 
 
 @contextmanager
-def _open_store(directory, *, fresh, existing_table=None):
-    lock = directory / "tasks.lock"
-    db = directory / "tasks.db"
+def local_journal(data, layout, *, create=False):
+    """The layout is application code, never a path or schema from a client."""
+    directory = _prepare(data, create, layout)
+    with _open_store(directory, fresh=False, layout=layout) as store:
+        yield store
+
+
+@contextmanager
+def _open_store(directory, *, fresh, existing_table=None, layout=_TASKS):
+    lock = directory / (layout.name + ".lock")
+    db = directory / (layout.name + ".db")
     try:
         identity = _private(lock)
         _acl(directory, [lock])
@@ -234,13 +257,13 @@ def _open_store(directory, *, fresh, existing_table=None):
             conn.execute("PRAGMA trusted_schema=OFF")
             conn.execute("PRAGMA max_page_count=2048")
             if fresh:
-                conn.executescript(_SCHEMA)
+                conn.executescript(layout.schema)
             version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (1, 2):
+            if version not in layout.versions:
                 raise ValueError("unsupported offline journal schema")
             conn.row_factory = sqlite3.Row
             conn.execute("BEGIN IMMEDIATE")
-            store = _Journal(conn, fd, fresh=fresh)
+            store = _Journal(conn, fd, fresh=fresh, layout=layout)
             # A startup consent check must not migrate or advance unrelated journals.
             if (
                 existing_table is not None
@@ -250,9 +273,10 @@ def _open_store(directory, *, fresh, existing_table=None):
             ):
                 yield None
                 return
-            if version == 1:
-                offline_clock.upgrade(store)
-            offline_clock.fence_reset(store)
+            if layout is _TASKS:
+                if version == 1:
+                    offline_clock.upgrade(store)
+                offline_clock.fence_reset(store)
             yield store
             store.commit()
     except FileNotFoundError:

@@ -98,6 +98,13 @@ class Device(_Document):
     _name = field_validator("computer")(_public_name)
 
 
+class Registration(_Document):
+    """For the issuing dispatcher only. Never include the proof in a proposal."""
+
+    device: Device
+    proof: Digest = Field(repr=False)
+
+
 class Member(_Document):
     device: Device
     generation: Version
