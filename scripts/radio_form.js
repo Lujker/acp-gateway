@@ -19,6 +19,8 @@
     changed: t("Условия изменились", "Changed conditions"),
     charging: t("Подключена зарядка", "Charging"),
     "clock-reset": t("Сброс часов", "Clock reset"),
+  });
+  const reasons = Object.assign(config.reasons, {
     within: t("В пределах", "Within limit"),
     "at-limit": t("Равно пределу", "At the limit"),
   });
@@ -397,7 +399,7 @@
       area.id = "limit-" + metric;
       const limit = study.plan[metric];
       const caption =
-        limit === null ? labels["no-budget"] : labels.limit + " " + limit + " " + metricUnit(metric);
+        limit === null ? reasons["no-budget"] : labels.limit + " " + limit + " " + metricUnit(metric);
       const value = el("strong", {}),
         description = el("span", {});
       area.append(el("b", {}, labels[metric]), value, note(caption), description);
@@ -425,7 +427,7 @@
         const title =
           sample.state === "no-budget"
             ? t("Без оценки", "Not assessed")
-            : (sample.phase ? labels[sample.phase] + " · " : "") + labels[sample.state];
+            : (sample.phase ? labels[sample.phase] + " · " : "") + reasons[sample.state];
         const shown = growth(sample, metric);
         if (area.dataset.state !== sample.state) area.dataset.state = sample.state;
         if (description.textContent !== title) description.textContent = title;
@@ -593,11 +595,11 @@
     if (config.blocked.includes(study.state)) {
       const bytes = study.meters.traffic === "app" && (row.idle?.bytes > 0 || row.trial?.bytes > 0);
       if (row.events.some((x) => x.length) || row.recovery === "same-id" || bytes)
-        return labels["activity-while-blocked"];
+        return reasons["activity-while-blocked"];
     }
     for (const metric of Object.keys(limits)) {
       const sample = scores?.[metric] ?? comparison(row, metric);
-      if (sample.state === "over-budget") return labels[metric] + " · " + labels["over-budget"];
+      if (sample.state === "over-budget") return labels[metric] + " · " + reasons["over-budget"];
     }
     return "";
   }

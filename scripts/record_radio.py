@@ -45,12 +45,17 @@ def render(data=None, *, lang="en"):
     study = _initial(data)
     ru = lang == "ru"
     phrases = {key: pair[0 if ru else 1] for key, pair in report_radio.LABELS.items()}
-    for key, pair in sorted(report_radio.REASONS.items()):
-        phrases[key] = pair[0 if ru else 1].removesuffix(".")
+    reasons = {
+        key: pair[0 if ru else 1].removesuffix(".") for key, pair in report_radio.REASONS.items()
+    }
+    # LAN recovery and a missing meter value both use "unavailable".
+    for key in (*sorted(lab.STOP), "different-id", "replayed", "interrupted"):
+        phrases[key] = reasons[key]
     config = {
         "study": _exact(study),
         "imported": data is not None,
         "labels": phrases,
+        "reasons": reasons,
         "maxWindows": lab.MAX_WINDOWS,
         "maxCount": str(lab.MAX_COUNTER),
         "clocks": lab.CLOCKS,

@@ -397,6 +397,11 @@ async function interrupted() {
   await p.locator("#state").selectOption("force-stopped");
   await p.locator("#traffic").selectOption("app");
   await p.locator("#new-run").click();
+  await p.locator("#recovery").selectOption("unavailable");
+  assert.equal(await p.locator("#recovery option:checked").textContent(), "Unavailable");
+  await p.locator("#setup").selectOption("matched");
+  for (const phase of ["idle", "trial"]) await p.locator("#" + phase + "-ms").fill("1000");
+  assert.match(await p.locator("#limit-bytes_per_second").textContent(), /Reading unavailable/);
   await p.locator("#trial-traffic-start").fill("1");
   assert.ok(await p.locator("#new-run").isDisabled());
   await p.locator("#trial-traffic-start").fill("0");

@@ -60,7 +60,8 @@ def test_offline_blank_form_contains_no_measurements_or_remote_sources(language)
         "no-budget",
         "over-budget",
     ):
-        assert config["labels"][reason]
+        assert config["reasons"][reason]
+    assert config["labels"]["unavailable"] != config["reasons"]["unavailable"]
 
 
 @pytest.mark.parametrize("source", ["synthetic", "emulator", "hardware"])
