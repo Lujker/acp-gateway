@@ -12,7 +12,7 @@ import socket
 from dataclasses import dataclass
 from time import monotonic
 
-from acp_gateway.connectors import network_change
+from acp_gateway.connectors import network_change, offline_clock
 from acp_gateway.connectors.mesh_lan_keys import Pair, load_pairs
 from acp_gateway.connectors.mesh_lan_links import Link, links
 from acp_gateway.connectors.mesh_lan_protocol import Gate, Rate, query, reply, verified
@@ -20,8 +20,46 @@ from acp_gateway.log import get_logger
 
 _GROUP = "239.255.87.68"
 _REFRESH = 4
-_WINDOW = 0.2
-_MAX_AGE = 2
+_WINDOW_NS = 200_000_000
+_MAX_AGE_NS = 2 * offline_clock.NS
+
+
+class _LocalTimingError(Exception):
+    """No usable elapsed clock or a stale local observation."""
+
+
+def _tick():
+    # Keep one suspend-aware domain for all reachability lifetimes. Packet
+    # budgets and duplicate suppression still use the original monotonic clock.
+    try:
+        return offline_clock.tick()
+    except ValueError:
+        raise _LocalTimingError from None
+
+
+class _LookupClock:
+    """One timeline for every adapter, TCP attempt and final handoff in a lookup."""
+
+    def __init__(self):
+        self._last = 0
+
+    def read(self):
+        # A failed read or rollback invalidates this lookup, including any
+        # standby results still in flight. A fresh lookup has its own clock.
+        previous, self._last = self._last, None
+        if previous is None:
+            raise _LocalTimingError
+        now = _tick()
+        if now < previous:
+            raise _LocalTimingError
+        self._last = now
+        return now
+
+    def recent(self, start, limit):
+        now = self.read()
+        if not 0 <= now - start < limit:
+            raise _LocalTimingError
+        return now
 
 
 @dataclass(frozen=True)
@@ -29,7 +67,7 @@ class Candidate:
     link: Link
     host: str
     latency: float
-    observed: float
+    observed_ns: int
 
 
 def _destination(port):
@@ -96,26 +134,36 @@ def _listen(active, port):
         raise
 
 
-async def _discover(link: Link, pair: Pair, port: int) -> Candidate | None:
+async def _discover(link: Link, pair: Pair, port: int, clock: _LookupClock) -> Candidate | None:
     loop = asyncio.get_running_loop()
     sent = False
+    opened = clock.read()
     try:
         with _sender(link) as sock:
             for _ in range(2):
                 if not pair.current():
                     return None
                 packet = query(pair, sock.getsockname(), port)
-                start = monotonic()
+                # Never reuse the same UDP socket for a retry after a long pause.
+                start = clock.recent(opened, _MAX_AGE_NS)
                 try:
-                    async with asyncio.timeout(_WINDOW):
+                    async with asyncio.timeout(_WINDOW_NS / offline_clock.NS):
                         await loop.sock_sendto(sock, packet, _destination(port))
                         sent = True
                         for _ in range(16):
                             response, source = await loop.sock_recvfrom(sock, 65535)
                             if link.allows(source[0]) and verified(pair, packet, response, source):
-                                now = monotonic()
-                                if 0 <= now - start < _WINDOW:
-                                    return Candidate(link, source[0], now - start, now)
+                                now = clock.recent(start, _MAX_AGE_NS)
+                                if now - start >= _WINDOW_NS:
+                                    # Ignore a late reply, but keep the second
+                                    # independent challenge on a recent socket.
+                                    break
+                                return Candidate(
+                                    link,
+                                    source[0],
+                                    (now - start) / offline_clock.NS,
+                                    now,
+                                )
                 except TimeoutError:
                     continue
     except OSError:
@@ -175,11 +223,11 @@ class Discovery:
             raise ValueError("LAN discovery permission missing, expired or changed")
         return pair
 
-    async def _candidate(self, link, pair, port):
+    async def _candidate(self, link, pair, port, clock):
         try:
-            return await _discover(link, pair, port)
-        except OSError:
-            # The local interface never sent a query. Preserve other adapters.
+            return await _discover(link, pair, port, clock)
+        except (OSError, _LocalTimingError):
+            # A local socket or timing failure says nothing about the neighbor.
             self.skipped += 1
             return None
 
@@ -194,18 +242,19 @@ class Discovery:
             raise OSError("no confirmed LAN interface")
         # Start every permitted lookup together. Only equal costs need to
         # wait for one another, including a potentially faster second reply.
+        clock = _LookupClock()
         tiers = {}
         selected = None
         try:
             try:
                 for item in local:
                     group = tiers.setdefault(item.cost, [])
-                    group.append(asyncio.create_task(self._candidate(item, pair, port)))
+                    group.append(asyncio.create_task(self._candidate(item, pair, port, clock)))
                 for cost in sorted(tiers):
                     candidates = await asyncio.gather(*tiers[cost])
                     del tiers[cost]
                     self.require(peer)
-                    selected = await self._dial(peer, port, candidates)
+                    selected = await self._dial(peer, port, candidates, clock)
                     if selected is not None:
                         break
             finally:
@@ -228,7 +277,7 @@ class Discovery:
                         raise result
                 # Draining the other sockets yielded control. The address and
                 # local consent must still hold before handing the stream to TLS.
-                if not await self._current(peer, choice):
+                if not await self._current(peer, choice, clock):
                     raise OSError("LAN peer unavailable")
             return sock
         except BaseException:
@@ -236,17 +285,21 @@ class Discovery:
                 selected[1].close()
             raise
 
-    async def _current(self, peer, choice):
+    async def _current(self, peer, choice, clock):
         active = await asyncio.to_thread(links, self.interfaces)
         self.require(peer)
-        if choice.link in (active or ()) and 0 <= monotonic() - choice.observed < _MAX_AGE:
-            return True
+        try:
+            clock.recent(choice.observed_ns, _MAX_AGE_NS)
+            if choice.link in (active or ()):
+                return True
+        except _LocalTimingError:
+            pass
         self.skipped += 1
         return False
 
-    async def _dial(self, peer, port, candidates):
+    async def _dial(self, peer, port, candidates, clock):
         for choice in sorted((c for c in candidates if c is not None), key=lambda c: c.latency):
-            if not choice.link.allows(choice.host) or not await self._current(peer, choice):
+            if not choice.link.allows(choice.host) or not await self._current(peer, choice, clock):
                 continue
             try:
                 sock = await _tcp(choice, port)
@@ -256,7 +309,7 @@ class Discovery:
             except OSError:
                 continue
             try:
-                if await self._current(peer, choice):
+                if await self._current(peer, choice, clock):
                     return choice, sock
             except BaseException:
                 sock.close()
@@ -299,7 +352,11 @@ class Responder:
         return self.admit_from(peer, remote, local)
 
     def admit_from(self, peer, remote, local):
-        if not self._confirmed or not self.gate.allowed(peer, remote, local, monotonic()):
+        try:
+            if not self._confirmed or not self.gate.allowed(peer, remote, local, _tick):
+                return False
+        except _LocalTimingError:
+            self.gate.retain(())
             return False
         for link in self._servers:
             if link.host == local and link.allows(remote):
@@ -324,17 +381,28 @@ class Responder:
                 # Yield even if the kernel queue is continuously readable.
                 await asyncio.sleep(0.035)
                 continue
-            if not self._confirmed or not self._ready():
+            if not self._confirmed:
                 continue
-            match = self.gate.receive(data, source, self._members, now)
-            if match is None:
-                continue
-            peer, link = match
             try:
+                received = _tick()
+                if not self.gate.advance(received) or not self._ready():
+                    continue
+                match = self.gate.receive(data, source, self._members, now)
+                if match is None:
+                    continue
+                peer, link = match
                 with _sender(link) as sock:
                     response = reply(self.discovery.require(peer), data, sock.getsockname())
+                    # Start before sendto so a pause in the system call cannot
+                    # make an old response look new when the system wakes.
+                    started = _tick()
+                    if not self.gate.advance(started) or started - received >= _WINDOW_NS:
+                        # One slow request cannot invalidate other recent answers.
+                        continue
                     if sock.sendto(response, source) == len(response):
-                        self.gate.sent(peer, source[0], link, monotonic())
+                        self.gate.sent(peer, source[0], link, started)
+            except _LocalTimingError:
+                self.gate.retain(())
             except (OSError, ValueError):
                 continue
 

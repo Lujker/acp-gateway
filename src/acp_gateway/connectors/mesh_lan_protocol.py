@@ -12,12 +12,13 @@ import secrets
 from collections import deque
 from ipaddress import IPv4Address
 
+from acp_gateway.connectors import offline_clock
 from acp_gateway.connectors.mesh_lan_keys import Pair
 
 _QUERY = b"ACQ1"
 _REPLY = b"ACR1"
 PACKET_SIZE = 52
-_WINDOW = 4
+_WINDOW_NS = 4 * offline_clock.NS
 
 
 def _endpoint(source):
@@ -87,6 +88,7 @@ class Gate:
         self._answers = Rate(8)
         self._seen = {}
         self._contacts = deque(maxlen=32)
+        self._last_ns = 0
 
     def receive(self, data, source, links, now):
         if (
@@ -111,19 +113,34 @@ class Gate:
                 return peer, link
         return None
 
-    def sent(self, peer, remote, link, now):
-        # Eight replies per second with at most four seconds of validity.
-        self._contacts.append((peer, remote, link, now + _WINDOW))
-
-    def allowed(self, peer, remote, local, now):
-        """Consume exactly one response after the client's pinned TLS handshake."""
-        while self._contacts and self._contacts[0][3] <= now:
+    def advance(self, now_ns):
+        """Expire every answer on each observation, even for an unrelated peer."""
+        previous, self._last_ns = self._last_ns, now_ns
+        if now_ns < previous:
+            self._contacts.clear()
+            return False
+        while self._contacts and self._contacts[0][3] <= now_ns:
             self._contacts.popleft()
+        return True
+
+    def sent(self, peer, remote, link, started_ns):
+        # Eight replies per second with at most four seconds of validity.
+        if self.advance(started_ns):
+            self._contacts.append((peer, remote, link, started_ns + _WINDOW_NS))
+
+    def allowed(self, peer, remote, local, tick):
+        """Consume exactly one response after the client's pinned TLS handshake."""
+        if not self.advance(tick()):
+            return False
         for contact in self._contacts:
             name, host, link, until = contact
-            if (name, host, link.host) == (peer, remote, local) and 0 < until - now <= _WINDOW:
-                self._contacts.remove(contact)
-                return self.pairs[peer].current()
+            if (name, host, link.host) != (peer, remote, local):
+                continue
+            self._contacts.remove(contact)
+            # Rechecking local consent can involve the filesystem.
+            current = self.pairs[peer].current()
+            checked = tick()
+            return self.advance(checked) and current and checked < until
         return False
 
     def retain(self, active):

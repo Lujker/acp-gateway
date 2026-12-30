@@ -160,7 +160,12 @@ only. The destination port comes from local configuration. A TCP failure
 before TLS may allow another interface. Both certificates and the full
 route are still checked. An answer can admit a single mutually authenticated
 connection for up to four seconds. TCP needs an address observed less than
-two seconds ago. A transient interface inventory failure suspends new
+two seconds ago. On Linux and Windows these intervals include system
+sleep. If elapsed time is unavailable, the connector skips discovery or
+refuses the new connection. An expired reply cannot authorize a connection
+after wake. If the elapsed clock moves backwards, the connector drops
+the current lookup results or the listener’s outstanding admissions.
+A transient interface inventory failure suspends new
 admissions and preserves established streams.
 
 Background diagnostics do not issue discovery queries. Upgrade the hops

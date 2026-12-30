@@ -347,7 +347,7 @@ async def test_priority_does_not_wait_for_silent_backup_before_mutual_tls(
     def inventory(names):
         return [active, quiet] if names[0].name == "home" else local(names)
 
-    async def find(link, pair, port):
+    async def find(link, pair, port, clock):
         if link == quiet:
             pending.set()
             try:
@@ -355,7 +355,7 @@ async def test_priority_does_not_wait_for_silent_backup_before_mutual_tls(
             finally:
                 finished.append(link)
         await pending.wait()
-        return await lookup(link, pair, port)
+        return await lookup(link, pair, port, clock)
 
     monkeypatch.setattr(lan, "links", inventory)
     monkeypatch.setattr(lan, "_discover", find)

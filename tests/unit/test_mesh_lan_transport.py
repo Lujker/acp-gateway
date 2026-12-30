@@ -10,12 +10,17 @@ import pytest
 
 from acp_gateway.connectors.mesh_lan_keys import Pair
 from acp_gateway.connectors.mesh_lan_links import Link
+from acp_gateway.connectors.offline_clock import NS
 
 PC = Pair(b"p" * 32, b"r" * 32, b"K" * 32, 3310000000, ())
 RELAY = replace(PC, local=PC.remote, remote=PC.local)
 SRC = ("192.168.10.2", 41021)
 DST = ("192.168.10.3", 41022)
 SERVICE = 8768
+
+
+def at(seconds):
+    return lambda: round(seconds * NS)
 
 
 def link(ip, name="wifi", cost=0):
@@ -50,12 +55,12 @@ def test_fresh_bound_exchange_without_public_metadata():
     assert not verified(PC, query(PC, SRC, SERVICE), ans, DST)
     assert not verified(replace(PC, secret=b"n" * 32), q, ans, DST)
     assert receiver.receive(q, SRC, [home], 2) is None
-    assert not receiver.allowed("relay-client", SRC[0], DST[0], 2)
-    receiver.sent("relay-client", SRC[0], home, 2)
-    assert receiver.allowed("relay-client", SRC[0], DST[0], 3)
-    assert not receiver.allowed("other", SRC[0], DST[0], 3)
-    assert not receiver.allowed("relay-client", DST[0], SRC[0], 3)
-    assert not receiver.allowed("relay-client", SRC[0], DST[0], 10)
+    assert not receiver.allowed("relay-client", SRC[0], DST[0], at(2))
+    receiver.sent("relay-client", SRC[0], home, 2 * NS)
+    assert receiver.allowed("relay-client", SRC[0], DST[0], at(3))
+    assert not receiver.allowed("other", SRC[0], DST[0], at(3))
+    assert not receiver.allowed("relay-client", DST[0], SRC[0], at(3))
+    assert not receiver.allowed("relay-client", SRC[0], DST[0], at(10))
 
 
 def test_silence_on_wrong_source_key_or_scope_and_untrusted_input():
@@ -100,11 +105,11 @@ def test_bounded_work_and_no_implicit_authority(monkeypatch):
         assert gate.receive(q, SRC, [local], 10.9) is None
     assert gate.receive(burst[0], SRC, [local], 11.5) is None
     assert gate.receive(burst[-1], SRC, [local], 11.5) == ("pc", local)
-    gate.sent("pc", SRC[0], local, 11.5)
-    assert gate.allowed("pc", SRC[0], DST[0], 11.5)
+    gate.sent("pc", SRC[0], local, round(11.5 * NS))
+    assert gate.allowed("pc", SRC[0], DST[0], at(11.5))
     monkeypatch.setattr(Pair, "current", lambda _self: False)
     assert gate.receive(query(PC, SRC, SERVICE), SRC, [local], 12.75) is None
-    assert not gate.allowed("pc", SRC[0], DST[0], 12.75)
+    assert not gate.allowed("pc", SRC[0], DST[0], at(12.75))
 
 
 async def test_two_interfaces_prefer_cost_then_latency_and_retry_only_tcp_unavailability(
@@ -117,14 +122,14 @@ async def test_two_interfaces_prefer_cost_then_latency_and_retry_only_tcp_unavai
     calls = []
     seen = []
 
-    async def find(local, pair, port):
+    async def find(local, pair, port, clock):
         assert port == SERVICE and pair is PC
         seen.append(local)
         return lan.Candidate(
             local,
             DST[0] if local == first else "192.168.11.4",
             0.18 if local == first else 0.02,
-            lan.monotonic(),
+            lan._tick(),
         )
 
     async def dial(choice, port):
@@ -161,7 +166,7 @@ async def test_address_hint_must_still_be_current_before_tcp(event, monkeypatch)
             local,
             DST[0] if event != "foreign" else "10.1.1.1",
             0.1,
-            lan.monotonic() - (10 if event == "expired" else 0),
+            lan._tick() - (10 * NS if event == "expired" else 0),
         )
 
     monkeypatch.setattr(lan, "links", lambda _: list(active))
@@ -172,7 +177,9 @@ async def test_address_hint_must_still_be_current_before_tcp(event, monkeypatch)
         await session.connect("mini", SERVICE)
 
 
-def test_scoped_listener_and_multicast_sender_without_opening_a_real_socket(monkeypatch):
+def test_scoped_listener_and_multicast_sender_without_opening_a_real_socket(
+    monkeypatch,
+):
     from acp_gateway.connectors import mesh_lan as lan
 
     class Fake:
@@ -203,7 +210,11 @@ def test_scoped_listener_and_multicast_sender_without_opening_a_real_socket(monk
     mcast = socket.inet_aton(target[0])
     for card in cards:
         ip = socket.inet_aton(card.host)
-        assert (socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mcast + ip) in receiver.opts
+        assert (
+            socket.IPPROTO_IP,
+            socket.IP_ADD_MEMBERSHIP,
+            mcast + ip,
+        ) in receiver.opts
         sender = lan._sender(card)
         assert sender.bound == (card.host, 0)
         assert (socket.IPPROTO_IP, socket.IP_MULTICAST_IF, ip) in sender.opts
@@ -250,7 +261,7 @@ async def test_slow_handshake_or_interface_loss_cannot_reuse_a_hint(monkeypatch)
     from acp_gateway.connectors import mesh_lan as lan
 
     local = link(SRC[0])
-    now = [10.0]
+    now = [10 * NS]
     choices = [local]
     closed = []
 
@@ -258,14 +269,14 @@ async def test_slow_handshake_or_interface_loss_cannot_reuse_a_hint(monkeypatch)
         return lan.Candidate(local, DST[0], 0.1, now[0])
 
     async def outdated(*_):
-        now[0] += 3
+        now[0] += 3 * NS
         return SimpleNamespace(close=lambda: closed.append(True))
 
     async def vanished(*_):
         choices.clear()
         return SimpleNamespace(close=lambda: closed.append(True))
 
-    monkeypatch.setattr(lan, "monotonic", lambda: now[0])
+    monkeypatch.setattr(lan, "_tick", lambda: now[0])
     monkeypatch.setattr(lan, "links", lambda _: list(choices))
     monkeypatch.setattr(lan, "_discover", find)
     for dial in [outdated, vanished]:
@@ -281,15 +292,15 @@ def test_each_discovery_response_admits_only_one_tcp_connection():
 
     gate = Gate({"pc": RELAY}, SERVICE)
     link1 = link(DST[0])
-    gate.sent("pc", SRC[0], link1, 3)
-    assert gate.allowed("pc", SRC[0], DST[0], 3.1)
-    assert not gate.allowed("pc", SRC[0], DST[0], 3.2)
+    gate.sent("pc", SRC[0], link1, 3 * NS)
+    assert gate.allowed("pc", SRC[0], DST[0], at(3.1))
+    assert not gate.allowed("pc", SRC[0], DST[0], at(3.2))
     # Separate challenges may be outstanding for a worker and a manual test.
-    gate.sent("pc", SRC[0], link1, 5)
-    gate.sent("pc", SRC[0], link1, 5.1)
-    assert gate.allowed("pc", SRC[0], DST[0], 5.2)
-    assert gate.allowed("pc", SRC[0], DST[0], 5.3)
-    assert not gate.allowed("pc", SRC[0], DST[0], 5.4)
+    gate.sent("pc", SRC[0], link1, 5 * NS)
+    gate.sent("pc", SRC[0], link1, round(5.1 * NS))
+    assert gate.allowed("pc", SRC[0], DST[0], at(5.2))
+    assert gate.allowed("pc", SRC[0], DST[0], at(5.3))
+    assert not gate.allowed("pc", SRC[0], DST[0], at(5.4))
 
 
 @pytest.mark.parametrize("event", ["removed", "inventory"])
@@ -325,14 +336,16 @@ async def test_other_adapter_churn_or_read_error_keeps_the_healthy_path(event, m
         await responder._refresh()
         session = Handle()
         responder._streams[session] = ("pc", primary)
-        now = lan.monotonic()
+        now = lan._tick()
         responder.gate.sent("pc", SRC[0], primary, now)
         responder.gate.sent("pc", "192.168.11.2", other, now)
         if event == "removed":
             monkeypatch.setattr(lan, "links", lambda _: [primary])
             await responder._refresh()
-            assert responder.gate.allowed("pc", SRC[0], DST[0], now + 0.1)
-            assert not responder.gate.allowed("pc", "192.168.11.2", other.host, now + 0.1)
+            assert responder.gate.allowed("pc", SRC[0], DST[0], lambda: now + NS // 10)
+            assert not responder.gate.allowed(
+                "pc", "192.168.11.2", other.host, lambda: now + NS // 10
+            )
         else:
 
             def failed():
@@ -342,7 +355,7 @@ async def test_other_adapter_churn_or_read_error_keeps_the_healthy_path(event, m
             monkeypatch.setattr(lan, "links", mesh_lan_links.links)
             await responder._refresh()
             assert not cancelled
-            assert not responder.gate.allowed("pc", SRC[0], DST[0], now + 0.1)
+            assert not responder.gate.allowed("pc", SRC[0], DST[0], lambda: now + NS // 10)
             monkeypatch.setattr(lan, "links", lambda _: [primary, other])
             await responder._refresh()
         assert not cancelled
@@ -363,10 +376,10 @@ async def test_priority_releases_silent_backup_before_handoff(monkeypatch, event
     active = [standby, first]
     issued, stopping, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
     calls, closed = [], []
-    now = [30.0]
+    now = [30 * NS]
     sock = SimpleNamespace(close=lambda: closed.append(True))
 
-    async def find(item, pair, port):
+    async def find(item, pair, port, clock):
         calls.append(item)
         if item == standby:
             issued.set()
@@ -380,7 +393,7 @@ async def test_priority_releases_silent_backup_before_handoff(monkeypatch, event
                 elif event == "address":
                     active.remove(first)
                 elif event == "age":
-                    now[0] += 2
+                    now[0] += 2 * NS
                 elif event == "failed-query":
                     raise ValueError("lookup failed")
         await issued.wait()
@@ -391,7 +404,7 @@ async def test_priority_releases_silent_backup_before_handoff(monkeypatch, event
         return sock
 
     monkeypatch.setattr(lan, "links", lambda _: list(active))
-    monkeypatch.setattr(lan, "monotonic", lambda: now[0])
+    monkeypatch.setattr(lan, "_tick", lambda: now[0])
     monkeypatch.setattr(lan, "_discover", find)
     monkeypatch.setattr(lan, "_tcp", dial)
     session = lan.Discovery((), {"mini": PC}, set())
@@ -433,13 +446,13 @@ async def test_priority_keeps_backup_in_flight_until_dial_is_valid(monkeypatch, 
     issued, tried = asyncio.Event(), asyncio.Event()
     calls, closed = [], []
 
-    async def find(item, pair, port):
+    async def find(item, pair, port, clock):
         if item == backup:
             issued.set()
             await tried.wait()
-            return lan.Candidate(item, "192.168.11.5", 0.01, lan.monotonic())
+            return lan.Candidate(item, "192.168.11.5", 0.01, lan._tick())
         await issued.wait()
-        return lan.Candidate(item, DST[0], 0.12, lan.monotonic())
+        return lan.Candidate(item, DST[0], 0.12, lan._tick())
 
     async def dial(choice, port):
         calls.append(choice.link)
@@ -472,13 +485,13 @@ async def test_priority_waits_for_equal_or_preferred_responses(monkeypatch, cost
     answered = asyncio.Event()
     dials = []
 
-    async def find(item, pair, port):
+    async def find(item, pair, port, clock):
         if item == early:
             answered.set()
-            return lan.Candidate(item, DST[0], 0.02, lan.monotonic())
+            return lan.Candidate(item, DST[0], 0.02, lan._tick())
         await answered.wait()
         await asyncio.sleep(0)
-        return lan.Candidate(item, "192.168.11.4", 0.12 if cost else 0.01, lan.monotonic())
+        return lan.Candidate(item, "192.168.11.4", 0.12 if cost else 0.01, lan._tick())
 
     async def dial(choice, port):
         dials.append(choice.link)
@@ -499,7 +512,7 @@ async def test_priority_failure_drains_all_interface_queries(monkeypatch, event)
     ready, waiting = asyncio.Event(), asyncio.Event()
     started, pending = [], set()
 
-    async def find(item, pair, port):
+    async def find(item, pair, port, clock):
         started.append(item)
         pending.add(asyncio.current_task())
         if len(started) == len(active):

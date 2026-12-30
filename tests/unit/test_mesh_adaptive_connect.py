@@ -62,7 +62,13 @@ def test_costs_only_belong_to_local_adaptive_first_hops():
 @pytest.fixture
 def lab(monkeypatch):
     s = SimpleNamespace(
-        clock=100.0, lan="one", snapshots=[], calls=[], registrations=0, scenario="learn", shift=0.0
+        clock=100.0,
+        lan="one",
+        snapshots=[],
+        calls=[],
+        registrations=0,
+        scenario="learn",
+        shift=0.0,
     )
 
     def snapshot():
@@ -363,7 +369,6 @@ def test_unavailable_windows_clock_does_not_break_direct_retry(monkeypatch):
 
 async def test_local_socket_denial_keeps_other_adapters_eligible(monkeypatch):
     import ipaddress
-    from time import monotonic
 
     from acp_gateway.connectors.mesh_lan_links import Link
 
@@ -372,10 +377,10 @@ async def test_local_socket_denial_keeps_other_adapters_eligible(monkeypatch):
     monkeypatch.setattr(disc, "require", lambda p: object())
     monkeypatch.setattr(mesh_lan, "links", lambda items: [a, b, c])
 
-    async def find(link, pair, port):
+    async def find(link, pair, port, clock):
         if link == a:
             raise PermissionError("local bind")
-        return mesh_lan.Candidate(link, f"10.0.{link.cost}.3", 0.01, monotonic())
+        return mesh_lan.Candidate(link, f"10.0.{link.cost}.3", 0.01, clock.read())
 
     token = object()
 
