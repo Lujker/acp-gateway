@@ -177,6 +177,40 @@ python scripts/study_radio.py "$HOME/radio-input.json"
 When the form opens a schema 1 record, each meter inherits the shared
 duration. Form exports always use schema 2. The original file is unchanged.
 
+### Transfer an Android interval
+
+Select **Remaining · nWh** for the phone in the plan. With two Android
+devices, you can select this meter for each one. Match the conditions
+for idle and trial before comparing the readings.
+
+1. Finish the interval in the [Android meter](radio-study.md#read-features-and-energy-on-android).
+   Tap **Show nWh and ms**. Touch and hold the text below the readings,
+   select all and copy. The line starts with `ACP-NWH1` and may wrap on screen.
+2. Open **Add Android readings** for the correct phase and device in the form.
+   Paste the text. Both illustrations show the same synthetic reading.
+   The level fell from 20,000,000,000 to 19,940,000,000 nWh over 300,000 ms.
+   The whole phone used 60,000,000 nWh with battery saver off.
+3. Check these values and tap **Fill three fields** to enter both readings
+   and the meter interval. Record the observation duration, events and
+   traffic separately. Use the other phase's own readings for that phase.
+
+<p align="center">
+  <img src="images/android-lan/meter-transfer-en.png" width="31%" alt="Completed interval in raw units with selectable text underneath">
+  <img src="images/radio-android-en.png" width="55%" alt="Preview of the same phone interval before applying it to the trial">
+</p>
+
+If the meter cannot establish energy use or the interval exceeds one day,
+there is no line. Leave unknown values blank. The form checks the difference
+between readings, checks the meter interval against the entered observation
+time and tolerance, and requires battery saver on the primary phone for a
+power saver trial. Check the phase and device yourself. The meter cannot
+determine which part of the form you are filling in.
+
+Existing entries stay intact. Apply the readings or select **Clear paste**
+before switching runs. The exported JSON omits the original text and the
+pasted saver flag. Choosing to copy uses the system clipboard. You can
+also transcribe the numbers by hand.
+
 ### Fill five fields from the PC meter
 
 Choose Android with Windows or Linux and select **Interface** traffic.

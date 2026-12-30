@@ -214,6 +214,11 @@ user-selected battery readings. It cannot pair, scan, control a radio or
 open a controller profile. It has no telemetry. A new process starts
 without a pending sample.
 
+For a completed, measurable interval of up to a day, **Show nWh and ms**
+includes a selectable line for the [offline field notebook](../../docs/setup/radio-records.md#transfer-an-android-interval).
+The operator can copy the readings, elapsed milliseconds, difference and
+saver flag. The app does not read the clipboard, export a file or send data.
+
 Build from `clients/android-lan` using the tools listed above. The module
 is included only when `-PradioStudy=true` is set. Use the same switch
 when listing available tasks.

@@ -137,9 +137,10 @@ need a matched idle interval on the same phone.
 2. Return and tap **Take final reading**. [Elapsed time](https://developer.android.com/reference/android/os/SystemClock)
    includes deep sleep. Only the endpoints are sampled. Set the record
    aside if conditions changed during the interval.
-3. Tap **Show nWh and ms** and transcribe the raw readings. Resetting or
-   losing the process clears the in-memory readings. To measure a forced
-   stop of the meter itself use an independent instrument.
+3. Tap **Show nWh and ms**. Transcribe the raw readings or
+   [transfer all three values](radio-records.md#transfer-an-android-interval).
+   A reset or process exit clears the readings. To measure a forced stop
+   of the meter itself use an independent instrument.
 
 The app withholds consumption if it sees [external power](https://developer.android.com/training/monitoring-device-state/battery-monitoring),
 changed saver settings, unavailable readings or an increase in remaining

@@ -601,6 +601,112 @@ function pcOutput(win, fields = {}) {
   };
 }
 
+async function androidImport() {
+  const valid = "ACP-NWH1 20000000000 19940000000 300000 60000000 0";
+  const high = "ACP-NWH1 9223372036854775807 9223372036854775806 300000 1 1";
+  for (const width of [320, 1072]) {
+    const p = await open("phone-" + width, width);
+    const ctrl = (id) => p.locator("#" + id);
+    await ctrl("pair").selectOption("android-android");
+    for (const side of ["phone", "peer"]) await ctrl(side).selectOption("remaining-nWh");
+    await ctrl("phone_mw").fill("0");
+    await ctrl("new-run").click();
+    await ctrl("setup").selectOption("matched");
+    await ctrl("idle-ms").fill("300000");
+    await ctrl("trial-ms").fill("300000");
+    assert.equal(await p.locator(".phone-meter").count(), 4);
+    assert.equal(await p.locator(".pc-meter").count(), 0);
+    const panel = ctrl("idle-phone-meter");
+    await panel.locator("summary").click();
+    const paste = ctrl("idle-phone-meter-input");
+    const apply = ctrl("idle-phone-meter-apply");
+    const preview = ctrl("idle-phone-meter-result");
+    for (const wrong of [
+      " ",
+      valid + " PRIVATE",
+      valid + "\n" + valid,
+      valid.replace("NWH1", "NWH2"),
+      valid.replace("20000000000", "2e10"),
+      valid.replace(" 0", " 2"),
+      valid.replace("19940000000", "0"),
+      valid.replace("19940000000", "19940000001"),
+      valid.replace("60000000", "-60000000"),
+      valid.replace("300000", "86400001"),
+      valid.replace("300000", "0"),
+      high.replace("5807", "5808"),
+      "x".repeat(97),
+      JSON.stringify(pcOutput(true)),
+    ]) {
+      await paste.fill(wrong);
+      assert.ok(await apply.isDisabled());
+      assert.doesNotMatch(await preview.textContent(), /PRIVATE/);
+    }
+    await ctrl("idle-phone-meter-clear").click();
+    assert.equal(await paste.inputValue(), "");
+    await paste.fill(high);
+    assert.match(await preview.textContent(), /9223372036854775806/);
+    assert.match(await preview.textContent(), /Включена|On/);
+    await ctrl("idle-ms").fill("299499");
+    assert.ok(await apply.isDisabled());
+    await ctrl("idle-ms").fill("299500");
+    assert.ok(await apply.isEnabled());
+    await ctrl("idle-ms").fill("300000");
+    await ctrl("idle-phone-ms").fill("1");
+    assert.ok(await apply.isDisabled());
+    await ctrl("idle-phone-ms").fill("");
+    await ctrl("order").selectOption("trial-first");
+    await ctrl("new-run").click();
+    assert.equal(await ctrl("run").inputValue(), "0");
+    assert.ok(await paste.evaluate((el) => !el.validity.valid));
+    await apply.click();
+    assert.equal(await ctrl("idle-phone-start").inputValue(), "9223372036854775807");
+    assert.equal(await ctrl("idle-phone-end").inputValue(), "9223372036854775806");
+    assert.equal(await ctrl("trial-phone-start").inputValue(), "");
+    assert.equal(await ctrl("idle-peer-start").inputValue(), "");
+    for (const phase of ["idle", "trial"]) {
+      await ctrl(phase + "-peer-meter")
+        .locator("summary")
+        .click();
+      await ctrl(phase + "-peer-meter-input").fill(valid);
+      await ctrl(phase + "-peer-meter-apply").click();
+      assert.equal(await ctrl(phase + "-peer-start").inputValue(), "20000000000");
+      assert.equal(await ctrl(phase + "-peer-end").inputValue(), "19940000000");
+      assert.equal(await ctrl(phase + "-peer-ms").inputValue(), "300000");
+    }
+    await ctrl("trial-phone-meter").locator("summary").click();
+    await ctrl("trial-phone-meter-input").fill(valid);
+    await layout(p, "phone-meter-" + width);
+    await ctrl("trial-phone-meter-apply").click();
+    assert.ok(await ctrl("new-run").isDisabled());
+    const saved = await save(p, "meter-saved-" + width, 3);
+    assert.match(saved.raw, /9223372036854775807,9223372036854775806/);
+    assert.doesNotMatch(saved.raw, /ACP-NWH|PRIVATE/);
+    assert.equal(saved.output.evidence, "synthetic");
+    assert.deepEqual(saved.output.runs[0].stop, ["phone_mw.over-budget"]);
+    await p.close();
+    const again = await open("phone-resume-" + width, 390, "--resume", saved.target);
+    await again.locator("#idle-phone-meter summary").click();
+    await again.locator("#idle-phone-meter-input").fill(valid);
+    assert.ok(await again.locator("#idle-phone-meter-apply").isDisabled());
+    assert.equal(await again.locator("#idle-phone-end").inputValue(), "9223372036854775806");
+    await again.close();
+  }
+  const p = await open("phone-mode", 880);
+  await p.locator("#state").selectOption("saver");
+  await p.locator("#phone").selectOption("remaining-nWh");
+  await p.locator("#peer").selectOption("remaining-nWh");
+  await p.locator("#pair").selectOption("android-linux");
+  await p.locator("#new-run").click();
+  assert.equal(await p.locator(".phone-meter").count(), 2);
+  await p.locator("#idle-phone-meter summary").click();
+  await p.locator("#idle-phone-meter-input").fill(valid);
+  assert.ok(await p.locator("#idle-phone-meter-apply").isDisabled());
+  await p.locator("#idle-phone-meter-input").fill(high);
+  assert.ok(await p.locator("#idle-phone-meter-apply").isEnabled());
+  await p.close();
+  console.log("OK Android meter import, two phones, exact counts, saver, duration, budget and resume");
+}
+
 async function pcImport() {
   const maximum = "9223372036854775807";
   for (const win of [true, false]) {
@@ -732,6 +838,8 @@ async function pcImport() {
     });
     if (process.argv.includes("--matrix-only")) {
       await channelMatrix();
+    } else if (process.argv.includes("--android-only")) {
+      await androidImport();
     } else if (process.argv.includes("--pc-only")) {
       await pcImport();
     } else if (process.argv.includes("--budget-only")) {
@@ -741,6 +849,7 @@ async function pcImport() {
     } else {
       await channelMatrix();
       await manual();
+      await androidImport();
       await pcImport();
       await budget();
       await budgetParity();

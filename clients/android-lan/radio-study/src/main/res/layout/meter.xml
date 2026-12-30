@@ -37,6 +37,19 @@
             <include android:id="@+id/energy" layout="@layout/point" />
         </LinearLayout>
 
+        <LinearLayout android:id="@+id/transferPanel" style="@style/Column"
+            android:layout_marginTop="12dp" android:visibility="gone">
+            <TextView style="@style/Line" android:text="@string/transfer_note"
+                android:textSize="14sp" />
+            <TextView android:id="@+id/transfer" style="@style/Line"
+                android:background="@drawable/box" android:fontFamily="monospace"
+                android:importantForAutofill="no"
+                android:layout_marginTop="8dp" android:minHeight="48dp"
+                android:padding="12dp" android:saveEnabled="false"
+                android:textColor="@color/ink" android:textDirection="ltr"
+                android:textIsSelectable="true" android:textSize="15sp" />
+        </LinearLayout>
+
         <Button android:id="@+id/record" style="@style/Control"
             android:background="@drawable/primary" android:textColor="@color/ground"
             android:layout_marginTop="16dp" />

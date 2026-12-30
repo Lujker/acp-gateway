@@ -47,6 +47,7 @@
     <string name="uwh">%1$s µWh</string>
     <string name="seconds">%1$s s</string>
     <string name="mins">%1$d min %2$s s</string>
+    <string name="transfer_note">To fill the field notebook, touch and hold the text, select all and copy. The line includes readings, duration and battery saver mode.</string>
     <string name="raw">Show nWh and ms</string>
     <string name="normal">Use readable units</string>
 </resources>

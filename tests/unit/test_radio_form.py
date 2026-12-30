@@ -43,6 +43,8 @@ def test_offline_blank_form_contains_no_measurements_or_remote_sources(language)
     ):
         assert term not in document
     assert "function pcReading(" in document
+    assert "function androidReading(" in document and "ACP-NWH1" in document
+    assert "Добавить показания Android" in document and "Add Android readings" in document
     assert "Добавить показания ПК" in document and "Add PC readings" in document
     assert not config["imported"] and study["schema"] == 2
     assert study["evidence"] == "synthetic" and study["link"] == "lan"

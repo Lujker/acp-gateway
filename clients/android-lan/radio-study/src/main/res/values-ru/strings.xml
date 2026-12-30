@@ -47,6 +47,7 @@
     <string name="uwh">%1$s мкВт·ч</string>
     <string name="seconds">%1$s с</string>
     <string name="mins">%1$d мин %2$s с</string>
+    <string name="transfer_note">Для журнала наблюдений удерживайте текст, выберите всю строку и скопируйте. В ней есть показания, длительность и режим экономии.</string>
     <string name="raw">Показать нВт·ч и мс</string>
     <string name="normal">Обычные единицы</string>
 </resources>

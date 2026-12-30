@@ -11,6 +11,7 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.PowerManager;
 import android.view.View;
 import android.view.ViewGroup;
@@ -278,8 +279,23 @@ public final class RadioActivityTest {
         assertEquals(activity.getString(R.string.nwh, 60_000_000L), value(R.id.energy, R.id.value));
         assertEquals(activity.getString(R.string.ms, 300_000L), value(R.id.duration, R.id.value));
         assertFalse(shown(R.id.record));
-        render("raw-" + language, 390, 970);
+        TextView transfer = activity.findViewById(R.id.transfer);
+        assertTrue(shown(R.id.transfer));
+        assertTrue(transfer.isTextSelectable());
+        assertFalse(transfer.isSaveEnabled());
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, transfer.getImportantForAutofill());
+        if (Build.VERSION.SDK_INT >= 30) {
+            assertEquals(
+                    View.IMPORTANT_FOR_CONTENT_CAPTURE_NO,
+                    transfer.getImportantForContentCapture());
+        }
+        assertEquals(
+                "ACP-NWH1 20000000000 19940000000 300000 60000000 0",
+                transfer.getText().toString());
+        render("raw-" + language, 390, 1140);
         hit(R.id.units);
+        assertFalse(shown(R.id.transfer));
+        assertEquals(0, transfer.length());
         assertEquals(activity.getString(R.string.mwh, "60"), value(R.id.energy, R.id.value));
     }
 
@@ -305,6 +321,11 @@ public final class RadioActivityTest {
             activity = controller.get();
             activity.show(example());
             render("large", 320, 1900);
+            hit(R.id.units);
+            render("large-transfer", 320, 2300);
+            hit(R.id.clear);
+            assertFalse(shown(R.id.transfer));
+            assertEquals(0, activity.<TextView>findViewById(R.id.transfer).length());
             Interval noEnergy =
                     new Interval(reading(0, -1)).record(reading(10, -1)).record(reading(330, -1));
             activity.show(noEnergy);
@@ -319,6 +340,7 @@ public final class RadioActivityTest {
 
     @Test
     public void interruptedOrInvalidSamplesDoNotLeaveOldEnergyVisible() {
+        study.raw = true;
         Interval first = new Interval(reading(0, 500)).record(reading(10, 500));
         for (Interval.Reading end :
                 new Interval.Reading[] {
@@ -333,7 +355,10 @@ public final class RadioActivityTest {
                 }) {
             activity.show(example());
             assertTrue(shown(R.id.energy));
+            assertTrue(shown(R.id.transfer));
             activity.show(first.record(end));
+            assertFalse(shown(R.id.transfer));
+            assertEquals(0, activity.<TextView>findViewById(R.id.transfer).length());
             assertFalse(shown(R.id.energy));
             assertTrue(activity.<TextView>findViewById(R.id.note).length() > 0);
         }

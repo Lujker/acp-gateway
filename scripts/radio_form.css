@@ -261,20 +261,20 @@ button:disabled {
   font-weight: 680;
 }
 
-.pc-meter {
+.meter-input {
   background: var(--bg);
   padding: 0.8rem;
   margin-bottom: 0;
 }
-.pc-meter summary {
+.meter-input summary {
   font-size: 0.96rem;
 }
-.pc-meter textarea {
+.meter-input textarea {
   min-height: 4.5rem;
   font-size: 0.81rem;
   overflow-wrap: anywhere;
 }
-.pc-meter .pc-result {
+.meter-input .meter-result {
   font-size: 0.94rem;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
@@ -282,10 +282,10 @@ button:disabled {
   font-weight: 580;
   margin: 0.65rem 0 0;
 }
-.pc-meter .pc-result.error {
+.meter-input .meter-result.error {
   color: var(--stop);
 }
-.pc-line {
+.meter-line {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -294,17 +294,17 @@ button:disabled {
   padding: 0.37rem 0;
   border-top: 1px solid var(--rule);
 }
-.pc-line span {
+.meter-line span {
   color: var(--sub);
   font-weight: 500;
 }
-.pc-line strong {
+.meter-line strong {
   min-width: 0;
   font-weight: 640;
 }
-.pc-meter button {
+.meter-input button {
   font-size: 0.92rem;
 }
-.pc-meter .actions {
+.meter-input .actions {
   margin-bottom: 0;
 }

@@ -260,37 +260,58 @@
     });
   }
 
-  // This control is local to one phase of one run, even if the order changes.
-  function addPcInput(phase, parts, observer) {
+  // Keep the pasted values local to a single device, phase and run.
+  function addMeterInput(phase, parts, observer, device) {
+    const pc = device === "pc";
     const expected = { "android-windows": "remaining-mWh", "android-linux": "remaining-uWh" }[study.pair];
-    if (!expected || study.meters.peer !== expected || study.meters.traffic !== "interface") return;
-    const prefix = phase + "-pc";
-    const nodes = [
-      parts.peer.start,
-      parts.peer.end,
-      parts.peer.duration,
-      parts.traffic.start,
-      parts.traffic.duration,
-    ];
-    const title = el("summary", {}, t("Добавить показания ПК", "Add PC readings"));
-    const panel = el("details", { className: "pc-meter", id: prefix }, title);
+    if (pc) {
+      if (!expected || study.meters.peer !== expected || study.meters.traffic !== "interface") return;
+    } else {
+      if (device === "peer" && study.pair !== "android-android") return;
+      if (study.meters[device] !== "remaining-nWh") return;
+    }
+    const prefix = phase + "-" + (pc ? "pc" : device + "-meter");
+    const { start, end, duration } = parts[pc ? "peer" : device];
+    const nodes = [start, end, duration];
+    if (pc) nodes.push(parts.traffic.start, parts.traffic.duration);
+    const deviceLabel = pc ? t("ПК", "PC") : labels[device + "_mw"];
+    const title = el(
+      "summary",
+      {},
+      pc
+        ? t("Добавить показания ПК", "Add PC readings")
+        : t("Добавить показания Android", "Add Android readings") + " · " + deviceLabel,
+    );
+    const panel = el(
+      "details",
+      { className: pc ? "meter-input pc-meter" : "meter-input phone-meter", id: prefix },
+      title,
+    );
     const paste = el("textarea", {
       id: prefix + "-input",
       rows: 2,
       // Allow one extra character so an overlong paste is visibly rejected.
-      maxLength: 4097,
+      maxLength: pc ? 4097 : 97,
       spellcheck: false,
       autocomplete: "off",
-      placeholder: "measure_pc.py … --json",
+      placeholder: pc ? "measure_pc.py … --json" : "ACP-NWH1 …",
     });
     const report = el("div", {
-      className: "pc-result",
+      className: "meter-result",
       role: "status",
       ariaLive: "polite",
       id: prefix + "-result",
     });
     paste.setAttribute("aria-describedby", report.id);
     const errors = {
+      saver: t(
+        "В плане включена экономия энергии на телефоне. В строке она выключена.",
+        "The phone plan requires battery saver. This reading reports it off.",
+      ),
+      android: t(
+        "Проверьте всю строку ACP-NWH1, расход и длительность до суток.",
+        "Check the complete ACP-NWH1 line, energy used and duration of up to one day.",
+      ),
       invalid: t(
         "Проверьте полный вывод measure_pc.py с ключом --json.",
         "Check the complete JSON output from measure_pc.py.",
@@ -305,43 +326,67 @@
         "Время наблюдения не совпадает с показаниями в пределах допуска.",
         "The observation duration falls outside the meter tolerance.",
       ),
-      occupied: t(
-        "В этом разделе уже есть показания ПК. Форма их сохранит.",
-        "The existing PC entries in this section will be preserved.",
-      ),
+      occupied: pc
+        ? t(
+            "В этом разделе уже есть показания ПК. Форма их сохранит.",
+            "The existing PC entries in this section will be preserved.",
+          )
+        : t(
+            "Здесь уже есть показания Android. Форма их сохранит.",
+            "The existing Android entries in this section will be preserved.",
+          ),
     };
-    function previewPc() {
+    function previewPaste() {
       const raw = paste.value;
-      const reading = raw ? pcReading(raw, study, config.maxCount) : {};
+      const reading = !raw
+        ? {}
+        : pc
+          ? pcReading(raw, study, config.maxCount)
+          : androidReading(raw, config.maxCount);
       let error = reading.error;
       if (reading.values) {
+        if (device === "phone" && study.state === "saver" && !reading.saver) error = "saver";
         const observed = parse(observer, day, 1);
         const outside = (i) => Math.abs(observed - Number(reading.values[i])) > study.plan.slack_ms;
-        if (observed === invalid || (observed !== null && (outside(2) || outside(4)))) error = "duration";
+        if (observed === invalid || (observed !== null && (outside(2) || (pc && outside(4)))))
+          error = "duration";
         if (nodes.some((x) => x.value !== "")) error = "occupied";
       }
       const values = error ? null : reading.values;
       apply.disabled = !values;
       clear.disabled = !raw;
       report.hidden = !raw;
-      report.className = "pc-result" + (error ? " error" : "");
+      report.className = "meter-result" + (error ? " error" : "");
       if (values) {
         const [start, end, energyTime, bytes, byteTime] = values;
-        const unit = units[expected.split("-")[1]];
-        const line = (label, value) => box("pc-line", el("span", {}, label), el("strong", {}, value));
-        report.replaceChildren(
-          line(labels[phase], reading.inner + "–" + reading.outer + " " + ms),
-          line(t("Батарея", "Battery"), start + " → " + end + " " + unit + " · " + energyTime + " " + ms),
-          line(t("Трафик", "Traffic"), bytes + t(" Б · ", " B · ") + byteTime + " " + ms),
+        const unit = pc ? units[expected.split("-")[1]] : units.nWh;
+        const line = (label, value) => box("meter-line", el("span", {}, label), el("strong", {}, value));
+        const battery = line(
+          t("Батарея", "Battery"),
+          start + " → " + end + " " + unit + " · " + energyTime + " " + ms,
         );
+        if (pc) {
+          report.replaceChildren(
+            line(labels[phase], reading.inner + "–" + reading.outer + " " + ms),
+            battery,
+            line(t("Трафик", "Traffic"), bytes + t(" Б · ", " B · ") + byteTime + " " + ms),
+          );
+        } else {
+          const saver = reading.saver ? t("Включена", "On") : t("Выключена", "Off");
+          report.replaceChildren(
+            line(labels[phase] + " · " + deviceLabel, reading.used + " " + unit),
+            battery,
+            line(labels.saver, saver),
+          );
+        }
       } else report.textContent = error ? errors[error] : "";
       return values;
     }
     const apply = button(
       prefix + "-apply",
-      t("Заполнить пять полей", "Fill five fields"),
+      pc ? t("Заполнить пять полей", "Fill five fields") : t("Заполнить три поля", "Fill three fields"),
       () => {
-        const values = previewPc();
+        const values = previewPaste();
         if (!values) return;
         nodes.forEach((ctrl, i) => {
           ctrl.setCustomValidity("");
@@ -351,7 +396,7 @@
         paste.setCustomValidity("");
         changed();
         checkStop();
-        previewPc();
+        previewPaste();
         panel.open = false;
         nodes[0].focus();
       },
@@ -360,30 +405,38 @@
     const clear = button(prefix + "-clear", t("Очистить вставку", "Clear paste"), () => {
       paste.value = "";
       paste.setCustomValidity("");
-      previewPc();
+      previewPaste();
       paste.focus();
     });
     panel.append(
-      label(t("Вставьте JSON измерителя ПК", "Paste the PC meter JSON"), paste),
+      label(
+        pc
+          ? t("Вставьте JSON измерителя ПК", "Paste the PC meter JSON")
+          : t("Вставьте строку измерителя Android", "Paste the Android meter line"),
+        paste,
+      ),
       note(
-        t(
-          "Сверьте этап и время. Время наблюдения и данные телефона укажите отдельно.",
-          "Check the phase and times. Enter observation time and phone readings separately.",
-        ),
+        pc
+          ? t(
+              "Сверьте этап и время. Время наблюдения и данные телефона укажите отдельно.",
+              "Check the phase and times. Enter observation time and phone readings separately.",
+            )
+          : t(
+              "Сверьте устройство, этап и режим экономии. Время наблюдения укажите отдельно.",
+              "Check the device, phase and battery saver mode. Enter the observation duration separately.",
+            ),
       ),
       report,
       box("actions", apply, clear),
     );
-    observer.parentElement.after(panel);
-    paste.addEventListener("input", previewPc);
-    for (const ctrl of [...nodes, observer]) ctrl.addEventListener("input", previewPc);
-    previewPc();
+    if (pc) observer.parentElement.after(panel);
+    else start.parentElement.parentElement.before(panel);
+    paste.addEventListener("input", previewPaste);
+    for (const ctrl of [...nodes, observer]) ctrl.addEventListener("input", previewPaste);
+    previewPaste();
     return () => {
       if (paste.value)
-        fail(
-          paste,
-          t("Примените показания или очистите вставку.", "Apply the PC readings or clear the paste."),
-        );
+        fail(paste, t("Примените показания или очистите вставку.", "Apply the readings or clear the paste."));
     };
   }
 
@@ -427,9 +480,11 @@
       const duration = input(reading, prefix + "-ms", t("Время, мс", "Time, ms"), data?.meter_ms[key]);
       parts[key] = { start, end, duration };
     }
-    const checkPc = addPcInput(phase, parts, observer);
+    const imports = ["pc", "phone", "peer"]
+      .map((device) => addMeterInput(phase, parts, observer, device))
+      .filter(Boolean);
     function read(draft) {
-      if (!draft) checkPc?.();
+      if (!draft) for (const check of imports) check();
       const get = draft ? draftNumber : number;
       const result = {
         ms: get(observer, day, 1),

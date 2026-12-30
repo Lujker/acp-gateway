@@ -40,6 +40,7 @@ public final class IntervalTest {
         Interval run = READY.record(a).record(b);
         assertEquals(status, run.status());
         assertNull(run.usedNwh());
+        assertNull(run.meterLine());
         if (status == Status.INVALID_TIME) assertNull(run.durationMs());
         else assertNotNull(run.durationMs());
     }
@@ -52,6 +53,20 @@ public final class IntervalTest {
         Interval run = READY.record(normal(0, Long.MAX_VALUE)).record(normal(Long.MAX_VALUE, 1));
         assertEquals(Long.valueOf(Long.MAX_VALUE), run.durationMs());
         assertEquals(Long.valueOf(Long.MAX_VALUE - 1), run.usedNwh());
+        assertNull(run.meterLine());
+    }
+
+    @Test
+    public void meterLineOnlyUsesCompletedIntervalsWithinOneDay() {
+        assertNull(READY.meterLine());
+        assertNull(READY.record(A).meterLine());
+        Interval s = READY.record(new Reading(20, Long.MAX_VALUE, Source.BATTERY, true));
+        assertEquals(
+                "ACP-NWH1 9223372036854775807 1 86400000 9223372036854775806 1",
+                s.record(new Reading(86_400_020L, 1, Source.BATTERY, true)).meterLine());
+        assertNull(s.record(new Reading(86_400_021L, 1, Source.BATTERY, true)).meterLine());
+        assertEquals(
+                "ACP-NWH1 2 1 1 1 0", READY.record(normal(1, 2)).record(normal(2, 1)).meterLine());
     }
 
     @Test
@@ -100,6 +115,7 @@ public final class IntervalTest {
                                                 && a > b
                                                 && b > 0;
                                 assertEquals(valid, run.usedNwh() != null);
+                                assertEquals(valid, run.meterLine() != null);
                                 assertEquals(valid, run.status() == Status.MEASURED);
                                 if (valid) measured++;
                                 total++;

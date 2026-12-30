@@ -21,6 +21,10 @@ public final class RadioActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.meter);
+        if (Build.VERSION.SDK_INT >= 30) {
+            text(R.id.transfer)
+                    .setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+        }
         View page = findViewById(R.id.page);
         if (Build.VERSION.SDK_INT >= 35) {
             page.setOnApplyWindowInsetsListener(
@@ -185,6 +189,9 @@ public final class RadioActivity extends Activity {
     void show(Interval interval) {
         study.interval = interval;
         boolean ready = interval.first == null;
+        String line = study.raw ? interval.meterLine() : null;
+        text(R.id.transfer).setText(line == null ? "" : line);
+        findViewById(R.id.transferPanel).setVisibility(line == null ? View.GONE : View.VISIBLE);
         text(R.id.note).setText(message(interval));
         text(R.id.record).setText(ready ? R.string.start : R.string.finish);
         text(R.id.record).setVisibility(interval.last == null ? View.VISIBLE : View.GONE);

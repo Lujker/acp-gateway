@@ -78,6 +78,22 @@ final class Interval {
         return Status.MEASURED;
     }
 
+    /** Selectable text for one manual paste. No wall time or device identity. */
+    String meterLine() {
+        Long change = usedNwh();
+        if (change == null || durationMs() > 86_400_000L) return null;
+        return "ACP-NWH1 "
+                + first.remainingNwh
+                + " "
+                + last.remainingNwh
+                + " "
+                + durationMs()
+                + " "
+                + change
+                + " "
+                + (first.saver ? "1" : "0");
+    }
+
     Long usedNwh() {
         return status() == Status.MEASURED ? first.remainingNwh - last.remainingNwh : null;
     }
