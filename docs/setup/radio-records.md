@@ -65,7 +65,7 @@ is also saved on exits 3 and 4. Both tools read the same input record.
 ## Prepare a record
 
 Start with `--template`. Use `--example` for the layout of a run.
-Schema 1 accepts up to 1 MiB of UTF-8. Use only the fields listed here
+Both schemas accept up to 1 MiB of UTF-8. Use only the fields listed here
 and integers for numbers. Enter `null` for a missing reading. Leave out
 device and network names, addresses, keys and task IDs. Keep OS and
 driver versions, workload, meter resolution and test conditions in a
@@ -73,7 +73,7 @@ separate private lab notebook.
 
 | Field | Allowed values |
 | --- | --- |
-| `schema`, `evidence` | `1` and the source declared by the observer — `synthetic`, `emulator` or `hardware`. |
+| `schema`, `evidence` | `1` (shared duration) or `2` (independent meters) and the source declared by the observer — `synthetic`, `emulator` or `hardware`. |
 | `pair` | `android-android`, `android-windows` or `android-linux`. The first device is the phone. |
 | `link` and `role` | Use `client` for `lan`. For `ble` choose `central-client`, `peripheral-server`, `central-server` or `peripheral-client`. The first part is the BLE role, the second is the GATT role. Use `group-owner` or `group-client` for `direct` and `publisher` or `subscriber` for `aware`. |
 | `state` | `foreground`, `screen-off`, `saver`, `doze`, `process-loss`, `permission-denied` or `force-stopped`. |
@@ -121,6 +121,47 @@ after the fact. The observer must stop the trial if limits are exceeded.
   If the ID changed or work was repeated, enter `different-id` or
   `replayed` and stop. Never switch links to recover from an identity
   mismatch or an expired or revoked grant.
+
+### When meters have independent clocks
+
+Use schema 2 to record independent durations. Inspect the example or
+begin with an empty plan.
+
+```console
+python scripts/study_radio.py --example --separate-clocks
+python scripts/study_radio.py --template --separate-clocks
+```
+
+In each `idle` and `trial` object keep `ms` for the observation interval.
+Add `meter_ms` with the actual duration recorded by the phone, peer
+and traffic meters on their own clocks. When using the
+[PC meter](radio-study.md), copy its `meter` into `meters.peer`,
+`pair` into `peer` and `ms` into `meter_ms.peer`.
+Here is one interval with three independent readings.
+
+```json
+{
+  "ms": 300000,
+  "phone": [20000000000, 19940000000],
+  "peer": [30000, 29940],
+  "bytes": 6000,
+  "meter_ms": {"phone": 300018, "peer": 299997, "traffic": 300055}
+}
+```
+
+Here the phone reports remaining nWh and the PC reports remaining mWh.
+Clock differences cannot tell you how long a message took. Verify actual
+start and end alignment when choosing `setup`. Use a single clock for
+event times in `events`.
+
+- Enter `null` for any unknown duration. A missing meter time prevents
+  its rate calculation. A missing observation duration preserves individual
+  readings without a comparison.
+- `slack_ms` applies between the meter and observation durations and
+  between idle and trial durations on each meter. A mismatch suppresses
+  the affected difference. Other limits still apply.
+- To check for silence, monitor app traffic over the entire interval.
+  Even one unobserved millisecond leaves silence unverified.
 
 ## Read the result
 

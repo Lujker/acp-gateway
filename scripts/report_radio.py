@@ -77,6 +77,9 @@ REASONS = {
         "Разница длительностей выше допуска.",
         "Durations differ beyond tolerance.",
     ),
+    "observer-time-unavailable": ("Нет времени наблюдения.", "Observer duration unavailable."),
+    "meter-drift": ("Отклонение времени выше допуска.", "Meter times differ beyond tolerance."),
+    "meter-time-unavailable": ("Нет длительности замера.", "Meter duration unavailable."),
     "missing-windows": ("Часть окон не наблюдали.", "Some windows were not observed."),
     "short-trial": ("Окна длиннее замера.", "Windows exceed the trial duration."),
     "unverified-silence": ("Нет подтверждения тишины приложения.", "App silence unverified."),
@@ -267,6 +270,14 @@ class Report:
                 f"<div><dt>{self.label(phase)}</dt>"
                 f"<dd>{duration} {self.ms} · {volume} {units}</dd></div>"
             )
+        if "meter_ms" in row:
+            order = self.t("простой / обмен", "idle / trial")
+            for metric, key in lab.CLOCKS.items():
+                timings = [self.number(row["meter_ms"][phase][key]) for phase in ("idle", "trial")]
+                details.append(
+                    f"<div><dt>{self.label(metric)} · {order}</dt>"
+                    f"<dd>{timings[0]} / {timings[1]} {self.ms}</dd></div>"
+                )
         return f"""
 <article class="{interim}">
 <div class="line"><h3>{self.t("Замер", "Run")} {row["number"]:02d}</h3>

@@ -17,7 +17,8 @@ ROLES = {
 }
 ENERGY = {"nWh": 1, "uWh": 1000, "mWh": 1_000_000}
 METERS = {f"{kind}-{unit}" for kind in ("remaining", "used") for unit in ENERGY}
-LIMITS = ("phone_mw", "peer_mw", "bytes_per_second")
+CLOCKS = {"phone_mw": "phone", "peer_mw": "peer", "bytes_per_second": "traffic"}
+LIMITS = tuple(CLOCKS)
 STOP = {"identity-mismatch", "revoked", "expired", "budget", "unexpected-traffic"}
 
 
@@ -66,7 +67,7 @@ def read(path):
 
 def _header(data):
     _fields(data, "schema evidence pair link role state lan meters plan runs", "study header")
-    _number(data["schema"], 1, 1, "schema")
+    _number(data["schema"], 1, 2, "schema")
     _choice(data["evidence"], {"synthetic", "emulator", "hardware"}, "evidence")
     _choice(data["pair"], {"android-android", "android-windows", "android-linux"}, "pair")
     link = _choice(data["link"], ROLES, "link")
@@ -96,11 +97,22 @@ def _header(data):
     _check(isinstance(data["runs"], list) and len(data["runs"]) <= plan["runs"], "runs")
 
 
-def _block(block, meters):
+def _block(block, meters, schema):
     if block is None:
-        return dict.fromkeys(("ms", "phone", "peer", "bytes"))
-    _fields(block, "ms phone peer bytes", "observation")
-    _number(block["ms"], 1, 86_400_000, "elapsed milliseconds")
+        empty = dict.fromkeys(("ms", "phone", "peer", "bytes"))
+        return {**empty, "meter_ms": dict.fromkeys(CLOCKS.values())}
+    names = "ms phone peer bytes" + (" meter_ms" if schema == 2 else "")
+    _fields(block, names, "observation")
+    if schema == 1 or block["ms"] is not None:
+        _number(block["ms"], 1, 86_400_000, "elapsed milliseconds")
+    if schema == 2:
+        clocks = block["meter_ms"]
+        _fields(clocks, "phone peer traffic", "meter durations")
+        for value in clocks.values():
+            if value is not None:
+                _number(value, 1, 86_400_000, "meter duration")
+    else:
+        clocks = dict.fromkeys(CLOCKS.values(), block["ms"])
     for end in ("phone", "peer"):
         points = block[end]
         if points is None:
@@ -111,19 +123,19 @@ def _block(block, meters):
     if block["bytes"] is not None:
         _check(meters["traffic"] != "unknown", "traffic source")
         _number(block["bytes"], 0, MAX_COUNTER, "byte count")
-    return block
+    return {**block, "meter_ms": dict(clocks)}
 
 
 def _rate(block, meters, metric):
-    if metric == "bytes_per_second":
-        count = block["bytes"]
-        if count is None:
-            return None, "unavailable"
-        return Fraction(count * 1000, block["ms"]), None
-    key = metric.removesuffix("_mw")
-    sample = block[key]
+    key = CLOCKS[metric]
+    sample = block["bytes" if key == "traffic" else key]
     if sample is None:
         return None, "unavailable"
+    elapsed = block["meter_ms"][key]
+    if elapsed is None:
+        return None, "meter-time-unavailable"
+    if key == "traffic":
+        return Fraction(sample * 1000, elapsed), None
     start, end = sample
     kind, unit = meters[key].split("-")
     if kind == "remaining" and min(sample) == 0:
@@ -134,7 +146,7 @@ def _rate(block, meters, metric):
     if not delta:
         return None, "below-resolution"
     # nWh / ms multiplied by 3.6 gives mW. Compare fractions before rounding.
-    return Fraction(delta * ENERGY[unit] * 18, block["ms"] * 5), None
+    return Fraction(delta * ENERGY[unit] * 18, elapsed * 5), None
 
 
 def _numeric(value):
@@ -147,6 +159,22 @@ def _measurement(metric, idle, trial, matched, data, issues, stops):
     for reason, phase in ((a, "idle"), (b, "trial")):
         if reason:
             issues.append(f"{metric}.{phase}.{reason}")
+    if data["schema"] == 2:
+        key = CLOCKS[metric]
+        slack = data["plan"]["slack_ms"]
+        for phase, block in (("idle", idle), ("trial", trial)):
+            duration = block["meter_ms"][key]
+            if (
+                block["ms"] is not None
+                and duration is not None
+                and abs(duration - block["ms"]) > slack
+            ):
+                issues.append(f"{metric}.{phase}.meter-drift")
+                matched = False
+        t1, t2 = idle["meter_ms"][key], trial["meter_ms"][key]
+        if matched and t1 is not None and t2 is not None and abs(t2 - t1) > slack:
+            issues.append(f"{metric}.meter-drift")
+            matched = False
     delta = None
     ceiling = data["plan"][metric]
     if ceiling is None:
@@ -202,8 +230,8 @@ def _run(data, row, number):
     )
     plan = data["plan"]
     meters = data["meters"]
-    idle = _block(row["idle"], meters)
-    trial = _block(row["trial"], meters)
+    idle = _block(row["idle"], meters, data["schema"])
+    trial = _block(row["trial"], meters, data["schema"])
     events = _events(row["events"], plan)
     issues, stops = [], []
     if row["reason"] in STOP:
@@ -215,8 +243,10 @@ def _run(data, row, number):
     if row["setup"] != "matched":
         issues.append("setup." + row["setup"])
     for name, block in (("idle", idle), ("trial", trial)):
-        if block["ms"] is None:
+        if row[name] is None:
             issues.append(name + "-unavailable")
+        elif block["ms"] is None:
+            issues.append(name + ".observer-time-unavailable")
     comparable = idle["ms"] is not None and trial["ms"] is not None
     if comparable and abs(idle["ms"] - trial["ms"]) > plan["slack_ms"]:
         issues.append("duration-mismatch")
@@ -227,7 +257,13 @@ def _run(data, row, number):
         issues.append("short-trial")
     matched = row["setup"] == "matched" and comparable
     if data["state"] in BLOCKED:
-        if meters["traffic"] != "app" or idle["bytes"] is None or trial["bytes"] is None:
+        if meters["traffic"] != "app" or any(
+            block["bytes"] is None
+            or block["ms"] is None
+            or block["meter_ms"]["traffic"] is None
+            or block["meter_ms"]["traffic"] < block["ms"]
+            for block in (idle, trial)
+        ):
             issues.append("unverified-silence")
         if (
             any(events)
@@ -242,7 +278,7 @@ def _run(data, row, number):
     values = {
         metric: _measurement(metric, idle, trial, matched, data, issues, stops) for metric in LIMITS
     }
-    return {
+    result = {
         "number": number,
         "order": row["order"],
         "windows": len(events),
@@ -256,6 +292,9 @@ def _run(data, row, number):
         "issues": issues,
         "stop": stops,
     }
+    if data["schema"] == 2:
+        result["meter_ms"] = {"idle": idle["meter_ms"], "trial": trial["meter_ms"]}
+    return result
 
 
 def analyze(data):
@@ -381,6 +420,16 @@ def template():
     return values
 
 
+def separate_clocks():
+    values = example()
+    values["schema"] = 2
+    for run in values["runs"]:
+        for name in ("idle", "trial"):
+            run[name]["meter_ms"] = dict.fromkeys(CLOCKS.values(), run[name]["ms"])
+    values["runs"][0]["trial"]["meter_ms"].update(phone=300_018, peer=299_997, traffic=300_055)
+    return values
+
+
 def summary(report):
     print(
         report["evidence"].upper(), report["pair"], report["link"], report["role"], report["state"]
@@ -418,6 +467,9 @@ def summary(report):
             "/",
             _display(row["trial_bytes"]),
         )
+        if "meter_ms" in row:
+            for phase, clocks in row["meter_ms"].items():
+                print(" ", phase, "(ms)", *(f"{key}={_display(ms)}" for key, ms in clocks.items()))
         for name, values in row["rates"].items():
             print(
                 " ",
@@ -448,10 +500,23 @@ def main():
     modes.add_argument("--example", action="store_true", help="Print a synthetic input file")
     modes.add_argument("--template", action="store_true", help="Print an empty study header")
     parser.add_argument("--json", action="store_true", help="Emit the analysis as JSON")
+    parser.add_argument(
+        "--separate-clocks",
+        action="store_true",
+        help="Print a schema 2 example or template with independent meter timings",
+    )
     args = parser.parse_args()
     if args.example or args.template:
-        print(json.dumps(example() if args.example else template(), indent=2))
+        sample = example() if args.example else template()
+        if args.separate_clocks:
+            if args.example:
+                sample = separate_clocks()
+            else:
+                sample["schema"] = 2
+        print(json.dumps(sample, indent=2))
         return 0
+    if args.separate_clocks:
+        parser.error("--separate-clocks requires --example or --template")
     try:
         report = analyze(read(args.file))
     except InvalidStudy as error:
