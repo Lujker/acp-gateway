@@ -14,7 +14,7 @@ from time import monotonic
 
 from acp_gateway.connectors import network_change, offline_clock
 from acp_gateway.connectors.mesh_lan_keys import Pair, load_pairs
-from acp_gateway.connectors.mesh_lan_links import Link, links
+from acp_gateway.connectors.mesh_lan_links import INVENTORY_NS, Link, LinkInventory, links
 from acp_gateway.connectors.mesh_lan_protocol import Gate, Rate, query, reply, verified
 from acp_gateway.log import get_logger
 
@@ -24,7 +24,7 @@ _WINDOW_NS = 200_000_000
 _MAX_AGE_NS = 2 * offline_clock.NS
 
 
-class _LocalTimingError(Exception):
+class _LocalTimingError(ValueError):
     """No usable elapsed clock or a stale local observation."""
 
 
@@ -37,23 +37,37 @@ def _tick():
         raise _LocalTimingError from None
 
 
-class _LookupClock:
-    """One timeline for every adapter, TCP attempt and final handoff in a lookup."""
+class _Timeline:
+    """Every observation on one discovery loop counts, including inventory reads."""
 
     def __init__(self):
         self._last = 0
+        self.epoch = 0
 
     def read(self):
-        # A failed read or rollback invalidates this lookup, including any
-        # standby results still in flight. A fresh lookup has its own clock.
-        previous, self._last = self._last, None
-        if previous is None:
-            raise _LocalTimingError
-        now = _tick()
-        if now < previous:
-            raise _LocalTimingError
+        try:
+            now = _tick()
+            if now < self._last:
+                raise _LocalTimingError
+        except _LocalTimingError:
+            self._last = 0
+            self.epoch += 1
+            raise
         self._last = now
         return now
+
+
+class _LookupClock:
+    """A fresh lookup can recover, but never revive a previous observation."""
+
+    def __init__(self, timeline=None):
+        self._timeline = timeline or _Timeline()
+        self.epoch = self._timeline.epoch
+
+    def read(self):
+        if self.epoch != self._timeline.epoch:
+            raise _LocalTimingError
+        return self._timeline.read()
 
     def recent(self, start, limit):
         now = self.read()
@@ -190,7 +204,8 @@ async def _tcp(choice: Candidate, port: int):
 
 class Discovery:
     def __init__(self, interfaces, pairs, incoming, *, grouped=()):
-        self.interfaces = interfaces
+        self.timeline = _Timeline()
+        self.inventory = LinkInventory(lambda: links(interfaces), self.timeline.read)
         self._grouped = frozenset(grouped)
         self.pairs = pairs
         self.incoming = {name: pairs[name] for name in incoming if name in pairs}
@@ -236,13 +251,13 @@ class Discovery:
         if not self._budget.take(monotonic()):
             self.skipped += 1
             raise OSError("LAN discovery busy")
-        local = await asyncio.to_thread(links, self.interfaces)
-        if not local:
+        clock = _LookupClock(self.timeline)
+        local = await self.inventory.current()
+        if not local or clock.epoch != self.timeline.epoch:
             self.skipped += 1
             raise OSError("no confirmed LAN interface")
         # Start every permitted lookup together. Only equal costs need to
         # wait for one another, including a potentially faster second reply.
-        clock = _LookupClock()
         tiers = {}
         selected = None
         try:
@@ -286,7 +301,7 @@ class Discovery:
             raise
 
     async def _current(self, peer, choice, clock):
-        active = await asyncio.to_thread(links, self.interfaces)
+        active = await self.inventory.current()
         self.require(peer)
         try:
             clock.recent(choice.observed_ns, _MAX_AGE_NS)
@@ -325,6 +340,8 @@ class Responder:
         self.discovery = discovery
         self.port = port
         self.gate = Gate(discovery.incoming, port)
+        self._clock = _LookupClock(discovery.timeline)
+        self._checking = None
         self._start = start_server
         self._ready = ready
         self._servers = {}
@@ -337,14 +354,30 @@ class Responder:
         self._confirmed = False
         self._reported = set()
 
+    def _pause(self):
+        self._confirmed = False
+        self.gate.retain(())
+
+    def _admission_tick(self):
+        # The loop timer need not advance during sleep. Check the pending
+        # read here as well, including after any synchronous consent check.
+        try:
+            if self._checking is None:
+                return self._clock.read()
+            return self._clock.recent(self._checking, INVENTORY_NS)
+        except _LocalTimingError:
+            self._pause()
+            raise
+
     @property
     def listening(self):
-        return (
-            self._confirmed
-            and bool(self._members)
-            and self._reader is not None
-            and not self._reader.done()
-        )
+        if not self._confirmed or not self._members or not self._reader or self._reader.done():
+            return False
+        try:
+            self._admission_tick()
+        except _LocalTimingError:
+            return False
+        return True
 
     def admit(self, peer, writer):
         local = writer.get_extra_info("sockname")[0]
@@ -353,10 +386,11 @@ class Responder:
 
     def admit_from(self, peer, remote, local):
         try:
-            if not self._confirmed or not self.gate.allowed(peer, remote, local, _tick):
+            if not self._confirmed or not self.gate.allowed(
+                peer, remote, local, self._admission_tick
+            ):
                 return False
         except _LocalTimingError:
-            self.gate.retain(())
             return False
         for link in self._servers:
             if link.host == local and link.allows(remote):
@@ -384,7 +418,7 @@ class Responder:
             if not self._confirmed:
                 continue
             try:
-                received = _tick()
+                received = self._admission_tick()
                 if not self.gate.advance(received) or not self._ready():
                     continue
                 match = self.gate.receive(data, source, self._members, now)
@@ -395,14 +429,12 @@ class Responder:
                     response = reply(self.discovery.require(peer), data, sock.getsockname())
                     # Start before sendto so a pause in the system call cannot
                     # make an old response look new when the system wakes.
-                    started = _tick()
+                    started = self._admission_tick()
                     if not self.gate.advance(started) or started - received >= _WINDOW_NS:
                         # One slow request cannot invalidate other recent answers.
                         continue
                     if sock.sendto(response, source) == len(response):
                         self.gate.sent(peer, source[0], link, started)
-            except _LocalTimingError:
-                self.gate.retain(())
             except (OSError, ValueError):
                 continue
 
@@ -441,7 +473,20 @@ class Responder:
             self._reported.clear()
 
     async def _refresh(self):
-        active = await asyncio.to_thread(links, self.discovery.interfaces)
+        if self._clock.epoch != self.discovery.timeline.epoch:
+            self._pause()
+            self._clock = _LookupClock(self.discovery.timeline)
+        try:
+            self._checking = self._clock.read()
+            active = await self.discovery.inventory.current()
+            self._clock.recent(self._checking, INVENTORY_NS)
+        except _LocalTimingError:
+            active = None
+        except BaseException:
+            self._pause()
+            raise
+        finally:
+            self._checking = None
         for task, (peer, link) in list(self._streams.items()):
             pair = self.discovery.incoming[peer]
             if active is not None and link not in active:
@@ -515,8 +560,7 @@ class Responder:
     async def close(self):
         if self._changes is not None:
             self._changes.close()  # The watcher may not have run yet.
-        self._confirmed = False
-        self.gate.retain(())
+        self._pause()
         if self._watcher:
             self._watcher.cancel()
             await asyncio.gather(self._watcher, return_exceptions=True)

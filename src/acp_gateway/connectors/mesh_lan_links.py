@@ -2,11 +2,82 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 from collections import Counter
+from contextlib import suppress
 from dataclasses import dataclass
+from functools import partial
 
+from acp_gateway.connectors import offline_clock
 from acp_gateway.connectors.mesh_config import LanInterface, local_network
+
+INVENTORY_NS = 200_000_000
+
+
+class LinkInventory:
+    """One passive OS read at a time, without reusing a previous observation."""
+
+    def __init__(self, read, tick=offline_clock.tick):
+        self._read = read
+        self._tick = tick
+        self._waiting = set()
+        self._worker = None
+        self._started = None
+
+    async def current(self):
+        try:
+            requested = self._tick()
+        except ValueError:
+            return None
+        loop = asyncio.get_running_loop()
+        waiter = loop.create_future()
+        # A previous native call may still be returning. Queue this request
+        # for the next read, with its own deadline and independent cancellation.
+        self._waiting.add(waiter)
+        if self._worker is None:
+            self._worker = loop.call_soon(self._submit)
+        try:
+            async with asyncio.timeout(INVENTORY_NS / offline_clock.NS):
+                sample = await waiter
+            if sample is not None:
+                started, active = sample
+                if requested <= started <= self._tick() < requested + INVENTORY_NS:
+                    return active
+        except (TimeoutError, ValueError):
+            pass
+        finally:
+            self._waiting.discard(waiter)
+        return None
+
+    def _submit(self):
+        # Seal this set before submitting the read. A request that arrives
+        # while it runs must get a later snapshot, even for the same adapter.
+        batch, self._waiting = self._waiting, set()
+        self._worker = None
+        if not any(not waiter.done() for waiter in batch):
+            return
+        try:
+            self._started = self._tick()
+            self._worker = asyncio.get_running_loop().run_in_executor(None, self._read)
+        except (OSError, RuntimeError, ValueError):
+            self._finish(batch, None)
+        else:
+            self._worker.add_done_callback(partial(self._finish, batch))
+
+    def _finish(self, batch, worker):
+        sample = None
+        if worker is not None and not worker.cancelled():
+            # A late OS error may contain a private adapter name. Consume
+            # it even if every caller timed out or was cancelled.
+            with suppress(Exception, asyncio.CancelledError):
+                sample = self._started, worker.result()
+        self._started = self._worker = None
+        for waiter in batch:
+            if not waiter.done():
+                waiter.set_result(sample)
+        if self._waiting:
+            self._submit()
 
 
 @dataclass(frozen=True)

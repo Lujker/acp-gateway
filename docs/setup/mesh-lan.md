@@ -165,8 +165,12 @@ sleep. If elapsed time is unavailable, the connector skips discovery or
 refuses the new connection. An expired reply cannot authorize a connection
 after wake. If the elapsed clock moves backwards, the connector drops
 the current lookup results or the listener’s outstanding admissions.
-A transient interface inventory failure suspends new
-admissions and preserves established streams.
+
+Each interface check for discovery or admission has a 200 ms budget. An
+error or timeout pauses new connections. Existing streams stay open while
+the pair remains authorized. Late results are discarded. Concurrent
+requests for the same inventory can share an OS read only if they all
+arrived before it started.
 
 Background diagnostics do not issue discovery queries. Upgrade the hops
 preceding a dynamic segment to enable explicit checks of that segment.
@@ -197,7 +201,7 @@ With `partial=false` no working listener is confirmed.
 
 | Log field | What to check |
 |---|---|
-| `inventory-unavailable` | The OS could not supply an interface list. Wait for the next check. This does not establish that the address disappeared. |
+| `inventory-unavailable` | The interface list was unavailable or the check took at least 200 ms. Wait for the next check. This does not establish that the address disappeared. |
 | `no-matching-interface` | The list was read. Compare the exact name and subnet with `acpgw mesh interfaces --subnets`. Check for overlapping subnets. |
 | `no-current-pair` | No valid incoming pair. Check consent, expiry and keys. Do not pair again after withdrawal without both owners' agreement. |
 | `tcp-in-use`, `udp-in-use` | The port is busy for that protocol. Check for a second instance. Both TCP and UDP need the same port number. |

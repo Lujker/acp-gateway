@@ -228,14 +228,6 @@ async def test_lookup_rejects_clock_step_between_two_address_checks(lab, monkeyp
     usb = replace(usb, name="usb", cost=2)
     cards = [card, usb] if stage == "drain" else [card]
     issued = asyncio.Event()
-    reads = 0
-
-    def inventory(_):
-        nonlocal reads
-        reads += 1
-        if reads == 2:
-            lab.now = 31_900_000_000
-        return cards
 
     async def lookup(item, *_):
         if item == usb:
@@ -246,7 +238,9 @@ async def test_lookup_rejects_clock_step_between_two_address_checks(lab, monkeyp
                 lab.now = 31_500_000_000
         if stage == "drain":
             await issued.wait()
-        return lan.Candidate(item, SERVER[0], 0.02, lab.now)
+        choice = lan.Candidate(item, SERVER[0], 0.02, lab.now)
+        lab.now = 31_900_000_000
+        return choice
 
     async def dial(choice, port):
         lab.dials.append(choice.host)
@@ -255,7 +249,7 @@ async def test_lookup_rejects_clock_step_between_two_address_checks(lab, monkeyp
         return SimpleNamespace(close=lambda: lab.closed.append(True))
 
     discovery = lan.Discovery((), {"peer": LOCAL}, set())
-    monkeypatch.setattr(lan, "links", inventory)
+    monkeypatch.setattr(lan, "links", lambda _: cards)
     monkeypatch.setattr(lan, "_discover", lookup)
     monkeypatch.setattr(lan, "_tcp", dial)
     with pytest.raises(OSError):
