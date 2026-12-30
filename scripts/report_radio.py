@@ -105,6 +105,15 @@ REASONS = {
 }
 
 
+def reason_text(code, lang):
+    """Use the same explanations for individual records and the multi-file index."""
+    index = 0 if lang == "ru" else 1
+    if code in REASONS:
+        return REASONS[code][index]
+    *parts, reason = code.split(".")
+    return " · ".join([*(LABELS[k][index] for k in parts), REASONS[reason][index]])
+
+
 class Report:
     def __init__(self, study, lang):
         self.data = lab.analyze(study)
@@ -132,10 +141,7 @@ class Report:
         return text.replace(".", ",") if self.ru else text
 
     def reason(self, code):
-        if code in REASONS:
-            return self.t(*REASONS[code])
-        *parts, reason = code.split(".")
-        return " · ".join([*(self.label(k) for k in parts), self.t(*REASONS[reason])])
+        return reason_text(code, self.lang)
 
     def flags(self, codes, *, stop=False):
         if not codes:

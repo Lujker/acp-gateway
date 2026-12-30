@@ -229,6 +229,43 @@ is also saved on exits 3 and 4. Both tools read the same input record.
 
 ![Example report. Five of eight windows have verified replies. The increase of 120 mW on the phone is within the 200 mW limit.](images/radio-report-en.png)
 
+## Compare several records
+
+The [index](../../scripts/matrix_radio.py) covers all 12 combinations of
+three device pairs and four links. Try the first command with synthetic
+data. For the second, substitute your original study files.
+
+```console
+python scripts/matrix_radio.py --example --lang en
+python scripts/matrix_radio.py --lang en "$HOME/open.json" "$HOME/screen-off.json"
+```
+
+- File numbers follow input order. Identical content counts once even if
+  the key order differs. The index lists both numbers. If two independent
+  trials happen to match, keep both originals for manual review.
+- Each record keeps its own windows, reply count and p95 reply time.
+  Blocked modes test for silence. Missing readings stay unknown. Runs
+  after a mandatory stop within a study are excluded from totals.
+- Only files the observer marked `hardware` enter field groups. Pair,
+  link, role, network, schema, meters and the entire plan including
+  limits must match. Emulator, synthetic and JVM loopback records remain
+  separate and never fill gaps in hardware evidence.
+- Look for missing complete records in the foreground, with the screen
+  off, in power saver, after permission denial and after force stop.
+  The index also flags a missing foreground check of the original ID.
+  Doze and process loss remain separate cases.
+
+Use one physical pair and one set of software versions per comparison.
+Check these in your own log. Records without identifiers cannot establish
+that devices match. The index keeps measurements separate. It neither
+selects a route nor grants permission to transfer data.
+
+Use `--json` for all reasons, both roles and file numbers without paths.
+Supply up to 192 files of at most 1 MiB each. Exit codes apply only to the
+supplied records. `0` means all records are complete, `2` invalid input,
+`3` at least one stop and `4` incomplete data or no files. A stop takes
+priority.
+
 ## Prepare a record
 
 Start with `--template`. Use `--example` for the layout of a run.

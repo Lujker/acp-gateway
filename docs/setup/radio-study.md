@@ -365,6 +365,9 @@ substitute these PC bounds for the phone or observation duration.
 The example separates eight observed windows into seven contacts, six
 connections and five verified replies. These are synthetic data.
 
+[Compare records](radio-records.md#compare-several-records) to find missing
+modes and checks for each pair.
+
 ### Interpret the result
 
 | Observation | Conclusion |
