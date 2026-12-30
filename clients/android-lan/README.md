@@ -130,6 +130,54 @@ after replacement and deletion. This check passed on an isolated Android 12
 AOSP test device (API 31 emulator). It does not simulate power loss or a
 TLS handshake over Wi-Fi.
 
+## Check the saved screen across process loss
+
+The opt-in `screenCheck` target has a different application ID, no network
+permissions, one non-exported activity and no launcher. It uses the app's
+actual `MainActivity`, Android Keystore and local journal. The test models a
+previous pairing and writes only the disposable example generated below.
+Use an empty, authorized emulator and keep the normal app, key check and
+screen check separate. Select only one check per Gradle invocation.
+
+On Windows or Linux, `screen_sample.py` prepares a fresh report on a
+temporary PC profile, reads the test file and compares the PC's journal
+with that result. The sample contains a new task ID and two fixed-size
+read-only v1 observations. It contains no grants or pairing material.
+Use only these generated samples, never a real report or credentials.
+
+```console
+gradle -PscreenCheck=true :assembleScreenCheck :assembleScreenCheckAndroidTest :lintScreenCheck
+python check_key_apks.py --screen build/outputs/apk/screenCheck/ACP-LAN-screenCheck.apk build/outputs/apk/androidTest/screenCheck/ACP-LAN-screenCheck-androidTest.apk
+python screen_sample.py PATH_TO_NEW_SAMPLE
+```
+
+Set `PATH_TO_NEW_SAMPLE` to a new file outside the checkout. The generator
+refuses to overwrite it. Replace `SERIAL` with the disposable emulator's
+serial and `SAMPLE_HEX`
+with the same 312 lower-case hexadecimal characters from the new file in
+both [instrumentation calls](https://developer.android.com/studio/test/command-line).
+Check for the exact pass message and `INSTRUMENTATION_CODE: -1` each time.
+
+```console
+adb -s SERIAL install -t --no-streaming build/outputs/apk/screenCheck/ACP-LAN-screenCheck.apk
+adb -s SERIAL install -t --no-streaming build/outputs/apk/androidTest/screenCheck/ACP-LAN-screenCheck-androidTest.apk
+adb -s SERIAL shell am instrument -w -r -e step seed -e sample SAMPLE_HEX io.github.lujker.acpgw.lan.screencheck.test/io.github.lujker.acpgw.lan.ScreenCheck
+adb -s SERIAL shell am instrument -w -r -e step reopen -e sample SAMPLE_HEX io.github.lujker.acpgw.lan.screencheck.test/io.github.lujker.acpgw.lan.ScreenCheck
+```
+
+1. Expect `ACP_SCREENCHECK PASS seed`. The app shows a prepared task with
+   no counters. The test saves the result under the same ID before exit.
+2. Within an hour, expect `ACP_SCREENCHECK PASS reopen`. A new process
+   reads the encrypted result. The app must show the same ID, counts
+   47/1/2, a saved copy at least two minutes old and no available actions.
+   The probe sets back the observation timestamp, leaving the device clock
+   unchanged. It removes its matching test profile after success.
+
+Stop on a failure or a missing marker. The seed step refuses a nonempty profile. If
+testing two PCs, complete both calls for the first sample before starting
+the other. This is a storage and screen check. It uses no Wi-Fi radio,
+multicast or live PC connection. Test those separately below.
+
 ## Device acceptance checklist
 
 Use a clean test profile and your locally built debug APK on a dedicated

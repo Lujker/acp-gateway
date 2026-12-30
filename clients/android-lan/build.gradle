@@ -2,8 +2,10 @@ plugins {
     id 'com.android.application' version '9.3.1'
 }
 
-// The disposable key check is a separate application and is never built by default.
+// Each probe uses its own test-only target. Neither is built by default.
 def checkKeys = providers.gradleProperty('keyCheck').orNull == 'true'
+def checkScreen = providers.gradleProperty('screenCheck').orNull == 'true'
+if (checkKeys && checkScreen) throw new GradleException('Select one isolated probe at a time')
 
 android {
     namespace = 'io.github.lujker.acpgw.lan'
@@ -17,10 +19,14 @@ android {
         versionName = '0.1-dev'
         if (checkKeys) {
             testInstrumentationRunner = 'io.github.lujker.acpgw.lan.KeyCheck'
+        } else if (checkScreen) {
+            testInstrumentationRunner = 'io.github.lujker.acpgw.lan.ScreenCheck'
         }
     }
     if (checkKeys) {
         testBuildType = 'keyCheck'
+    } else if (checkScreen) {
+        testBuildType = 'screenCheck'
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -31,6 +37,11 @@ android {
             keyCheck {
                 initWith debug
                 applicationIdSuffix = '.keycheck'
+            }
+        } else if (checkScreen) {
+            screenCheck {
+                initWith debug
+                applicationIdSuffix = '.screencheck'
             }
         }
         release {

@@ -95,7 +95,12 @@ def inspect(apk, debug):
         require(dex, "No bytecode")
         for name in dex:
             classes = archive.read(name)
-            for marker in (b"ACP_KEYCHECK", b"Lorg/robolectric/", b"simulation.p12"):
+            for marker in (
+                b"ACP_KEYCHECK",
+                b"ACP_SCREENCHECK",
+                b"Lorg/robolectric/",
+                b"simulation.p12",
+            ):
                 require(marker not in classes, "Test code in the application")
             if not debug:
                 # Also detect accidental packaging without shrinking.
