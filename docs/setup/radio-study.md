@@ -82,6 +82,38 @@ names alone cannot establish that two devices can exchange application data.
   apply at the driver level. Check the application interface and actual
   Android interoperability separately.
 
+### What the computer reports
+
+From the checkout use either the plain summary or JSON. Use Python 3.12.
+Reading roles requires Windows PowerShell 5.1 or `busctl` and BlueZ on
+Linux. The [script](../../scripts/inspect_radio.py) leaves the profile and radio state alone and performs no discovery.
+
+```console
+python scripts/inspect_radio.py
+python scripts/inspect_radio.py --json
+```
+
+| Observation | Interpretation |
+| --- | --- |
+| `central=yes`, `peripheral=no` | This end can initiate a BLE link. Check advertising at the other end. |
+| `central=yes`, `peripheral=yes` | Two separate roles. Check concurrency and GATT separately. |
+| `unknown` or `null` | Missing evidence. Check access, service and property availability. |
+| Empty Bluetooth list | No adapter from this source right now. On Windows only the default adapter is considered. |
+| Wi-Fi count of zero | No confirmed Wi-Fi from this source. Consider unclassified interfaces, visibility inside a guest and whether Ethernet would work. |
+
+The local [Windows PowerShell helper](../../scripts/radio_windows.ps1)
+counts physical WLAN interfaces from [MSFT_NetAdapter](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/legacy/hh968170%28v%3Dvs.85%29)
+and reads the roles through WinRT. Leave values unknown if the system
+blocks the script. On Linux, visible PHY and HCI entries come from sysfs.
+For up to eight controllers, [busctl](https://www.freedesktop.org/software/systemd/man/latest/busctl.html) asks a running BlueZ
+for individual properties only, with service activation and interactive
+authorization disabled. The shared wait budget for property calls is six
+seconds. Available and active advertising instances are separate readings.
+If `truncated` is `true`, only some controllers were included.
+
+Keep device details private unless sharing is approved. The report
+excludes addresses, names and the ACP configuration.
+
 ### Power and interruption
 
 Distinguish screen off, battery saver, [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby), process death
