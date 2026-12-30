@@ -60,7 +60,7 @@ def verify_manifest(root, debug):
     )
 
 
-def inspect(apk, debug):
+def manifest(apk):
     analyzer = shutil.which("apkanalyzer")
     if not analyzer and "ANDROID_HOME" in os.environ:
         binary = "apkanalyzer.bat" if os.name == "nt" else "apkanalyzer"
@@ -76,8 +76,11 @@ def inspect(apk, debug):
     # Some Windows SDK launchers print a JDK diagnostic with exit status zero.
     require(xml.lstrip().startswith("<"), "apkanalyzer returned no XML. Check the SDK and JDK.")
     require(len(xml) <= 64 * 1024 and "<!" not in xml and "\0" not in xml, "Unexpected XML")
-    root = ElementTree.fromstring(xml)  # noqa: S314 - bounded SDK output with no DTD or entities
-    verify_manifest(root, debug)
+    return ElementTree.fromstring(xml)  # noqa: S314 - bounded SDK output with no DTD or entities
+
+
+def inspect(apk, debug):
+    verify_manifest(manifest(apk), debug)
     with ZipFile(apk) as archive:
         files = archive.namelist()
         require(len(files) == len(set(files)), "Duplicated APK entry")
@@ -90,11 +93,14 @@ def inspect(apk, debug):
             )
         dex = [name for name in files if name.endswith(".dex")]
         require(dex, "No bytecode")
-        if not debug:
-            # In addition to R8 -checkdiscard, detect accidental packaging without shrinking.
-            for name in dex:
+        for name in dex:
+            classes = archive.read(name)
+            for marker in (b"ACP_KEYCHECK", b"Lorg/robolectric/", b"simulation.p12"):
+                require(marker not in classes, "Test code in the application")
+            if not debug:
+                # Also detect accidental packaging without shrinking.
                 require(
-                    b"Lorg/bouncycastle/est/" not in archive.read(name),
+                    b"Lorg/bouncycastle/est/" not in classes,
                     "Unused EST classes in release",
                 )
     print(

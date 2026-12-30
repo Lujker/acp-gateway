@@ -2,6 +2,9 @@ plugins {
     id 'com.android.application' version '9.3.1'
 }
 
+// The disposable key check is a separate application and is never built by default.
+def checkKeys = providers.gradleProperty('keyCheck').orNull == 'true'
+
 android {
     namespace = 'io.github.lujker.acpgw.lan'
     compileSdk = 37
@@ -12,12 +15,24 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = '0.1-dev'
+        if (checkKeys) {
+            testInstrumentationRunner = 'io.github.lujker.acpgw.lan.KeyCheck'
+        }
+    }
+    if (checkKeys) {
+        testBuildType = 'keyCheck'
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
     buildTypes {
+        if (checkKeys) {
+            keyCheck {
+                initWith debug
+                applicationIdSuffix = '.keycheck'
+            }
+        }
         release {
             minifyEnabled = true
             shrinkResources = true
