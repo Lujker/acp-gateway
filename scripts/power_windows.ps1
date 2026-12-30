@@ -5,28 +5,18 @@ $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'
 $result = [ordered]@{ first = $null; last = $null; ms = $null }
 
-function Read-AcpStudyBattery {
-    $battery = $BatteryType::AggregateBattery.GetReport()
-    $level = $battery.RemainingCapacityInMilliwattHours
-    return [ordered]@{
-        state = $battery.Status.ToString()
-        external = $ManagerType::PowerSupplyStatus.ToString()
-        saver = $ManagerType::EnergySaverStatus.ToString()
-        remaining = $level
-    }
-}
+. "$PSScriptRoot/radio_counters.ps1"
 
 try {
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     $BatteryType = [Windows.Devices.Power.Battery, Windows.Devices.Power, ContentType=WindowsRuntime]
     $ManagerType = [Windows.System.Power.PowerManager, Windows.System.Power, ContentType=WindowsRuntime]
+    if ($Seconds -gt 0) { Start-Sleep -Milliseconds 0 }
     $first = Read-AcpStudyBattery
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $result.first = $first
     if ([System.Diagnostics.Stopwatch]::IsHighResolution -and
-        $Seconds -gt 0 -and $first.state -eq 'Discharging' -and
-        $first.external -eq 'NotPresent' -and $first.remaining -gt 0 -and
-        $first.saver -in 'Disabled','Off','On') {
+        $Seconds -gt 0 -and (Test-AcpStudyDischarge $first)) {
         Start-Sleep -Seconds $Seconds
         $result.last = Read-AcpStudyBattery
         $watch.Stop()

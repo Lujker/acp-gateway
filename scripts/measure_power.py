@@ -169,13 +169,27 @@ def _linux(seconds, confirm):
     return first, last, elapsed // 1_000_000
 
 
-def measure(seconds=0, confirm=False):
+def _validate(seconds, confirm):
     if SYSTEM not in SOURCES:
         raise ValueError("Unsupported operating system")
     if type(confirm) is not bool or (confirm and SYSTEM != "linux"):
         raise ValueError("Invalid confirmation")
     if type(seconds) is not int or not 0 <= seconds <= 3600:
         raise ValueError("Invalid duration")
+
+
+def measure(seconds=0, confirm=False):
+    _validate(seconds, confirm)
+    try:
+        readings = _linux(seconds, confirm) if SYSTEM == "linux" else _windows(seconds)
+    except Incomplete as failure:
+        return _record(seconds, reason=str(failure))
+    except (OSError, AttributeError, ValueError, OverflowError):
+        return _record(seconds, reason="reading-unavailable")
+    return _record(seconds, *readings)
+
+
+def _record(seconds, first=None, last=None, elapsed=None, *, reason=None):
     source, unit = SOURCES[SYSTEM]
     result = {
         "schema": 1,
@@ -186,19 +200,10 @@ def measure(seconds=0, confirm=False):
         "first": None,
         "last": None,
         "ms": None,
-        "reason": None,
+        "reason": reason,
         "pair": None,
     }
-    try:
-        if SYSTEM == "linux":
-            first, last, elapsed = _linux(seconds, confirm)
-        else:
-            first, last, elapsed = _windows(seconds)
-    except Incomplete as failure:
-        result["reason"] = str(failure)
-        return result
-    except (OSError, AttributeError, ValueError, OverflowError):
-        result["reason"] = "reading-unavailable"
+    if reason:
         return result
     result.update(first=first, reason=_problem(first))
     if result["reason"] or not seconds:

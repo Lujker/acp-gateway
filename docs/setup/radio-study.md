@@ -293,6 +293,48 @@ The meter observes two points in time. It can miss a network switch or
 a reset between observations. Mark changed conditions in the record if
 the network changed, the device slept or the intervals may differ.
 
+### Measure both PC metrics over one interval
+
+When you need both PC energy and whole-interface traffic, use the
+[combined meter](../../scripts/measure_pc.py) in place of consecutive
+measurements. Supply the interface index, duration in seconds and the
+preselected `plan.slack_ms` in milliseconds. Measure idle and trial
+separately. The same battery and counter confirmation rules apply.
+
+```console
+python scripts/measure_pc.py --index 7 --seconds 300 --slack-ms 500 --json
+```
+
+The command reads battery then traffic, waits once and reads both in
+the same order. It uses one PC clock. On Windows this is
+[Stopwatch.Elapsed](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.stopwatch.elapsed?view=netframework-4.8.1)
+in [100 ns ticks](https://learn.microsoft.com/en-us/dotnet/api/system.timespan.ticks?view=netframework-4.8.1).
+The `bounds` describe the reading times. They make no assumption about
+when each sensor updated its value.
+
+- `start_span_ms` and `end_span_ms` give the time taken to read both
+  meters at each endpoint, rounded up.
+- `inner_ms` runs from the end of the first pair of reads to the start
+  of the second, rounded down. This example requires at least 300,000 ms.
+- `outer_ms` covers the entire interval including all reads, rounded up.
+  This example allows up to and including 300,500 ms.
+
+On exit code 4 keep the readings separate. Check `reason`, `power.reason`
+and `traffic.reason`. For example, valid traffic remains visible if the
+battery becomes unavailable. A `loopback` test cannot measure radio traffic.
+On exit code 0 copy the fields for this phase into a
+[version 2 record](radio-records.md).
+
+| Result | Record field |
+|---|---|
+| `power.meter`, `traffic.meter` | `meters.peer`, `meters.traffic` |
+| `power.pair`, `power.ms` | `peer`, `meter_ms.peer` |
+| `traffic.bytes`, `traffic.ms` | `bytes`, `meter_ms.traffic` |
+
+Each meter duration runs between the ends of its two reads. Check the
+conditions, observation boundaries and phone clock separately. Do not
+substitute these PC bounds for the phone or observation duration.
+
 ## Run the comparison
 
 1. Use two dedicated devices with an approved test profile. Record the

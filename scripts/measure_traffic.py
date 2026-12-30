@@ -137,13 +137,27 @@ def _difference(result, data):
     return None
 
 
-def measure(index, seconds, confirmed=False):
+def _validate(index, seconds, confirmed):
     if SYSTEM not in SOURCES:
         raise ValueError("Interface counters support Windows and Linux")
     if type(index) is not int or not 1 <= index < 1 << 31:
         raise ValueError("Choose a positive interface index")
     if type(seconds) is not int or not 1 <= seconds <= 3600 or type(confirmed) is not bool:
         raise ValueError("Choose a duration from 1 to 3600 seconds")
+
+
+def measure(index, seconds, confirmed=False):
+    _validate(index, seconds, confirmed)
+    try:
+        data = (_linux if SYSTEM == "linux" else _windows)(index, seconds)
+    except Incomplete as failure:
+        return _record(seconds, confirmed, reason=str(failure))
+    except (OSError, ValueError, AttributeError, OverflowError):
+        return _record(seconds, confirmed, reason="reading-unavailable")
+    return _record(seconds, confirmed, data)
+
+
+def _record(seconds, confirmed, data=None, *, reason=None):
     result = {
         "schema": 1,
         "evidence": "local-interface",
@@ -156,15 +170,10 @@ def measure(index, seconds, confirmed=False):
         "rx": None,
         "tx": None,
         "bytes": None,
-        "reason": None,
+        "reason": reason,
     }
-    try:
-        data = (_linux if SYSTEM == "linux" else _windows)(index, seconds)
-        result["reason"] = _difference(result, data)
-    except Incomplete as failure:
-        result["reason"] = str(failure)
-    except (OSError, ValueError, AttributeError, OverflowError):
-        result["reason"] = "reading-unavailable"
+    if not reason:
+        result["reason"] = _difference(result, data or {})
     return result
 
 
