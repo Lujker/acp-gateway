@@ -42,12 +42,15 @@ final class PairOffer implements Closeable {
         return peer.clone();
     }
 
+    synchronized boolean matches(String code) {
+        return contents != null
+                && code != null
+                && code.matches("[a-fA-F0-9]{8}")
+                && suffix.equalsIgnoreCase(code);
+    }
+
     synchronized SecretKey confirm(ClientIdentity self, String code) throws IOException {
-        if (contents == null
-                || code == null
-                || !code.matches("[a-fA-F0-9]{8}")
-                || !suffix.equalsIgnoreCase(code))
-            throw new IOException("Confirm the PC fingerprint");
+        if (!matches(code)) throw new IOException("Confirm the PC fingerprint");
         try {
             return LanPair.importKey(contents, self.pin(), peer);
         } finally {

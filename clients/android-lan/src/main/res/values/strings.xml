@@ -103,7 +103,7 @@
     <string name="run_body">Read the local test report once and store its three counters on this PC.</string>
     <string name="cancel_body">Cancel this task on the PC. You cannot undo cancellation.</string>
     <string name="erase_title">Delete phone profile?</string>
-    <string name="erase_ok">Delete profile</string>
+    <string name="erase_ok">Delete</string>
     <string name="export_done">Public certificate saved. Compare the entire fingerprint on the PC.</string>
     <string name="pair_done">Pair saved. Delete your temporary .key copy from the transfer folder.</string>
     <string name="network_done">Network saved. Read the report again.</string>
@@ -125,4 +125,7 @@
     <string name="pair_lost">For security, choose the key again after leaving this screen.</string>
     <string name="error_storage">Could not update the phone keys. Reopen this profile.</string>
     <string name="back_report">Return to report</string>
+    <string name="confirm_run">Read</string>
+    <string name="confirm_ask">Request</string>
+    <string name="confirm_cancel">Cancel task</string>
 </resources>

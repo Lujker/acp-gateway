@@ -103,7 +103,7 @@
     <string name="run_body">Один раз прочитать локальный отчёт о тестах и сохранить три счётчика на этом ПК.</string>
     <string name="cancel_body">Отменить это задание на ПК. Вернуть отменённое задание нельзя.</string>
     <string name="erase_title">Удалить профиль телефона?</string>
-    <string name="erase_ok">Удалить профиль</string>
+    <string name="erase_ok">Удалить</string>
     <string name="export_done">Открытый сертификат сохранён. Сверьте весь отпечаток на ПК.</string>
     <string name="pair_done">Пара сохранена. Удалите временную копию .key из каталога переноса.</string>
     <string name="network_done">Сеть сохранена. Прочитайте отчёт заново.</string>
@@ -125,4 +125,7 @@
     <string name="pair_lost">После ухода с экрана ключ нужно выбрать заново.</string>
     <string name="error_storage">Не удалось изменить ключи телефона. Откройте профиль заново.</string>
     <string name="back_report">Вернуться к отчёту</string>
+    <string name="confirm_run">Прочитать</string>
+    <string name="confirm_ask">Запросить</string>
+    <string name="confirm_cancel">Отменить</string>
 </resources>
