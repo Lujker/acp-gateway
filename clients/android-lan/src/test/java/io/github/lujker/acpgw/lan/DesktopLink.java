@@ -15,6 +15,7 @@ public final class DesktopLink {
 
     static final class Loopback implements LocalExchange.Route {
         final InetAddress local, remote;
+        private Socket connecting;
 
         Loopback(int localLast, int remoteLast) throws IOException {
             local = InetAddress.getByAddress(new byte[] {127, 0, 0, (byte) localLast});
@@ -24,6 +25,10 @@ public final class DesktopLink {
         @Override
         public void check() throws IOException {
             if (!local.isLoopbackAddress() || !remote.isLoopbackAddress()) throw new IOException();
+            if (connecting != null && connecting.isConnected() && !connecting.isClosed()) {
+                if (!connecting.getTcpNoDelay()) throw new AssertionError("Buffered report socket");
+                connecting = null;
+            }
         }
 
         @Override
@@ -44,6 +49,7 @@ public final class DesktopLink {
         @Override
         public void bind(Socket s) throws IOException {
             s.bind(new InetSocketAddress(local, 0));
+            connecting = s;
         }
     }
 

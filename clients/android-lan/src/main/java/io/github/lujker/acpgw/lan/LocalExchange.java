@@ -11,6 +11,7 @@ import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
 import java.net.Proxy;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
@@ -145,6 +146,7 @@ final class LocalExchange implements ReportChannel {
                 check();
                 if (!socket.isBound() || !route.permits(peer)) throw unavailable();
                 socket.connect(new InetSocketAddress(peer, port), Math.min(600, left(TOTAL_MS)));
+                preferImmediateWrites(socket);
                 check();
                 try (SSLSocket secure =
                         (SSLSocket) tls.createSocket(socket, peer.getHostAddress(), port, true)) {
@@ -154,6 +156,15 @@ final class LocalExchange implements ReportChannel {
         } finally {
             deadline.shutdownNow();
             close();
+        }
+    }
+
+    static void preferImmediateWrites(Socket socket) {
+        try {
+            // Small TLS records can otherwise wait for an ACK from the PC.
+            socket.setTcpNoDelay(true);
+        } catch (SocketException ignored) {
+            // Optional latency hint. Continue with the same bound socket and deadline.
         }
     }
 

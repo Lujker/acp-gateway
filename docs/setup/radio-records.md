@@ -75,7 +75,13 @@ TLS and TCP overhead, TCP retransmission and the JVM process pipe.
 | JVM and PC in Linux (WSL) | 10/12 | 8/12 | 6/12 | 113 / 321 ms | 1281 |
 | JVM and PC in Windows | 10/12 | 8/12 | 6/12 | 499 / 752 ms | 1281 |
 
-Each row shows one sample with request processing profiled.
+The table shows one profiled run per OS before tuning. In the same
+scenario after the changes the p50 / p95 were **37 / 241 ms in WSL** and
+**188 / 391 ms in Windows**. Counts and byte totals stayed the same.
+Windows gained most from reusing a verifier process for three independent
+file access checks during one read. In WSL, sending short TCP writes
+promptly helped at both ends. The Windows comparison of socket settings
+showed no consistent gain.
 Injected failures set the reply fraction. Percentiles use only the six
 successful replies. Host load affects these timings. The notebook keeps
 the `jvm-loopback` label when reopening these records. Energy is unknown,

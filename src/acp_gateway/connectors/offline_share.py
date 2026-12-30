@@ -6,7 +6,7 @@ import asyncio
 import secrets
 import socket
 from concurrent.futures import Future
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from functools import partial
 from time import monotonic
 
@@ -116,6 +116,10 @@ async def _streams(conn, context):
     protocol = asyncio.StreamReaderProtocol(reader)
     loop = asyncio.get_running_loop()
     try:
+        # A manually accepted TCP socket can have proto=0. Send the short
+        # report and TLS shutdown promptly even on loops that leave Nagle on.
+        with suppress(OSError):
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         transport, _ = await loop.connect_accepted_socket(
             lambda: protocol, conn, ssl=context, ssl_handshake_timeout=2, ssl_shutdown_timeout=1
         )

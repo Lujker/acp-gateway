@@ -11,6 +11,24 @@ import javax.crypto.spec.SecretKeySpec;
 
 public final class LinkTest {
     @Test
+    public void missingLatencyHintLeavesTheOriginalSocketAlone() throws IOException {
+        boolean[] tried = {false};
+        try (Socket socket =
+                new Socket(Proxy.NO_PROXY) {
+                    @Override
+                    public void setTcpNoDelay(boolean flag) throws SocketException {
+                        tried[0] = flag;
+                        throw new SocketException("optional setting unsupported");
+                    }
+                }) {
+            LocalExchange.preferImmediateWrites(socket);
+            assertTrue(tried[0]);
+            assertFalse(socket.isClosed());
+            assertFalse(socket.isConnected());
+        }
+    }
+
+    @Test
     public void absoluteDeadlineClosesTheSocketEvenWithABlockedWorker() throws Exception {
         ClientIdentity local = PairTest.device("phone");
         java.util.concurrent.atomic.AtomicLong elapsed =

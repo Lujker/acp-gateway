@@ -686,3 +686,43 @@ async def test_two_cli_owners_request_a_report_without_holding_the_channel(
             await asyncio.to_thread(offline.execute, pcs.mini, "disable")
             assert await asyncio.wait_for(server, 10) == 0
         assert all(sock.fileno() < 0 for sock in island.servers)
+
+
+@pytest.mark.parametrize("unsupported", [False, True])
+async def test_short_report_frames_and_optional_socket_hint(
+    pcs, island, job, monkeypatch, unsupported
+):
+    from acp_gateway.connectors import offline_share
+
+    seen = []
+    hints = []
+    configure = socket.socket.setsockopt
+    streams = offline_share._streams
+
+    async def observe(conn, context):
+        reader, writer = await streams(conn, context)
+        sock = writer.get_extra_info("socket")
+        seen.append(sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+        return reader, writer
+
+    async with task_port() as port:
+
+        def option(sock, level, opt, value, *args):
+            if (level, opt) == (socket.IPPROTO_TCP, socket.TCP_NODELAY) and sock.getsockname()[
+                1
+            ] == port:
+                hints.append(value)
+                if unsupported:
+                    raise OSError("no optional hint")
+            return configure(sock, level, opt, value, *args)
+
+        monkeypatch.setattr(offline_share, "_streams", observe)
+        monkeypatch.setattr(socket.socket, "setsockopt", option)
+        grant = offer(pcs, job)
+        async with offline_share.share(grant, pcs.local, port):
+            result = await remote(pcs, port, "show", job)
+    assert result["task_id"] == job and result["state"] == "prepared"
+    assert hints == [1]
+    assert len(seen) == 1
+    if not unsupported:
+        assert seen == [1]
