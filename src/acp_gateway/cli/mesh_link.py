@@ -104,6 +104,7 @@ def _public(doc):
 
 
 def _execute(cfg, args):
+    from acp_gateway.cli.mesh import local_checks
     from acp_gateway.cli.mesh_group_files import output, read
     from acp_gateway.connectors import mesh_link as docs
     from acp_gateway.connectors import mesh_link_exchange as exchange
@@ -114,7 +115,8 @@ def _execute(cfg, args):
             exchange.apply(cfg, args.name, final)
             return {**_public(final), "state": "ready"}
         case "status":
-            return exchange.status(cfg, args.name, args.peer)
+            with local_checks():
+                return exchange.status(cfg, args.name, args.peer)
         case "revoke":
             exchange.revoke(cfg, args.name, args.peer)
             return {"state": "revoked"}

@@ -314,3 +314,72 @@ def test_same_session_rechecks_current_acl_on_every_step(tmp_path, security, cha
     finally:
         set_dacl(target, sec, private)
     windows_acl.check_private_paths([target])
+
+
+@WINDOWS
+@pytest.mark.parametrize("after", [1, 3, 7, 11, 15, 16])
+def test_same_mesh_path_never_reuses_an_earlier_decision(tmp_path, security, after):
+    sec, sid = security
+    target = tmp_path / "temporary.json"
+    target.write_text("{}")
+    private = f"D:P(A;;FA;;;{sid})"
+    set_dacl(target, sec, private)
+    try:
+        with (
+            pytest.raises(ValueError, match="private Windows ACLs"),
+            windows_acl.mesh_read_checks(),
+        ):
+            for n in range(after + 1):
+                if n == after:
+                    set_dacl(target, sec, private + "(A;;FR;;;WD)")
+                windows_acl.check_private_paths([target], purpose="Mesh")
+                assert n < after
+        assert n == after
+    finally:
+        set_dacl(target, sec, private)
+    windows_acl.check_private_paths([target], purpose="Mesh")
+
+
+@WINDOWS
+def test_bad_mesh_certificate_permissions_do_not_retire_sibling_links(
+    tmp_path, security, monkeypatch
+):
+    from acp_gateway.connectors import mesh_link_exchange as links
+    from acp_gateway.storage import Store
+    from unit.test_mesh_group_loading import _approved, _start
+
+    issuer = tmp_path / "issuer"
+    issuer.mkdir(mode=0o700)
+    with closing(Store.open_in(issuer)) as registry:
+        desk, cert, peers = _approved(tmp_path, registry)
+        healthy = _start(desk, cert, peers)
+        a, b, c = peers
+        keys = {p: healthy.discovery.require(p).secret for p in (a, c)}
+        sec, sid = security
+        target = cert._peer_path(b)
+        original = cert.contexts
+        private = f"D:P(A;;FA;;;{sid})"
+
+        def changed(*args, **kw):
+            contexts = original(*args, **kw)
+            # Change only this temporary public certificate between the TLS
+            # context load and the grouped re-check of the pins.
+            set_dacl(target, sec, private + "(A;;FR;;;WD)")
+            return contexts
+
+        try:
+            with monkeypatch.context() as change:
+                change.setattr(cert, "contexts", changed)
+                with pytest.raises(ValueError, match="interrupted"), windows_acl.mesh_read_checks():
+                    partial = _start(desk, cert, peers)
+        finally:
+            set_dacl(target, sec, private)
+        assert [links.status(desk, "home", p)["state"] for p in peers] == [
+            "ready",
+            "revoked",
+            "ready",
+        ]
+        assert set(partial.discovery.pairs) == {a, c}
+        restored = _start(desk, cert, peers)
+        assert set(restored.discovery.pairs) == {a, c}
+        assert all(restored.discovery.require(p).secret == keys[p] for p in (a, c))

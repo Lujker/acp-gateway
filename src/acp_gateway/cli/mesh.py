@@ -1,5 +1,7 @@
 """Manage trusted neighbors offline. Only --probe opens network connections."""
 
+import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 from acp_gateway.cli.console import print_line
@@ -45,6 +47,15 @@ def add_commands(commands):
     )
 
 
+def local_checks():
+    """Only synchronous local diagnostics can share a Windows verifier."""
+    if sys.platform == "win32":
+        from acp_gateway.windows_acl import mesh_read_checks
+
+        return mesh_read_checks()
+    return nullcontext()
+
+
 def run(cfg, args):
     if args.mesh_action == "link":
         from acp_gateway.cli.mesh_link import run as run_link
@@ -83,13 +94,32 @@ def run(cfg, args):
         peer = store.trust(args.computer_id, args.certificate, args.fingerprint)
         print_line(f"Trusted neighbor {peer.computer} · SHA-256 {peer.fingerprint}")
         return 0
-    current = store.initialize(args.computer_id) if args.mesh_action == "init" else store.current()
+    if args.mesh_action != "check":
+        current = (
+            store.initialize(args.computer_id) if args.mesh_action == "init" else store.current()
+        )
+        _show_identity(store, current)
+        return 0
+
+    with local_checks() if args.probe is None else nullcontext():
+        mesh, launch = _inspect(cfg, args, store)
+    if args.probe is not None:
+        from acp_gateway.cli.network_check import check_route
+
+        return check_route(mesh, args.probe, launch.tls_fingerprint)
+    print_line("Local settings OK. Network reachability was not tested.")
+    return 0
+
+
+def _show_identity(store, current):
     print_line(f"{current.computer} · SHA-256 {current.fingerprint}")
     print_line(f"Public certificate {store.public_path}")
     print_line(f"Valid until {current.expires.isoformat()}")
-    if args.mesh_action != "check":
-        return 0
 
+
+def _inspect(cfg, args, store):
+    current = store.current()
+    _show_identity(store, current)
     from acp_gateway.connectors.mesh import MeshNetwork
 
     config = cfg.settings.connector.mesh
@@ -153,9 +183,4 @@ def run(cfg, args):
     for peer in sorted(inbound | outbound):
         public = store.peer(peer)
         print_line(f"Peer {peer} · SHA-256 {public.fingerprint} · {public.expires.date()}")
-    if args.probe is not None:
-        from acp_gateway.cli.network_check import check_route
-
-        return check_route(mesh, args.probe, launch.tls_fingerprint)
-    print_line("Local settings OK. Network reachability was not tested.")
-    return 0
+    return mesh, launch

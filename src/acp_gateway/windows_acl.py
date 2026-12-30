@@ -139,13 +139,20 @@ def _verifier_main():
 # taking the lease and reloading local policy. Only share interpreter startup.
 # Each decision still reads the current token, attributes, owner and DACL.
 _READ_STEPS = ("Offline tasks", "Offline tasks", "Computer credential")
+# A single local mesh report may inspect several credentials and pins.
+# Stop sharing startup after this many native calls. Additional checks
+# use the ordinary one-shot path, as do all other purposes.
+_MESH_READ_LIMIT = 16
+_MESH_PURPOSES = frozenset({"Mesh", "Offline tasks", "Computer credential"})
 _READ_FRAME_LIMIT = 4 * 1024 * 1024
 _scope = threading.local()
 
 
-def _offline_read_main():
+def _offline_read_main(*, mesh=False):
+    # SHOW always has three requests. A mesh report ends with a separate
+    # close frame and an EOF, since its number of neighbors varies.
     try:
-        for _ in _READ_STEPS:
+        for index in range(_MESH_READ_LIMIT + 1 if mesh else len(_READ_STEPS)):
             frame = sys.stdin.buffer.readline(_READ_FRAME_LIMIT + 1)
             if len(frame) > _READ_FRAME_LIMIT or not frame.endswith(b"\n"):
                 return 1
@@ -156,6 +163,15 @@ def _offline_read_main():
                 or bytes.fromhex(ticket).hex() != ticket
             ):
                 return 1
+            if mesh:
+                if payload is None:
+                    if not index or sys.stdin.buffer.read(1):
+                        return 1
+                    sys.stdout.buffer.write(b"closed " + ticket.encode("ascii") + b"\n")
+                    sys.stdout.buffer.flush()
+                    return 0
+                if index == _MESH_READ_LIMIT:
+                    return 1
             _verify_paths(payload)
             # Echo only the parent's fresh correlation tag. No paths or native errors.
             sys.stdout.buffer.write(b"private " + ticket.encode("ascii") + b"\n")
@@ -166,7 +182,8 @@ def _offline_read_main():
 
 
 class _ReadVerifier:
-    def __init__(self, timeout):
+    def __init__(self, timeout, *, mesh=False):
+        self.mesh = mesh
         self.end = time.perf_counter() + min(timeout, _VERIFY_TIMEOUT)
         self.step = 0
         self.child = None
@@ -174,25 +191,36 @@ class _ReadVerifier:
 
     def accepts(self, purpose):
         if self.step is None:
+            # The pin loader isolates a rejected batch by checking each
+            # certificate separately. Keep the report failed, but give each
+            # subsequent check a fresh verifier, independent of the bad pin.
+            if self.mesh:
+                return False
             raise ValueError("Windows discovery ACL verification interrupted")
+        if self.mesh:
+            return self.step < _MESH_READ_LIMIT and purpose in _MESH_PURPOSES
         return self.step < len(_READ_STEPS) and purpose == _READ_STEPS[self.step]
 
     def check(self, payload, purpose):
         import os
 
         step, self.step = self.step, None  # Any error invalidates the whole exchange.
-        end = self.end
+        # SHOW has a shared deadline. Local CLI checks keep the per-check
+        # limit so time spent outside the child cannot expire a valid pin.
+        end = time.perf_counter() + _VERIFY_TIMEOUT if self.mesh else self.end
         if time.perf_counter() >= end:
             raise ValueError("Windows discovery ACL verification timed out")
         ticket = os.urandom(16).hex()
         frame = json.dumps([ticket, payload]).encode("ascii") + b"\n"
         if len(frame) > _READ_FRAME_LIMIT:
             raise ValueError("Windows discovery ACL request too large")
-        last = step == len(_READ_STEPS) - 1
+        finish = self.mesh and payload is None
+        last = finish if self.mesh else step == len(_READ_STEPS) - 1
         if self.child is None:
+            mode = "--mesh-read" if self.mesh else "--offline-read"
             try:
                 self.child = subprocess.Popen(  # noqa: S603 — fixed isolated module, private pipes
-                    [sys.executable, "-I", str(Path(__file__).absolute()), "--offline-read"],
+                    [sys.executable, "-I", str(Path(__file__).absolute()), mode],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
@@ -204,7 +232,7 @@ class _ReadVerifier:
             except OSError:
                 raise ValueError("Windows discovery ACL verifier could not be started") from None
         child = self.child
-        expected = b"private " + ticket.encode("ascii") + b"\n"
+        expected = (b"closed " if finish else b"private ") + ticket.encode("ascii") + b"\n"
         confirmed = threading.Event()
 
         def exchange():
@@ -242,6 +270,14 @@ class _ReadVerifier:
                 raise ValueError(f"{purpose} files must have private Windows ACLs")
         self.step = step + 1
 
+    def finish(self):
+        if self.mesh and self.step != 0:
+            # Even a caller that translated a failed check into an empty
+            # result cannot report a clean diagnostic after an interrupted read.
+            if self.step is None:
+                raise ValueError("Windows discovery ACL verification interrupted")
+            self.check(None, "Mesh")
+
     def close(self):
         if self.child is None:
             return
@@ -256,19 +292,31 @@ class _ReadVerifier:
                         self.io.join(timeout=_CLEANUP_TIMEOUT)
         except (OSError, subprocess.TimeoutExpired):
             raise ValueError("Windows discovery ACL verification cleanup failed") from None
+        self.child = None
+        self.io = None
+
+
+def offline_read_checks(*, timeout=_VERIFY_TIMEOUT):
+    """Only for the synchronous SHOW worker. No state persists across requests."""
+    return _read_checks(timeout, mesh=False)
+
+
+def mesh_read_checks():
+    """Only for one synchronous local mesh diagnostic, never a relay or probe."""
+    return _read_checks(_VERIFY_TIMEOUT, mesh=True)
 
 
 @contextmanager
-def offline_read_checks(*, timeout=_VERIFY_TIMEOUT):
-    """Only for the synchronous SHOW worker. No state persists across requests."""
+def _read_checks(timeout, *, mesh):
     if getattr(sys, "frozen", False):
         yield
         return
     if getattr(_scope, "read", None) is not None:
         raise ValueError("Nested Windows ACL read")
-    verifier = _scope.read = _ReadVerifier(timeout)
+    verifier = _scope.read = _ReadVerifier(timeout, mesh=mesh)
     try:
         yield
+        verifier.finish()
     finally:
         del _scope.read
         verifier.close()
@@ -286,7 +334,11 @@ def check_private_paths(files, *, directories=(), purpose="Hermes discovery"):
         return
     read = getattr(_scope, "read", None)
     if read is not None and read.accepts(purpose):
-        read.check(payload, purpose)
+        try:
+            read.check(payload, purpose)
+        finally:
+            if read.mesh and read.step is None:
+                read.close()
         return
     try:
         # A standalone fixed entry avoids re-importing the application's main
@@ -384,4 +436,6 @@ def ensure_private_directory(directory: Path) -> None:
 if __name__ == "__main__":
     if sys.argv[1:] == ["--offline-read"]:
         raise SystemExit(_offline_read_main())
+    if sys.argv[1:] == ["--mesh-read"]:
+        raise SystemExit(_offline_read_main(mesh=True))
     raise SystemExit(_verifier_main())

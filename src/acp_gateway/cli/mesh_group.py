@@ -215,6 +215,7 @@ def _issue(cfg, args):
 
 
 def _execute(cfg, args):
+    from acp_gateway.cli.mesh import local_checks
     from acp_gateway.cli.mesh_group_files import output, read
     from acp_gateway.connectors import mesh_group as g
     from acp_gateway.connectors import mesh_membership as groups
@@ -227,15 +228,17 @@ def _execute(cfg, args):
             groups.apply(cfg, document)
             return groups.status(cfg, document.body.group)
         case "check":
-            matched = groups.eligible(
-                cfg, args.name, args.peer, args.operation, incoming=args.incoming
-            )
+            with local_checks():
+                matched = groups.eligible(
+                    cfg, args.name, args.peer, args.operation, incoming=args.incoming
+                )
             return {"state": "preview", "compatible": matched}
         case "leave":
             groups.leave(cfg.settings.resolved_data_dir(), args.name)
             return {"state": "left"}
         case "status":
-            return groups.status(cfg, args.name)
+            with local_checks():
+                return groups.status(cfg, args.name)
         case _:
             with output(args.out) as write:
                 packet = _issue(cfg, args)
