@@ -4033,3 +4033,31 @@ Live-БД, службы и номер версии не менялись. Дет
 - По независимому ревью воспроизведены две гонки с исчезновением разрешения при осмотре интерфейсов и очистке соединения. За один цикл введена повторная проверка разрешения перед переходом к следующему пути.
 - `pytest -q tests/integration/test_{mesh_group_retry,mesh_group_recovery,connector_control,mesh_transport,connector_resume}.py tests/unit/test_{reconnect,mesh_lan_transport,mesh_selection,connector_boundaries}.py` с четырьмя сценариями из `test_mesh_control.py` и `test_mesh_lan_network.py` → 174 passed в WSL, 173 passed, 1 skipped на Windows.
 - В первоначальной копии для Windows не хватало сценария исследования, его добавили в копию. Тесты не обращались к действующим службам или агентам.
+
+<a id="p42311i"></a>
+## 2026-12-30 · P4.23.11 · Цена проверки нескольких соседей
+
+- [Общая проверка состояния своей группы](https://github.com/Lujker/acp-gateway/commit/6f93bf655553ac227a975ce9270ad851317c8439) при старте. Для каждого соседа сохраняются отдельные удостоверение, согласие и ключ. Нет фонового обхода сети.
+- Первоначально коннектор открывал журнал трижды для проверки трёх соседей. После исправления прошло 17 целевых тестов. Ревью выявило пропуск замены сертификата при незавершённых согласиях и противоположном направлении. Воспроизведены четыре ошибки. За один цикл добавлена повторная проверка удостоверений.
+- `pytest -q tests/unit/test_mesh_group_loading.py tests/integration/test_mesh_group_lan.py tests/unit/test_mesh_link.py tests/unit/test_mesh_lan.py tests/unit/test_mesh_settings.py tests/unit/test_saved_connector_launch.py tests/integration/test_mesh_group_recovery.py tests/integration/test_mesh_group_retry.py::test_remote_denial_still_stops_even_when_local_discovery_can_be_retried` → 124 passed в WSL, 122 passed, 2 skipped (POSIX) на Windows.
+- Временный счётчик запуска `MeshNetwork` без доступа к сокетам. Для 1, 3 и 6 соседей время в WSL составило 55, 66 и 87 мс вместо 87, 196 и 405 мс. Число записей отметки целостности стало 2 вместо 2, 6 и 12.
+- Для трёх соседей в Windows обращения к проверке прав сократились с 31 до 9, время с 5,14 до 1,55 с. Для одного соседа с 11 до 9, время с 1,72 до 1,96 с. Разовые измерения под переменной нагрузкой, не прогноз задержки сети.
+
+<a id="p42311l"></a>
+## 2026-12-30 · P4.23.11 · Одновременная проверка разрешения и запись статуса
+
+- Нагрузка на три соседних пары при параллельной проверке статуса дала 5 ошибок на 24 обращения, затем 2 на 36. Причина в кратком конфликте с чтением при [завершении транзакции SQLite](https://www.sqlite.org/lang_transaction.html#implicit_versus_explicit_transactions).
+- [Исправление](https://github.com/Lujker/acp-gateway/commit/5de054517ec3f760ba1663d159fe515bb8494ce1) задаёт [ожидание SQLite](https://docs.python.org/3.12/library/sqlite3.html#sqlite3.connect) до 100 мс только для записи журнала группы. Вторая запись по-прежнему отклоняется отдельной блокировкой, журнал заданий сохраняет прежний режим. Часы перепроверяются после ожидания.
+- `pytest -q tests/unit/test_mesh_group_contention.py` до изменения → 3 failed. После него четыре целевые проверки с отказом конкурирующему писателю прошли. При независимом ревью замечаний не было.
+- `pytest -q tests/unit/test_mesh_group_contention.py tests/unit/test_offline_tasks.py tests/unit/test_offline_clock.py tests/unit/test_offline_grant.py tests/unit/test_mesh_membership.py tests/integration/test_mesh_group_lan.py::test_commit_in_progress_denies_new_use_without_losing_the_existing_pair tests/integration/test_mesh_group_lan.py::test_stop_survives_interrupted_witness_then_erases_material` → 120 passed, 1 skipped (права Windows) в WSL, 120 passed, 1 skipped (POSIX) на Windows.
+- В WSL с паузой 3 мс прошло 48 из 48 обращений. Получено 985 положительных проверок и 584 временных запрета. Ни одного допуска после завершения отзыва. Две другие пары сохранили доступ. На Windows 48 из 48, 15 029 положительных, 96 временных запретов, затем один окончательный. После отзыва старый ключ также не принят. Число проверок во время записи зависит от ОС и планировщика.
+
+<a id="p42311n"></a>
+## 2026-12-30 · P4.23.11 · Один пример от регистрации до остановки
+
+- [Пример для рабочего ПК и посредника](https://github.com/Lujker/acp-gateway/commit/45846d24eee07e777f9990ebc18e6099b82f516e) на двух языках ведёт от регистрации и срока местного согласия до подготовки LAN. У посредника только роль передачи. `pytest -q tests/unit/test_mesh_docs.py -k 'group_lan_examples or consent_guides'` → 2 passed.
+- `uv build --wheel --offline`, затем из одного пакета `python -m acp_gateway --config … mesh` с командами `group`, `link` и `check`. Временный сценарий на Windows и WSL выполнил 67 вызовов команд с проверкой ожидаемых исходов, включая запреты. Взяты оба блока YAML из русской инструкции с ID тестовых ПК.
+- В обоих процессах проверены привязки и защищённые ключи. Посредник не получил право просмотра. При активной паре `mesh check` показал путь на каждой стороне без запросов к сети.
+- Загруженное в `MeshNetwork` разрешение проверяется при обращении. Для шести пар адресов запрос и ответ прошли через проверку, повтор и неверные адреса не прошли. Сообщения передавались как файлы. Сетевой обмен отдельно проверен [на loopback](#p42311j).
+- Потеря согласия остановила использование уже загруженных ключей. Отказ, следующий состав без новой пары и вывод потерянного ПК не вернули доступ. Итоговое состояние группы проверено после четвёртой версии.
+- Обе ОС находятся на одном хосте. Рабочие учётные записи, интерфейсы и службы не использовались. Проверка двух физических ПК с реальным multicast, изменением IP и выхода в интернет всё ещё нужна.
