@@ -257,3 +257,48 @@ def test_loading_discovery_keys_has_a_bounded_private_path_check(tmp_path, monke
     (pc.root / "lan-entry.key").unlink()
     mesh = MeshNetwork(config, pc, "pc", "wss://desk.example.org/connect")
     assert set(mesh.discovery.pairs) == {"mini", "exit"}
+
+
+def test_exact_subnets_are_opt_in_and_use_one_passive_snapshot(tmp_path, monkeypatch, capsys):
+    from acp_gateway.connectors import mesh_lan_links as lan
+
+    config = tmp_path / "test.yaml"
+    config.write_text(json.dumps({"data_dir": str(tmp_path / "data")}), encoding="utf-8")
+    cards = [
+        adapter("wifi phone", "192.168.10.135/26", "2001:db8::1/64"),
+        adapter("off", "8.8.8.4/24"),
+        adapter("overlap", "10.0.1.2/16"),
+        adapter("bridge", "10.0.1.9/24"),
+        adapter("{A-B}", "172.20.251.99/20"),
+        adapter("dup", "192.168.91.1/24"),
+        adapter("dup", "192.168.92.1/24"),
+        adapter("*", "192.168.90.4/24"),
+        adapter("bad\nname", "192.168.8.1/24"),
+        adapter("many", "192.168.5.1/24", "192.168.6.1/24"),
+        adapter("point", "192.168.7.1/31"),
+    ]
+    snapshots = []
+    selections = []
+    real = lan.select_links
+
+    def snapshot():
+        snapshots.append(True)
+        return cards
+
+    def select(rules, observed):
+        selections.append(True)
+        return real(rules, observed)
+
+    def cli(*options):
+        assert main(["--config", str(config), "mesh", "interfaces", *options]) == 0
+        return capsys.readouterr().out.splitlines()
+
+    monkeypatch.setattr(lan, "adapters", snapshot)
+    monkeypatch.setattr(lan, "select_links", select)
+    assert cli() == ["wifi phone", "{A-B}"]
+    assert cli("--subnets") == ["wifi phone\t192.168.10.128/26", "{A-B}\t172.20.240.0/20"]
+    cards[:] = [adapter("wifi phone", "192.168.100.4/24")]
+    assert cli("--subnets") == ["wifi phone\t192.168.100.0/24"]
+    cards.clear()
+    assert cli("--subnets") == ["No unambiguous private IPv4 LAN interfaces."]
+    assert len(snapshots) == len(selections) == 4

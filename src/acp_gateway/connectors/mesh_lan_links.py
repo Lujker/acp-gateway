@@ -73,17 +73,20 @@ def select_links(allowed, cards):
     return sorted(result, key=lambda link: link.cost)
 
 
-def inventory():
+def inventory(*, subnets: bool = False) -> list[str]:
+    """Format the local interface list. Host addresses stay private in both modes."""
     cards = adapters()
-    active = []
+    rules = []
     for card in cards:
         try:
-            rule = LanInterface(name=card.name)
+            rules.append(LanInterface(name=card.name))
         except ValueError:
             continue
-        if select_links((rule,), cards):
-            active.append(card.name)
-    return active
+    # Parse one snapshot for the entire inventory, retaining overlap checks against all cards.
+    active = select_links(rules, cards)
+    if subnets:
+        return [f"{link.name}\t{link.address.network}" for link in active]
+    return [link.name for link in active]
 
 
 def links(allowed):

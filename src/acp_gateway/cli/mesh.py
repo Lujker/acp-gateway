@@ -22,7 +22,14 @@ def add_commands(commands):
     trust.add_argument("computer_id", help="neighbor's enrolled ID or configured leaf_id")
     trust.add_argument("certificate", type=Path, help="copy of the neighbor's identity.crt")
     trust.add_argument("--fingerprint", required=True, help="SHA-256 verified out of band")
-    actions.add_parser("interfaces", help="list eligible LAN interface IDs without sending packets")
+    interfaces = actions.add_parser(
+        "interfaces", help="list eligible LAN interface IDs without sending packets"
+    )
+    interfaces.add_argument(
+        "--subnets",
+        action="store_true",
+        help="also print the exact IPv4 subnet for each eligible interface (no host addresses)",
+    )
     lan = actions.add_parser("lan-key", help="manage a private discovery file for a pinned pair")
     lan.add_argument("computer_id", help="pinned neighbor ID")
     group = lan.add_mutually_exclusive_group()
@@ -55,10 +62,10 @@ def run(cfg, args):
     if args.mesh_action == "interfaces":
         from acp_gateway.connectors.mesh_lan_links import inventory
 
-        names = inventory()
-        for name in names:
-            print_line(name)
-        if not names:
+        rows = inventory(subnets=args.subnets)
+        for row in rows:
+            print_line(row)
+        if not rows:
             print_line("No unambiguous private IPv4 LAN interfaces.")
         return 0
     if args.mesh_action == "lan-key":
