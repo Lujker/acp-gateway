@@ -79,7 +79,7 @@ async def adaptive_group(fleet, tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(mesh_adaptive, "local_scope", segment)
     pcs, (worker, first, second) = enroll_three(f, tmp_path)
-    async with relay_ports(first, second) as ports:
+    async with relay_ports(first, second, island=lan, moves=("127.0.0.6",)) as ports:
         paths = [(worker, first), (worker, second)]
         settings = MeshSettings(
             route_selection="adaptive",

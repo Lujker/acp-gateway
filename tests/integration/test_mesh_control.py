@@ -14,7 +14,7 @@ from acp_gateway.connectors.control import ConnectorAccessError, ControlDispatch
 from acp_gateway.connectors.protocol import AgentManifest, Hello
 from acp_gateway.storage import Store
 from fakes.certs import fingerprint, make_cert
-from fakes.mesh import Identities, relay_ports
+from fakes.mesh import Identities, relay_ports, reserve_links
 from integration.test_connector_resume import LocalAgent, eventually, note
 
 SHORT = ("work", "mini")
@@ -1037,39 +1037,6 @@ async def test_quality_falls_through_when_faster_route_becomes_unreachable(fleet
             assert not f.agents
 
 
-def _reserve_links(stack, addresses, used):
-    """Use one OS-assigned port for both protocols and every simulated IP of a node."""
-    import errno
-    import ipaddress
-    import socket
-    from contextlib import ExitStack
-
-    conflict = {errno.EADDRINUSE, errno.EACCES}
-    if hasattr(errno, "WSAEADDRINUSE"):
-        conflict.update((errno.WSAEADDRINUSE, errno.WSAEACCES))
-    for attempt in range(8):
-        try:
-            with ExitStack() as batch:
-                port = 0
-                sockets = {}
-                for host in addresses:
-                    assert ipaddress.IPv4Address(host).is_loopback
-                    udp = batch.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
-                    udp.bind((host, port))
-                    port = udp.getsockname()[1]
-                    if port in used:
-                        raise OSError(errno.EADDRINUSE, "another test node has this port")
-                    tcp = batch.enter_context(socket.socket())
-                    tcp.bind((host, port))
-                    sockets[host, port] = tcp, udp
-                stack.enter_context(batch.pop_all())
-                return port, sockets
-        except OSError as exc:
-            # A free UDP port can be taken or reserved for TCP, and vice versa.
-            if attempt == 7 or exc.errno not in conflict:
-                raise
-
-
 @pytest.fixture
 async def discovered_chain(fleet, tmp_path, monkeypatch):
     """Use the existing synthetic WSS fleet. Never send multicast on the host."""
@@ -1139,7 +1106,7 @@ async def discovered_chain(fleet, tmp_path, monkeypatch):
             ("entry", (hosts["entry"], "127.0.0.4")),
             ("exit", (hosts["exit"],)),
         ):
-            port, sockets = _reserve_links(stack, addresses, ports)
+            port, sockets = reserve_links(stack, addresses, ports)
             ports[port] = node
             reserved.update(sockets)
         node_ports = {node: port for port, node in ports.items()}
@@ -1216,7 +1183,7 @@ async def _confirm_local_task(folder, cfg, key, monkeypatch, *, agent):
         island = local_island(lan)
         island.responder = "127.0.0.6"
         island.client = "127.0.0.7"
-        port, reserved = _reserve_links(stack, (island.responder,), set())
+        port, reserved = reserve_links(stack, (island.responder,), set())
         tcp, udp = reserved[island.responder, port]
 
         def listen(links, requested):
@@ -1416,7 +1383,7 @@ def test_discovery_reservations_release_partial_batch_on_collision(monkeypatch):
 
     with monkeypatch.context() as patch, ExitStack() as stack:
         patch.setattr(socket, "socket", FirstTcpBusy)
-        port, pairs = _reserve_links(stack, ["127.0.0.1"], {})
+        port, pairs = reserve_links(stack, ["127.0.0.1"], {})
         assert all(sock.fileno() < 0 for sock in attempted[:2])
         for sock in pairs["127.0.0.1", port]:
             assert sock.getsockname() == ("127.0.0.1", port)

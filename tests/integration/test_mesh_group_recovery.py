@@ -63,7 +63,7 @@ async def test_two_paired_computers_agree_recover_move_rotate_and_lose_a_relay(
     worker = ca.device.computer
     relay = cb.device.computer
     path = worker, relay
-    async with relay_ports(relay) as ports:
+    async with relay_ports(relay, island=lan, moves=("127.0.0.6",)) as ports:
         left, right = configs(path, ports[relay])
         right = right.model_copy(update={"relay_only": True})
         desk = configure(a, left)

@@ -63,19 +63,44 @@ async def until(check):
             await asyncio.sleep(0.02)
 
 
+async def test_island_reserves_both_protocols_across_nodes_and_moves(island):
+    import socket
+
+    host = island.responder
+    other = "127.0.0.3"
+    async with relay_ports("home", "mini", island=island, moves=(other,)) as ports:
+        assert len(set(ports.values())) == 2
+        reserved = dict(island.reserved)
+        assert not island.servers and not island.sent
+        for address in (host, other):
+            for port in ports.values():
+                for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+                    with socket.socket(socket.AF_INET, kind) as contender, pytest.raises(OSError):
+                        contender.bind((address, port))
+                assert reserved[address, port].getsockname() == (address, port)
+    assert not island.reserved
+    assert all(s.fileno() < 0 for s in reserved.values())
+
+
 async def test_real_dynamic_path_rediscovered_after_both_ips_change(tmp_path, stores, island):
-    async with relay_ports("mini") as ports, tls_echo(tmp_path) as (url, trust, seen):
+    async with (
+        relay_ports("mini", island=island, moves=("127.0.0.3",)) as ports,
+        tls_echo(tmp_path) as (url, trust, seen),
+    ):
         client, relay = network(stores, ports["mini"], url)
         home = SimpleNamespace(mesh=client, trust=trust)
         assert not island.servers and not island.sent
+        reserved = dict(island.reserved)
         async with relay.forwarding():
             await exchange(home)
             assert len(island.sent) == 1
             old = island.servers[0]
+            assert old is reserved[island.responder, ports["mini"]]
             island.responder = "127.0.0.3"
             island.client = "127.0.0.4"
             await until(lambda: old.fileno() < 0 and len(island.servers) > 1)
             await exchange(home, probe=True)
+            assert island.servers[-1] is reserved[island.responder, ports["mini"]]
             assert len(island.sent) == 2
             island.responder = None
             await until(lambda: island.servers[-1].fileno() < 0)
@@ -94,7 +119,10 @@ async def test_real_dynamic_path_rediscovered_after_both_ips_change(tmp_path, st
 async def test_no_cached_endpoint_when_clients_are_isolated_or_source_moves(
     tmp_path, island, stores
 ):
-    async with relay_ports("mini") as ports, tls_echo(tmp_path) as (url, trust, seen):
+    async with (
+        relay_ports("mini", island=island) as ports,
+        tls_echo(tmp_path) as (url, trust, seen),
+    ):
         client, relay = network(stores, ports["mini"], url)
         home = SimpleNamespace(mesh=client, trust=trust)
         async with relay.forwarding():
@@ -110,7 +138,7 @@ async def test_no_cached_endpoint_when_clients_are_isolated_or_source_moves(
 
 
 async def test_pinned_static_client_cannot_skip_lan_consent(tmp_path, stores, island):
-    async with relay_ports("mini") as ports, tls_echo(tmp_path) as (url, _, seen):
+    async with relay_ports("mini", island=island) as ports, tls_echo(tmp_path) as (url, _, seen):
         _, relay = network(stores, ports["mini"], url)
         static = MeshSettings(
             paths=[PATH], peers={"mini": {"host": "127.0.0.1", "port": ports["mini"]}}
@@ -127,7 +155,7 @@ async def test_revocation_disallows_new_discovery_but_leaves_static_pins(tmp_pat
     fleet = Identities(tmp_path, [PATH])
     pc, relay = [fleet.stores[k] for k in PATH]
     install(relay, "home", source=install(pc, "mini"))
-    async with relay_ports("mini") as ports:
+    async with relay_ports("mini", island=island) as ports:
         client, server = network((pc, relay), ports["mini"], "wss://127.0.0.1:1/connect")
         async with server.forwarding():
             revoke(pc, "mini")
@@ -181,7 +209,7 @@ async def test_real_dynamic_reply_cannot_substitute_for_the_expected_tls_pin(
     from dataclasses import replace
 
     other = Identities(tmp_path / "different", [PATH]).stores["mini"]
-    async with relay_ports("mini") as ports:
+    async with relay_ports("mini", island=island) as ports:
         client, relay = network(stores, ports["mini"], "wss://127.0.0.1:1/connect")
         wrong = other.contexts("mini", {"home"}, set()).server
         relay.contexts = replace(relay.contexts, server=wrong)
@@ -198,7 +226,10 @@ async def test_dynamic_relay_withdraws_on_maintenance_and_lost_permission(tmp_pa
     stores = Identities(tmp_path / "active", [PATH]).stores
     pc, relay = map(stores.get, PATH)
     install(relay, "home", source=install(pc, "mini"))
-    async with relay_ports("mini") as ports, tls_echo(tmp_path) as (url, trust, seen):
+    async with (
+        relay_ports("mini", island=island) as ports,
+        tls_echo(tmp_path) as (url, trust, seen),
+    ):
         client, server = network((pc, relay), ports["mini"], url)
         maintenance = ConnectorMaintenance([], {})
         server.maintenance = maintenance
@@ -235,7 +266,10 @@ async def test_background_probe_cannot_trigger_discovery_at_a_later_hop(tmp_path
     path = ("work", "home", "mini")
     stores = Identities(tmp_path / "transit", [path]).stores
     install(stores["home"], "mini", source=install(stores["mini"], "home"))
-    async with relay_ports("home", "mini") as ports, tls_echo(tmp_path) as (url, trust, seen):
+    async with (
+        relay_ports("home", "mini", island=island) as ports,
+        tls_echo(tmp_path) as (url, trust, seen),
+    ):
         lan = {**LAN, "port": ports["mini"]}
         static = {"host": "127.0.0.1", "port": ports["home"]}
 

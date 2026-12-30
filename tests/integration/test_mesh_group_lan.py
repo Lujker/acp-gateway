@@ -87,7 +87,7 @@ async def net(tmp_path, monkeypatch):
             p.grant = full(p)
             p.ready = complete(p)
             p.src, p.dst = source(desk), source(mini)
-            async with relay_ports(p.relay) as ports:
+            async with relay_ports(p.relay, island=island, moves=("127.0.0.3",)) as ports:
                 p.port = ports[p.relay]
                 p.left, p.right = configs(path, p.port)
                 yield p
@@ -410,9 +410,30 @@ async def test_observed_local_loss_survives_restore_even_while_the_ledger_is_bus
     assert not p.island.sent
 
 
-async def test_withdrawal_after_acceptance_closes_before_inner_tls_no_callback_exception(net):
+async def test_withdrawal_after_acceptance_closes_before_inner_tls_no_callback_exception(
+    net, monkeypatch
+):
     p = net
     client, relay = endpoints(p)
+    # The echo only records complete TLS exchanges. Count the initial bytes at
+    # the relay too, so leaking a partial ClientHello cannot pass unnoticed.
+    upstream = relay._upstream
+    exits = []
+    writes = []
+
+    async def observe(path, *args, **kwargs):
+        reader, writer = await upstream(path, *args, **kwargs)
+        exits.append(writer)
+        send = writer.write
+
+        def write(data):
+            writes.append(len(data))
+            send(data)
+
+        monkeypatch.setattr(writer, "write", write)
+        return reader, writer
+
+    monkeypatch.setattr(relay, "_upstream", observe)
     loop = asyncio.get_running_loop()
     errors = []
     previous = loop.get_exception_handler()
@@ -424,7 +445,8 @@ async def test_withdrawal_after_acceptance_closes_before_inner_tls_no_callback_e
                 await loop.sock_sendall(sock, b"\x16\x03\x03\x00\x02\x01")
                 assert not await asyncio.wait_for(loop.sock_recv(sock, 1), 4)
             await until(lambda: not relay._active)
-        assert not errors and not p.seen
+        assert len(exits) == 1 and exits[0].is_closing()
+        assert not writes and not errors and not p.seen
     finally:
         loop.set_exception_handler(previous)
 

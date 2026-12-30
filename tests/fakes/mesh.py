@@ -4,7 +4,7 @@ import asyncio
 import os
 import socket
 import ssl
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from unittest.mock import patch
 
 from acp_gateway.connectors.mesh import MeshNetwork
@@ -13,13 +13,45 @@ from acp_gateway.connectors.mesh_identity import MeshIdentity
 from fakes.certs import make_cert
 
 
+def reserve_links(stack, addresses, used):
+    """Use one OS-assigned port for both protocols and every simulated IP of a node."""
+    import errno
+    import ipaddress
+
+    conflict = {errno.EADDRINUSE, errno.EACCES}
+    if hasattr(errno, "WSAEADDRINUSE"):
+        conflict.update((errno.WSAEADDRINUSE, errno.WSAEACCES))
+    for attempt in range(8):
+        try:
+            with ExitStack() as batch:
+                port = 0
+                sockets = {}
+                for host in addresses:
+                    assert ipaddress.IPv4Address(host).is_loopback
+                    udp = batch.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+                    udp.bind((host, port))
+                    port = udp.getsockname()[1]
+                    if port in used:
+                        raise OSError(errno.EADDRINUSE, "another test node has this port")
+                    tcp = batch.enter_context(socket.socket())
+                    tcp.bind((host, port))
+                    sockets[host, port] = tcp, udp
+                stack.enter_context(batch.pop_all())
+                return port, sockets
+        except OSError as exc:
+            # A free UDP port can be taken or reserved for TCP, and vice versa.
+            if attempt == 7 or exc.errno not in conflict:
+                raise
+
+
 @asynccontextmanager
-async def relay_ports(*nodes):
+async def relay_ports(*nodes, island=None, moves=()):
     """Keep test ports bound across dispatcher, agent and relay startup.
 
     Only intercept the first bind of each reserved address on this test loop.
     The real asyncio server takes ownership of that socket. A relay restart
     must rebind normally, and all TLS, accept and teardown paths stay real.
+    Discovery tests need that port for UDP too, including a simulated move.
     """
     loop = asyncio.get_running_loop()
     create = loop.create_server
@@ -27,31 +59,32 @@ async def relay_ports(*nodes):
     ports = {}
 
     async def create_server(protocol_factory, host=None, port=None, **options):
-        if host != "127.0.0.1" or port not in pending:
+        if (host, port) not in pending:
             return await create(protocol_factory, host, port, **options)
-        sock = pending[port]
+        sock = pending[host, port]
         if os.name == "posix":
             # Match asyncio's normal Unix listener behaviour across TIME_WAIT.
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server = await create(protocol_factory, sock=sock, **options)
-        del pending[port]
+        del pending[host, port]
         return server
 
-    try:
+    with ExitStack() as stack:
         for node in nodes:
-            sock = socket.socket()
-            try:
+            if island is None:
+                sock = stack.enter_context(socket.socket())
                 sock.bind(("127.0.0.1", 0))
-            except OSError:
-                sock.close()
-                raise
-            ports[node] = sock.getsockname()[1]
-            pending[ports[node]] = sock
+                host, port = sock.getsockname()
+                pending[host, port] = sock
+            else:
+                port, sockets = reserve_links(stack, (island.responder, *moves), ports.values())
+                for address, (tcp, udp) in sockets.items():
+                    pending[address] = tcp
+                    island.reserved[address] = udp
+                    stack.callback(island.reserved.pop, address, None)
+            ports[node] = port
         with patch.object(loop, "create_server", create_server):
             yield ports
-    finally:
-        for sock in pending.values():
-            sock.close()
 
 
 class Identities:
@@ -126,7 +159,7 @@ def local_island(monkeypatch):
         return Link("test", ipaddress.IPv4Interface(host + "/8"), 0)
 
     active = SimpleNamespace(
-        responder="127.0.0.1", client="127.0.0.2", drops=False, sent=[], servers=[]
+        responder="127.0.0.1", client="127.0.0.2", drops=False, sent=[], servers=[], reserved={}
     )
 
     def links(allowed):
@@ -136,8 +169,15 @@ def local_island(monkeypatch):
 
     def listen(links, port):
         assert len(links) == 1 and links[0].host == active.responder
-        server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        server.bind((links[0].host, port))
+        address = (links[0].host, port)
+        server = active.reserved.pop(address, None)
+        if server is None:
+            server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                server.bind(address)
+            except OSError:
+                server.close()
+                raise
         server.setblocking(False)
         active.servers.append(server)
         return server, set(links)
