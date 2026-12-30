@@ -4,8 +4,9 @@ import json
 import struct
 import subprocess
 import sys
+import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 # Preserve the old verifier deadline. A native call is never made in the parent:
@@ -134,6 +135,145 @@ def _verifier_main():
     return 0
 
 
+# An authenticated SHOW on the desktop needs three decisions separated by
+# taking the lease and reloading local policy. Only share interpreter startup.
+# Each decision still reads the current token, attributes, owner and DACL.
+_READ_STEPS = ("Offline tasks", "Offline tasks", "Computer credential")
+_READ_FRAME_LIMIT = 4 * 1024 * 1024
+_scope = threading.local()
+
+
+def _offline_read_main():
+    try:
+        for _ in _READ_STEPS:
+            frame = sys.stdin.buffer.readline(_READ_FRAME_LIMIT + 1)
+            if len(frame) > _READ_FRAME_LIMIT or not frame.endswith(b"\n"):
+                return 1
+            ticket, payload = json.loads(frame)
+            if (
+                not isinstance(ticket, str)
+                or len(ticket) != 32
+                or bytes.fromhex(ticket).hex() != ticket
+            ):
+                return 1
+            _verify_paths(payload)
+            # Echo only the parent's fresh correlation tag. No paths or native errors.
+            sys.stdout.buffer.write(b"private " + ticket.encode("ascii") + b"\n")
+            sys.stdout.buffer.flush()
+    except Exception:
+        return 1
+    return 0
+
+
+class _ReadVerifier:
+    def __init__(self, timeout):
+        self.end = time.perf_counter() + min(timeout, _VERIFY_TIMEOUT)
+        self.step = 0
+        self.child = None
+        self.io = None
+
+    def accepts(self, purpose):
+        if self.step is None:
+            raise ValueError("Windows discovery ACL verification interrupted")
+        return self.step < len(_READ_STEPS) and purpose == _READ_STEPS[self.step]
+
+    def check(self, payload, purpose):
+        import os
+
+        step, self.step = self.step, None  # Any error invalidates the whole exchange.
+        end = self.end
+        if time.perf_counter() >= end:
+            raise ValueError("Windows discovery ACL verification timed out")
+        ticket = os.urandom(16).hex()
+        frame = json.dumps([ticket, payload]).encode("ascii") + b"\n"
+        if len(frame) > _READ_FRAME_LIMIT:
+            raise ValueError("Windows discovery ACL request too large")
+        last = step == len(_READ_STEPS) - 1
+        if self.child is None:
+            try:
+                self.child = subprocess.Popen(  # noqa: S603 — fixed isolated module, private pipes
+                    [sys.executable, "-I", str(Path(__file__).absolute()), "--offline-read"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    close_fds=True,
+                    bufsize=0,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    startupinfo=_startupinfo(),
+                )
+            except OSError:
+                raise ValueError("Windows discovery ACL verifier could not be started") from None
+        child = self.child
+        expected = b"private " + ticket.encode("ascii") + b"\n"
+        confirmed = threading.Event()
+
+        def exchange():
+            # Either end can block, even a write during child startup. The
+            # caller owns the deadline and can kill just this verifier.
+            try:
+                if child.stdin.write(frame) != len(frame):
+                    return
+                if last:
+                    child.stdin.close()
+                if child.stdout.readline(len(expected) + 1) != expected:
+                    return
+                if last and child.stdout.read(1):
+                    return
+                confirmed.set()
+            except (OSError, ValueError):
+                return
+
+        self.io = threading.Thread(target=exchange, daemon=True)
+        try:
+            self.io.start()
+        except RuntimeError:
+            raise ValueError("Windows discovery ACL verifier could not be started") from None
+        self.io.join(timeout=max(0, end - time.perf_counter()))
+        if self.io.is_alive() or time.perf_counter() >= end:
+            raise ValueError("Windows discovery ACL verification timed out")
+        if not confirmed.is_set():
+            raise ValueError(f"{purpose} files must have private Windows ACLs")
+        if last:
+            try:
+                status = child.wait(timeout=max(0, end - time.perf_counter()))
+            except subprocess.TimeoutExpired:
+                raise ValueError("Windows discovery ACL verification timed out") from None
+            if status != 0 or time.perf_counter() >= end:
+                raise ValueError(f"{purpose} files must have private Windows ACLs")
+        self.step = step + 1
+
+    def close(self):
+        if self.child is None:
+            return
+        try:
+            with closing(self.child.stdin), closing(self.child.stdout):
+                try:
+                    if self.child.poll() is None:
+                        self.child.kill()
+                        self.child.wait(timeout=_CLEANUP_TIMEOUT)
+                finally:
+                    if self.io is not None and self.io.is_alive():
+                        self.io.join(timeout=_CLEANUP_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired):
+            raise ValueError("Windows discovery ACL verification cleanup failed") from None
+
+
+@contextmanager
+def offline_read_checks(*, timeout=_VERIFY_TIMEOUT):
+    """Only for the synchronous SHOW worker. No state persists across requests."""
+    if getattr(sys, "frozen", False):
+        yield
+        return
+    if getattr(_scope, "read", None) is not None:
+        raise ValueError("Nested Windows ACL read")
+    verifier = _scope.read = _ReadVerifier(timeout)
+    try:
+        yield
+    finally:
+        del _scope.read
+        verifier.close()
+
+
 def check_private_paths(files, *, directories=(), purpose="Hermes discovery"):
     payload = {
         "files": [str(path) for path in files],
@@ -143,6 +283,10 @@ def check_private_paths(files, *, directories=(), purpose="Hermes discovery"):
         # Bundled executables are not Python interpreters. Their existing
         # freeze_support entry can spawn the same fixed native verifier target.
         _check_spawn_paths(payload, purpose)
+        return
+    read = getattr(_scope, "read", None)
+    if read is not None and read.accepts(purpose):
+        read.check(payload, purpose)
         return
     try:
         # A standalone fixed entry avoids re-importing the application's main
@@ -238,4 +382,6 @@ def ensure_private_directory(directory: Path) -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--offline-read"]:
+        raise SystemExit(_offline_read_main())
     raise SystemExit(_verifier_main())

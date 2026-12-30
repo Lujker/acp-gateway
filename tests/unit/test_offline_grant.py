@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -245,3 +246,39 @@ def test_idle_observation_retries_a_busy_journal_but_does_not_authorize(local):
     s.command("disable")
     grant.refresh()
     assert not grant.live()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows desktop process count")
+def test_remote_show_has_one_child_and_three_current_checks(local, monkeypatch):
+    from acp_gateway import windows_acl as acl
+
+    grant = local.issue()
+    calls = []
+    children = []
+    launch = acl.subprocess.Popen
+    check = acl.check_private_paths
+
+    def start(args, **kw):
+        child = launch(args, **kw)
+        children.append(child)
+        return child
+
+    def record(files, *, directories, purpose):
+        calls.append((purpose, tuple(p.name for p in files)))
+        return check(files, directories=directories, purpose=purpose)
+
+    monkeypatch.setattr(acl.subprocess, "Popen", start)
+    monkeypatch.setattr(acl, "check_private_paths", record)
+    for count in (1, 2):
+        assert local.ask(grant, "show")["state"] == "prepared"
+        assert [purpose for purpose, _ in calls] == [
+            "Offline tasks",
+            "Offline tasks",
+            "Computer credential",
+        ]
+        assert calls[0][1][-1].endswith(".lock")
+        assert any(p.endswith(".db") for p in calls[1][1])
+        assert calls[2][1] == ("computer.key",)
+        calls.clear()
+        assert len(children) == count
+        assert children[-1].returncode == 0

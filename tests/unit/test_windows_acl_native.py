@@ -289,3 +289,28 @@ def test_real_setup_atomic_config_and_runtime(tmp_path, security):
     set_dacl(path, sec, f"D:P(A;;FA;;;{sid})(A;;FR;;;WD)")
     with pytest.raises(ValueError, match="private Windows ACLs"):
         wizard._snapshot(path)
+
+
+@WINDOWS
+@pytest.mark.parametrize("change_after", [1, 2])
+def test_same_session_rechecks_current_acl_on_every_step(tmp_path, security, change_after):
+    sec, sid = security
+    target = tmp_path / "test.json"
+    target.write_text("{}")
+    private = f"D:P(A;;FA;;;{sid})"
+    set_dacl(target, sec, private)
+    steps = ["Offline tasks", "Offline tasks", "Computer credential"]
+    try:
+        with (
+            pytest.raises(ValueError, match="private Windows ACLs"),
+            windows_acl.offline_read_checks(),
+        ):
+            for index, purpose in enumerate(steps):
+                if index == change_after:
+                    set_dacl(target, sec, private + "(A;;FR;;;WD)")
+                windows_acl.check_private_paths([target], purpose=purpose)
+                assert index < change_after
+        assert index == change_after
+    finally:
+        set_dacl(target, sec, private)
+    windows_acl.check_private_paths([target])

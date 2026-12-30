@@ -7,6 +7,7 @@ older processes. It cannot grant access, and is never handed to a peer.
 from __future__ import annotations
 
 import secrets
+import sys
 from dataclasses import dataclass, field
 from threading import Event, Lock
 from time import monotonic
@@ -332,6 +333,11 @@ class Grant:
         verify()
         if command in {"request", "agent-request"}:
             return self._request(command, verify, enqueue)
+        if command == "show" and sys.platform == "win32":
+            from acp_gateway.windows_acl import offline_read_checks
+
+            with offline_read_checks(timeout=until - monotonic()):
+                return self._execute(command, verify, enqueue)
         return self._execute(command, verify, enqueue)
 
     def _execute(self, command, verify, enqueue):
