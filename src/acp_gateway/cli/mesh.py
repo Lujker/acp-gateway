@@ -8,9 +8,11 @@ from acp_gateway.cli.console import print_line
 def add_commands(commands):
     mesh = commands.add_parser("mesh", help="manage trusted connector routes")
     from acp_gateway.cli.mesh_group import add_commands as add_group
+    from acp_gateway.cli.mesh_link import add_commands as add_link
 
     actions = mesh.add_subparsers(dest="mesh_action", required=True)
     add_group(actions)
+    add_link(actions)
     init = actions.add_parser("init", help="create a private key and a public mesh certificate")
     init.add_argument(
         "computer_id", help="enrolled ID or the preconfigured leaf_id on a new computer"
@@ -37,6 +39,10 @@ def add_commands(commands):
 
 
 def run(cfg, args):
+    if args.mesh_action == "link":
+        from acp_gateway.cli.mesh_link import run as run_link
+
+        return run_link(cfg, args)
     if args.mesh_action == "group":
         from acp_gateway.cli.mesh_group import run as run_group
 

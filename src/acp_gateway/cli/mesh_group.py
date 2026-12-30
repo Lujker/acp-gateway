@@ -1,6 +1,18 @@
 """Group administration by explicit local files. No directory discovery or dial."""
 
+from argparse import Action, ArgumentError
 from pathlib import Path
+
+
+class SingleChoice(Action):
+    """Do not silently replace an earlier consent, role or destination."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = vars(namespace).setdefault("_mesh_choices", set())
+        if self.dest in seen:
+            raise ArgumentError(self, "specify this option only once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
 
 
 def add_commands(actions):
@@ -19,7 +31,11 @@ def add_commands(actions):
         item.add_argument("--json", action="store_true", help="show public status as JSON")
         if output:
             item.add_argument(
-                "--out", type=Path, required=True, help="new file inside a private local directory"
+                "--out",
+                action=SingleChoice,
+                type=Path,
+                required=True,
+                help="new file inside a private local directory",
             )
         return item
 
@@ -43,7 +59,11 @@ def add_commands(actions):
         help="repeat for 2-16 members. Comma-separated worker,controller,viewer,relay,custodian",
     )
     invite.add_argument(
-        "--ttl", type=int, default=3600, help="maximum membership in seconds, 1..86400"
+        "--ttl",
+        action=SingleChoice,
+        type=int,
+        default=3600,
+        help="maximum membership in seconds, 1..86400",
     )
     inspect = action(
         "inspect", "show the signed proposal for independent comparison on each device"
@@ -59,6 +79,7 @@ def add_commands(actions):
         reply.add_argument("offer", type=Path)
         reply.add_argument(
             "--compare",
+            action=SingleChoice,
             required=True,
             metavar="CODE",
             help="full code from the trusted owner screen",
@@ -66,11 +87,16 @@ def add_commands(actions):
         if name == "accept":
             reply.add_argument(
                 "--roles",
+                action=SingleChoice,
                 required=True,
                 help="repeat all roles accepted on this PC, comma-separated",
             )
             reply.add_argument(
-                "--ttl", type=int, default=3600, help="local upper bound in seconds, 1..86400"
+                "--ttl",
+                action=SingleChoice,
+                type=int,
+                default=3600,
+                help="local upper bound in seconds, 1..86400",
             )
     finish = action(
         "finish", "verify every response and finalize the group on the dispatcher", output=True
