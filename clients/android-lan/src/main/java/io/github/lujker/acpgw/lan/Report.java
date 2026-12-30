@@ -6,7 +6,7 @@ import java.util.Arrays;
 import java.util.regex.Pattern;
 
 /** A single response from the pinned PC. No human text or paths are accepted. */
-final class Report {
+final class Report extends ReportData {
     static final String V1 = "acpgw-offline-task/1";
     static final String V2 = "acpgw-offline-task/2";
     static final int PREFIX = 33;
@@ -14,7 +14,6 @@ final class Report {
     static final int SIZE = 115;
     private static final Pattern ID = Pattern.compile("[0-9a-f]{32}");
     private static final byte[] EMPTY = new byte[16];
-    private static final long YEAR_10000 = 253402300800L;
 
     enum Op {
         SHOW(0),
@@ -39,10 +38,6 @@ final class Report {
         UNKNOWN
     }
 
-    final String task;
-    final State state;
-    final long created, deadline, updated;
-    final int passed, failed, skipped;
     final boolean legacy;
     final int accessLeft, taskLeft;
     private final byte[] session;
@@ -79,34 +74,19 @@ final class Report {
         return new Report(packet, ByteBuffer.wrap(answer), old);
     }
 
-    private Report(byte[] packet, ByteBuffer data, boolean old) throws IOException {
+    private static String taskId(byte[] packet) {
         StringBuilder id = new StringBuilder(32);
         for (int i = 16; i < 32; i++) {
             id.append(Character.forDigit((packet[i] & 255) >>> 4, 16));
             id.append(Character.forDigit(packet[i] & 15, 16));
         }
-        task = id.toString();
+        return id.toString();
+    }
+
+    private Report(byte[] packet, ByteBuffer data, boolean old) throws IOException {
+        super(taskId(packet), fieldsAtPrefix(data));
         int op = packet[32] & 255;
         require(op <= Op.ASK.code);
-        data.position(PREFIX);
-        int index = data.get() & 255;
-        require(index < State.values().length);
-        state = State.values()[index];
-        created = data.getLong();
-        deadline = data.getLong();
-        updated = data.getLong();
-        require(
-                0 < created
-                        && created < deadline
-                        && deadline < YEAR_10000
-                        && deadline - created <= 900
-                        && created <= updated
-                        && updated < YEAR_10000);
-        passed = count(data);
-        failed = count(data);
-        skipped = count(data);
-        require(state == State.SUCCEEDED || (passed == 0 && failed == 0 && skipped == 0));
-
         legacy = old;
         if (legacy) {
             require(op == Op.SHOW.code);
@@ -162,10 +142,9 @@ final class Report {
         return (flags & (1 << op.code)) != 0;
     }
 
-    private static int count(ByteBuffer data) throws IOException {
-        int value = data.getInt();
-        require(0 <= value && value <= 1_000_000_000);
-        return value;
+    private static ByteBuffer fieldsAtPrefix(ByteBuffer data) {
+        data.position(PREFIX);
+        return data;
     }
 
     private static void require(boolean valid) throws IOException {

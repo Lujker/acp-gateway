@@ -108,6 +108,7 @@ def main():
                 "-proc:none",
                 "-d",
                 output,
+                ROOT / "src/main/java" / PATH / "ReportData.java",
                 ROOT / "src/main/java" / PATH / "Report.java",
                 ROOT / "src/test/java" / PATH / "DesktopAnswers.java",
             ],

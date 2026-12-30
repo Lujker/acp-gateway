@@ -50,7 +50,14 @@ def compile_device(folder, output):
         jars.append(str(path))
     main = ROOT / "src/main/java" / Path(*MODULE.split("."))
     tests = ROOT / "src/test/java" / Path(*MODULE.split("."))
-    classes = ("ClientIdentity", "LocalExchange", "LanPair", "Report", "ReportSession")
+    classes = (
+        "ClientIdentity",
+        "LocalExchange",
+        "LanPair",
+        "Report",
+        "ReportData",
+        "ReportSession",
+    )
     subprocess.run(  # noqa: S603 - fixed sources and verified test classpath
         [
             javac,

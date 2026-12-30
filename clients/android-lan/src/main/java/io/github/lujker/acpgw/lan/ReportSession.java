@@ -113,21 +113,6 @@ final class ReportSession {
         uncertain = false;
     }
 
-    private void verifyContinuity(Report next) throws IOException {
-        if (last == null) return;
-        if (!next.task.equals(last.task)
-                || next.created != last.created
-                || next.deadline != last.deadline
-                || next.updated < last.updated) throw unavailable();
-        if (last.state == Report.State.PREPARED) return;
-        if (last.state == Report.State.QUEUED && next.state != Report.State.PREPARED) return;
-        if (last.state != next.state
-                || next.updated != last.updated
-                || last.passed != next.passed
-                || last.failed != next.failed
-                || last.skipped != next.skipped) throw unavailable();
-    }
-
     private static IOException unavailable() {
         return new IOException("Read the same report before choosing an action");
     }
@@ -182,7 +167,7 @@ final class ReportSession {
                 try {
                     long current = live();
                     Report verified = Report.parse(packet, reply);
-                    verifyContinuity(verified);
+                    if (last != null) last.requireSuccessor(verified);
                     last = verified;
                     requestedAt = started;
                     checkedAt = current;
