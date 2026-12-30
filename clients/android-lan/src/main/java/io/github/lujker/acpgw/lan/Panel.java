@@ -3,7 +3,9 @@ package io.github.lujker.acpgw.lan;
 import android.app.Activity;
 import android.graphics.Insets;
 import android.os.Build;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -135,6 +137,7 @@ final class Panel {
 
     void busy(boolean working, boolean contacting) {
         busy = working;
+        if (working) clearTiming();
         visible(R.id.progress, working);
         if (find(R.id.stop_wait) != null) visible(R.id.stop_wait, working && contacting);
         navigation.setEnabled(!working);
@@ -222,6 +225,22 @@ final class Panel {
     void choose(PhoneStore.Profile profile) {
         display(R.layout.choose, false, true);
         desktop(profile);
+        EditText task = find(R.id.task_id);
+        task.addTextChangedListener(
+                new TextWatcher() {
+                    @Override
+                    public void beforeTextChanged(
+                            CharSequence value, int start, int count, int after) {}
+
+                    @Override
+                    public void onTextChanged(
+                            CharSequence value, int start, int before, int count) {}
+
+                    @Override
+                    public void afterTextChanged(Editable text) {
+                        if (task == find(R.id.task_id)) clearTiming();
+                    }
+                });
         visible(R.id.back_report, profile.last != null);
         title(R.id.command_info, R.string.task_help);
         title(R.id.command_tail, R.string.task_share_note);
@@ -240,8 +259,55 @@ final class Panel {
                         + profile.pc.port);
     }
 
+    void clearTiming() {
+        if (find(R.id.timing_area) == null) return;
+        visible(R.id.timing_area, false);
+        visible(R.id.timing_steps, false);
+        this.<Button>find(R.id.read_times).setTag(null);
+        for (int id :
+                new int[] {
+                    R.id.read_times,
+                    R.id.timing_contact,
+                    R.id.timing_secure,
+                    R.id.timing_reply,
+                    R.id.timing_queries
+                }) {
+            text(id, "");
+        }
+    }
+
+    private void elapsed(int id, int ms) {
+        text(id, ms < 0 ? string(R.string.timing_missing) : string(R.string.timing_ms, ms));
+        tone(id, ms < 0 ? R.color.amber : R.color.mint);
+    }
+
+    void timing(ReportChannel.Timing times) {
+        clearTiming();
+        if (times == null || busy || !online || find(R.id.timing_area) == null) return;
+        elapsed(R.id.timing_contact, times.contact);
+        elapsed(R.id.timing_secure, times.connected);
+        elapsed(R.id.timing_reply, times.reply);
+        text(R.id.timing_queries, string(R.string.timing_queries, times.queries));
+        String title =
+                times.reply < 0
+                        ? string(R.string.timing_interrupted)
+                        : string(R.string.timing_button, times.reply);
+        this.<Button>find(R.id.read_times).setTag(title);
+        text(R.id.read_times, title);
+        visible(R.id.timing_area, true);
+    }
+
+    void toggleTiming() {
+        Button button = find(R.id.read_times);
+        if (button == null || button.getTag() == null || busy || !online) return;
+        boolean open = find(R.id.timing_steps).getVisibility() != View.VISIBLE;
+        visible(R.id.timing_steps, open);
+        text(R.id.read_times, open ? string(R.string.timing_hide) : (String) button.getTag());
+    }
+
     void connection(WifiLinks.State state) {
         online = state == WifiLinks.State.READY;
+        if (!online) clearTiming();
         int label = R.string.wifi_missing, help = R.string.wifi_missing_note;
         visible(R.id.allow_wifi, state == WifiLinks.State.PERMISSION);
         if (online) {

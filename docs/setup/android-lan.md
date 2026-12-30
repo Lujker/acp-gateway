@@ -106,6 +106,29 @@ grant. Enter the 32-character ID and tap **Read from PC**. Compare the reply
 with `offline show`. This grants neither run nor cancel permission. A PC
 using protocol v1 only supports viewing from the phone.
 
+### Where did the read stop?
+
+After a manual read tap **Read stages** below the Wi-Fi status. Opening
+the details on the phone sends no new request.
+
+<p>
+  <img src="images/android-lan/times-ok-en.png" width="44%" alt="PC found on the second attempt, reply verified at 228 ms">
+  <img src="images/android-lan/times-lost-en.png" width="44%" alt="Secure link at 14 ms, no new reply, saved copy below">
+</p>
+
+In the first example the phone sent two discovery requests. It found
+the PC at 203 ms, established a secure link at 212 ms and received a
+verified reply at 228 ms. All times start at the beginning of the read.
+Do not add them up. In the second example the phone established a link
+but could not confirm the reply. The counts below come from the saved copy.
+Refresh the same report to reconcile it. Do not repeat the action.
+
+**No** means the phone could not confirm that stage. **0 ms** is a valid
+reading at millisecond resolution. The button may be absent if discovery
+never started or access was revoked. The profile does not store timings.
+They disappear when the network changes, you leave the screen or another
+operation starts. [Record an observation](radio-records.md#time-the-local-exchange).
+
 ## 3. Optionally authorize one action
 
 Stop the previous share with **Ctrl+C**. Prepare a new ID, skip the local

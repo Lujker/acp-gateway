@@ -63,15 +63,26 @@ def test_local_controller_guide(suffix, language):
     assert f"docs/setup/android-lan{suffix}.md" in (ROOT / f"README{suffix}.md").read_text(
         encoding="utf-8"
     )
-    for name in ("welcome", "access", "unknown", "result", "saved"):
+    sizes = dict.fromkeys(("welcome", "access", "unknown", "result", "saved"), 844)
+    sizes.update({"times-ok": 1040, "times-lost": 1100})
+    for name, height in sizes.items():
         image = f"images/android-lan/{name}-{language}.png"
         assert image in guide
         with (GUIDES / image).open("rb") as stream:
             header = stream.read(24)
         assert header[:8] == b"\x89PNG\r\n\x1a\n"
-        assert struct.unpack(">II", header[16:]) == (390, 844)
+        assert struct.unpack(">II", header[16:]) == (390, height)
     for folder, text in ((GUIDES, guide), (APP, (APP / "README.md").read_text(encoding="utf-8"))):
         for ref in re.findall(r'\]\(([^)]+)\)|<img src="([^"]+)"', text):
             path = next(value for value in ref if value)
-            if not path.startswith(("https://", "#")):
-                assert (folder / path).is_file()
+            if path.startswith("https://"):
+                continue
+            filename, _, section = path.partition("#")
+            if filename:
+                assert (folder / filename).is_file()
+            if section:
+                target = (folder / filename).read_text(encoding="utf-8") if filename else text
+                headings = re.findall(r"^#+ (.+)$", target, re.M)
+                assert section in {
+                    re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in headings
+                }, path

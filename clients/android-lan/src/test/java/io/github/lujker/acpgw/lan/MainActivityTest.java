@@ -271,6 +271,105 @@ public final class MainActivityTest {
     }
 
     @Test
+    public void timesOnlyDescribeAnExplicitReadAndNeverSendAnother() throws Exception {
+        app.pc.timing = ReportChannel.Timing.of(1, 0, 7, 42);
+        read();
+        assertTrue(visible(R.id.read_times));
+        assertFalse(visible(R.id.timing_steps));
+        tap(R.id.read_times);
+        assertTrue(visible(R.id.timing_steps));
+        assertEquals(screen.getString(R.string.timing_ms, 0), label(R.id.timing_contact));
+        assertEquals(screen.getString(R.string.timing_ms, 7), label(R.id.timing_secure));
+        assertEquals(screen.getString(R.string.timing_ms, 42), label(R.id.timing_reply));
+        assertTrue(visible(R.id.op_run));
+        tap(R.id.read_times);
+        assertFalse(visible(R.id.timing_steps));
+        sent(Report.Op.SHOW);
+        app.pc.lose = true;
+        app.pc.timing = ReportChannel.Timing.of(1, 1, 12, -1);
+        tap(R.id.refresh);
+        assertFalse(visible(R.id.read_times));
+        drain();
+        tap(R.id.read_times);
+        assertEquals(screen.getString(R.string.timing_missing), label(R.id.timing_reply));
+        assertEquals(screen.getString(R.string.cached), label(R.id.freshness));
+        assertFalse(visible(R.id.op_run));
+        lose();
+        assertFalse(visible(R.id.read_times));
+        assertFalse(visible(R.id.timing_steps));
+        sent(Report.Op.SHOW, Report.Op.SHOW);
+    }
+
+    @Test
+    public void failedFirstSearchAndTaskEditsCannotReuseMeasurements() throws Exception {
+        app.pc.timing = ReportChannel.Timing.of(2, -1, -1, -1);
+        app.pc.lose = true;
+        paired();
+        fill(R.id.task_id, ReportTest.ID);
+        tap(R.id.open);
+        drain();
+        tap(R.id.read_times);
+        assertEquals(screen.getString(R.string.timing_queries, 2), label(R.id.timing_queries));
+        for (int id : new int[] {R.id.timing_contact, R.id.timing_secure, R.id.timing_reply})
+            assertEquals(screen.getString(R.string.timing_missing), label(id));
+        assertEquals(ReportTest.ID, label(R.id.task_id));
+        fill(R.id.task_id, ReportTest.ID.substring(1));
+        assertFalse(visible(R.id.read_times));
+        assertFalse(visible(R.id.timing_steps));
+        tap(R.id.open);
+        assertFalse(visible(R.id.read_times));
+        sent(Report.Op.SHOW);
+    }
+
+    @Test
+    public void backgroundReturnKeepsTheReportButDropsTimesAndActions() throws Exception {
+        app.pc.timing = ReportChannel.Timing.of(2, 205, 217, 380);
+        read();
+        tap(R.id.read_times);
+        pauseAndResume();
+        connect();
+        assertFalse(visible(R.id.read_times));
+        assertFalse(visible(R.id.timing_steps));
+        assertFalse(visible(R.id.op_run));
+        assertEquals(ReportTest.ID, label(R.id.result_id));
+        sent(Report.Op.SHOW);
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void cannotExpandStagesAfterRevocationEvenBeforeTheNextPermissionTick()
+            throws Exception {
+        shadowOf(app).grantPermissions(LAN);
+        app.pc.timing = ReportChannel.Timing.of(1, 0, 3, 10);
+        read();
+        shadowOf(app).denyPermissions(LAN);
+        tap(R.id.read_times);
+        assertFalse(visible(R.id.timing_steps));
+        assertFalse(visible(R.id.read_times));
+        assertFalse(visible(R.id.op_run));
+        assertTrue(visible(R.id.allow_wifi));
+        assertFalse(find(R.id.refresh).isEnabled());
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        sent(Report.Op.SHOW);
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void changingPermissionClearsTimesImmediatelyWithoutAnotherRead() throws Exception {
+        shadowOf(app).grantPermissions(LAN);
+        app.pc.timing = ReportChannel.Timing.of(1, 1, 1, 10);
+        read();
+        tap(R.id.read_times);
+        shadowOf(app).denyPermissions(LAN);
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS);
+        assertTrue(visible(R.id.allow_wifi));
+        assertFalse(visible(R.id.read_times));
+        assertFalse(visible(R.id.timing_steps));
+        assertFalse(find(R.id.refresh).isEnabled());
+        sent(Report.Op.SHOW);
+    }
+
+    @Test
     public void actualWorkerExecutesOneAtATimeOffTheMainThread() throws Exception {
         GatewayApplication real = new GatewayApplication();
         Thread main = Thread.currentThread();

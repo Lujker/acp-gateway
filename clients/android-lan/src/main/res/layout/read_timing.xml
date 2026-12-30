@@ -1,0 +1,87 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/timing_area"
+    style="@style/Column"
+    android:visibility="gone">
+
+    <Button
+        android:id="@+id/read_times"
+        style="@style/Subtle"
+        android:gravity="start|center_vertical"
+        android:drawableStart="@drawable/read_clock"
+        android:drawablePadding="9dp"
+        android:textSize="14sp" />
+
+    <LinearLayout
+        android:id="@+id/timing_steps"
+        style="@style/Column"
+        android:visibility="gone"
+        android:padding="15dp"
+        android:background="@drawable/note">
+        <TextView
+            style="@style/Label"
+            android:text="@string/timing_title" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <TextView
+                style="@style/Caption"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="8dp"
+                android:text="@string/timing_contact" />
+
+            <TextView
+                android:id="@+id/timing_contact"
+                style="@style/Caption"
+                android:layout_width="wrap_content"
+                android:fontFamily="monospace" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <TextView
+                style="@style/Caption"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="8dp"
+                android:text="@string/timing_secure" />
+
+            <TextView
+                android:id="@+id/timing_secure"
+                style="@style/Caption"
+                android:layout_width="wrap_content"
+                android:fontFamily="monospace" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <TextView
+                style="@style/Caption"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="8dp"
+                android:text="@string/timing_reply" />
+
+            <TextView
+                android:id="@+id/timing_reply"
+                style="@style/Caption"
+                android:layout_width="wrap_content"
+                android:fontFamily="monospace" />
+        </LinearLayout>
+
+        <View style="@style/Divider" />
+        <TextView
+            android:id="@+id/timing_queries"
+            style="@style/Caption"
+            android:textColor="@color/text" />
+        <TextView
+            style="@style/Caption"
+            android:text="@string/timing_help" />
+    </LinearLayout>
+</LinearLayout>

@@ -104,6 +104,7 @@ final class ReportPage implements Closeable {
 
     private void changed() {
         confirmation.dismiss();
+        panel.clearTiming();
         controller.pause();
         panel.connection(status());
         if (!worker.busy()) panel.tick(controller);
@@ -158,7 +159,15 @@ final class ReportPage implements Closeable {
     void tap(int id) {
         if (id == R.id.choose_other) render(true);
         else if (id == R.id.back_report) render(false);
-        else if (id == R.id.open) read(panel.value(R.id.task_id));
+        else if (id == R.id.read_times) {
+            // A revocation can precede the next foreground permission check.
+            WifiLinks.State state = status();
+            if (state == WifiLinks.State.READY) panel.toggleTiming();
+            else {
+                panel.connection(state);
+                if (!worker.busy()) panel.tick(controller);
+            }
+        } else if (id == R.id.open) read(panel.value(R.id.task_id));
         else if (id == R.id.refresh) read(profile().last.task);
         else if (id == R.id.op_run) ask(Report.Op.RUN, R.string.run_body, R.string.confirm_run);
         else if (id == R.id.op_ask) ask(Report.Op.ASK, R.string.ask_body, R.string.confirm_ask);
@@ -210,6 +219,7 @@ final class ReportPage implements Closeable {
     }
 
     private void refused(int notice) {
+        panel.clearTiming();
         controller.pause();
         WifiLinks.State state = status();
         panel.connection(state);
@@ -227,11 +237,11 @@ final class ReportPage implements Closeable {
                     job.execute();
                     return null;
                 },
-                unused -> result(true),
-                () -> result(false));
+                unused -> result(job, true),
+                () -> result(job, false));
     }
 
-    private void result(boolean verified) {
+    private void result(ReportController.Job job, boolean verified) {
         if (controller.reopenRequired() || controller.busy()) {
             storageFailure.run();
             return;
@@ -241,6 +251,7 @@ final class ReportPage implements Closeable {
             panel.busy(false, false);
             panel.connection(status());
         } else render(false);
+        if (!stopped) panel.timing(job.timing());
         if (stopped) panel.notice(R.string.cancelled_link, false);
         else if (!verified && !profile().needsCheck && WifiLinks.allowed(host))
             panel.notice(R.string.connect_error, true);

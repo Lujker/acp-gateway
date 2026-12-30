@@ -63,6 +63,24 @@ class Observation:
         )
         return [t for t in self.stages if t < window]
 
+    def client(self, text):
+        # The two clocks have different origins and checkpoints. Only the
+        # observed prefix and query count must match on these controlled links.
+        try:
+            queries, contact, connected, reply = map(int, text.split())
+        except ValueError:
+            raise AssertionError("Missing client timing") from None
+        values = [contact, connected, reply]
+        n = len(self.stages)
+        elapsed = values[:n]
+        require(queries == len(self.incoming), "Client discovery count mismatch")
+        require(values[n:] == [-1] * (3 - n), "Unexpected client checkpoint")
+        require(
+            elapsed == sorted(elapsed) and all(0 <= ms < 14000 for ms in elapsed),
+            "Inconsistent client time",
+        )
+        return elapsed
+
     @property
     def volume(self):
         return sum(self.incoming) + sum(self.outgoing) + sum(self.frames)
@@ -164,11 +182,23 @@ class Recorder:
         finally:
             self.current = None
         events = run.verify(window)
+        client = run.client(await line("TIMING"))
         volume = run.volume
         processing = None
         if run.answer is not None and run.request is not None:
             processing = round((run.answer - run.request) / MS, 2)
-        print(case, "stages_ms", events, "app_bytes", volume, "pc_ms", processing, flush=True)
+        print(
+            case,
+            "stages_ms",
+            events,
+            "app_bytes",
+            volume,
+            "pc_ms",
+            processing,
+            "client_ms",
+            client,
+            flush=True,
+        )
         await _until(run.start + window * MS)
         return events, volume
 

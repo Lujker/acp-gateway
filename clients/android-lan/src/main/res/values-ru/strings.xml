@@ -61,6 +61,17 @@
     <string name="get_title">Открыть отчёт</string>
     <string name="get_info">Откройте доступ к одному отчёту на ПК и введите его task_id. Первый запрос только читает состояние.</string>
     <string name="open">Прочитать с ПК</string>
+    <string name="timing_button">Этапы чтения · %1$d мс</string>
+    <string name="timing_interrupted">Этапы чтения · нет ответа</string>
+    <string name="timing_hide">Скрыть этапы</string>
+    <string name="timing_title">От начала чтения</string>
+    <string name="timing_contact">ПК найден</string>
+    <string name="timing_secure">Защищённая связь</string>
+    <string name="timing_reply">Ответ проверен</string>
+    <string name="timing_queries">Запросов поиска · %1$d</string>
+    <string name="timing_ms">%1$d мс</string>
+    <string name="timing_missing">Нет</string>
+    <string name="timing_help">Время на телефоне. «Нет» означает, что этап не подтверждён.</string>
     <string name="refresh">Обновить с ПК</string>
     <string name="choose_other">Другой отчёт</string>
     <string name="fresh">Ответ ПК</string>

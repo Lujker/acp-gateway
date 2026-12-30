@@ -98,6 +98,11 @@ public final class DesktopLink {
             try (LocalExchange link =
                     new LocalExchange(route, identity, pair, fields[5], port, call, CLOCK)) {
                 Report r = link.exchange();
+                ReportChannel.Timing timing = link.timing();
+                if (op == Report.Op.SHOW) {
+                    if (timing == null || timing.reply < 0)
+                        throw new AssertionError("Missing complete read timing");
+                } else if (timing != null) throw new AssertionError("Measured an action");
                 int flags = r.pending() ? 16 : 0;
                 for (Report.Op action : Report.Op.values()) {
                     if (r.permits(action)) flags |= 1 << action.code;

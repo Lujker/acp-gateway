@@ -61,6 +61,17 @@
     <string name="get_title">Open a report</string>
     <string name="get_info">Share one test report from your PC, then enter its task_id. The first request only reads its state.</string>
     <string name="open">Read from PC</string>
+    <string name="timing_button">Read stages · %1$d ms</string>
+    <string name="timing_interrupted">Read stages · no reply</string>
+    <string name="timing_hide">Hide read stages</string>
+    <string name="timing_title">Since the read started</string>
+    <string name="timing_contact">PC found</string>
+    <string name="timing_secure">Secure link</string>
+    <string name="timing_reply">Reply verified</string>
+    <string name="timing_queries">Discovery requests · %1$d</string>
+    <string name="timing_ms">%1$d ms</string>
+    <string name="timing_missing">No</string>
+    <string name="timing_help">Times on this phone. “No” means the step was not confirmed.</string>
     <string name="refresh">Refresh from PC</string>
     <string name="choose_other">Open another report</string>
     <string name="fresh">PC response</string>

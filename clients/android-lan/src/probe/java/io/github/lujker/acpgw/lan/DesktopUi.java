@@ -363,6 +363,41 @@ public final class DesktopUi {
         choice = null;
     }
 
+    // Check the rendered values on the same connection as the report, including lost replies.
+    private void readStages(boolean verified) throws Exception {
+        assertTrue(visible(R.id.read_times));
+        assertFalse(visible(R.id.timing_steps));
+        String title = label(R.id.read_times);
+        tap(R.id.read_times);
+        String searches = label(R.id.timing_queries);
+        assertTrue(
+                searches.equals(screen.getString(R.string.timing_queries, 1))
+                        || searches.equals(screen.getString(R.string.timing_queries, 2)));
+        int previous = 0;
+        boolean missing = false;
+        for (int id : new int[] {R.id.timing_contact, R.id.timing_secure, R.id.timing_reply}) {
+            String step = label(id);
+            if (screen.getString(R.string.timing_missing).equals(step)) {
+                missing = true;
+                continue;
+            }
+            assertFalse(missing);
+            int millis = Integer.parseInt(step.substring(0, step.indexOf(' ')));
+            assertTrue(millis >= previous && millis < ReportChannel.TOTAL_MS);
+            assertEquals(screen.getString(R.string.timing_ms, millis), step);
+            previous = millis;
+        }
+        assertEquals(verified, !missing);
+        assertEquals(
+                verified
+                        ? screen.getString(R.string.timing_button, previous)
+                        : screen.getString(R.string.timing_interrupted),
+                title);
+        tap(R.id.read_times);
+        assertFalse(visible(R.id.timing_steps));
+        assertEquals(title, label(R.id.read_times));
+    }
+
     private String step(String line) throws Exception {
         if (line.equals("SNAPSHOT")) return snapshot();
         if (line.equals("RIGHTS")) return rights();
@@ -370,6 +405,7 @@ public final class DesktopUi {
             tap(R.id.choose_other);
             assertTrue(visible(R.id.task_id));
             assertFalse(visible(R.id.result_id));
+            assertFalse(visible(R.id.read_times));
             return "choose";
         }
         if (line.startsWith("OPEN ")) return open(line.substring(5)) ? "dialog" : "disabled";
@@ -394,6 +430,11 @@ public final class DesktopUi {
             }
         } else throw new AssertionError();
         String state = snapshot();
+        if (line.startsWith("SHOW ")) readStages(state.endsWith(" fresh"));
+        else if (!line.equals("EXPIRE") && !line.equals("NO")) {
+            assertFalse(visible(R.id.read_times));
+            assertFalse(visible(R.id.timing_steps));
+        }
         return state.endsWith(" cached") ? "interrupted " + state : state;
     }
 
@@ -426,6 +467,7 @@ public final class DesktopUi {
             if (!restart) pair(System.getProperty("acp.test.port"), store, password);
             Arrays.fill(password, '\0');
             connect(local);
+            assertFalse(visible(R.id.read_times));
             reply(snapshot());
             String request;
             while ((request = input.readLine()) != null) reply(step(request));

@@ -70,6 +70,25 @@ The end of the window is exclusive. Byte counts cover discovery packets
 sent and received and stream application data at the PC. They exclude
 TLS and TCP overhead, TCP retransmission and the JVM process pipe.
 
+In the console, `stages_ms` gives the PC's observations inside the
+window. The separate `client_ms` field uses the client's clock from
+the start of the read. The client checks the discovery reply, then
+establishes TLS with the paired PC and receives its challenge. The
+last timestamp is taken at the end of the stream after the entire reply
+arrives. It is shown only if verification succeeds. All client times
+must precede the 14 s deadline. The harness compares the number of
+discovery requests and stages reached in this controlled trial. The two
+clocks start at different points and observe different events. Only the
+PC timestamps go into the JSON file.
+
+The [Android screen](android-lan.md#where-did-the-read-stop) shows the
+client times for a single manual read. The screenshots use a sample
+report and times from two local JVM trials. If your observation window
+starts with the read, copy the confirmed stages from one side before the
+end of that window. With a 2 s window, the examples give `[203, 212, 228]`
+and `[3, 14]`. Never fill an absent stage with zero. Missing data or a
+stopped observation cannot establish that the entire window was silent.
+
 | Sample with 2 s windows | Contacts | Connections | Replies | Reply p50 / p95 | Bytes per 6 windows |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | JVM and PC in Linux (WSL) | 10/12 | 8/12 | 6/12 | 113 / 321 ms | 1281 |

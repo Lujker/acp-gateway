@@ -363,6 +363,67 @@ public final class PanelTest {
     }
 
     @Test
+    @Config(sdk = 37, qualifiers = "ru-rRU-w390dp-h844dp-mdpi")
+    public void readStagesInRussian() throws Exception {
+        stages("ru");
+    }
+
+    @Test
+    @Config(sdk = 37, qualifiers = "en-rUS-w390dp-h844dp-mdpi")
+    public void readStagesInEnglish() throws Exception {
+        stages("en");
+    }
+
+    private void stages(String language) throws Exception {
+        pair();
+        pc.state = 2;
+        pc.flags = 1;
+        app.read(ReportTest.ID, path).execute();
+        panel.report(app);
+        panel.connection(WifiLinks.State.READY);
+        assertFalse(visible(R.id.read_times));
+        panel.timing(ReportChannel.Timing.of(2, 203, 212, 228));
+        render("times-short-" + language, 390, 844);
+        panel.toggleTiming();
+        assertTrue(visible(R.id.timing_steps));
+        render("times-ok-" + language, 390, 1040);
+        panel.toggleTiming();
+        assertFalse(visible(R.id.timing_steps));
+        app.pause();
+        panel.tick(app);
+        panel.timing(ReportChannel.Timing.of(1, 3, 14, -1));
+        panel.toggleTiming();
+        assertTrue(visible(R.id.timing_steps));
+        assertEquals(activity.getString(R.string.cached), text(R.id.freshness));
+        assertEquals(activity.getString(R.string.timing_missing), text(R.id.timing_reply));
+        render("times-lost-" + language, 390, 1100);
+        panel.connection(WifiLinks.State.PROTECTED);
+        assertFalse(visible(R.id.read_times));
+        assertFalse(visible(R.id.timing_steps));
+    }
+
+    @Test
+    @Config(sdk = 29, qualifiers = "ru-rRU-w320dp-h640dp-mdpi")
+    public void narrowReadStagesAtLargeType() throws Exception {
+        org.robolectric.RuntimeEnvironment.setFontScale(1.6f);
+        try {
+            panel = new Panel(activity, v -> {});
+            pair();
+            panel.choose(phone);
+            panel.connection(WifiLinks.State.READY);
+            panel.timing(ReportChannel.Timing.of(2, 13999, 13999, 13999));
+            render("times-large-short", 320, 1700);
+            panel.toggleTiming();
+            render("times-large-ok", 320, 1900);
+            panel.timing(ReportChannel.Timing.of(2, -1, -1, -1));
+            panel.toggleTiming();
+            render("times-large-empty", 320, 1900);
+        } finally {
+            org.robolectric.RuntimeEnvironment.setFontScale(1f);
+        }
+    }
+
+    @Test
     @Config(sdk = 37, qualifiers = "en-rUS-w390dp-h844dp-mdpi")
     public void guideRecoveryEnglish() throws Exception {
         guide("en");

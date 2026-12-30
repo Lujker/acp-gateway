@@ -69,6 +69,27 @@ public final class LinkTest {
         }
     }
 
+    @Test
+    public void timingAlwaysHasAnOrderedPrefixAndANonemptySearch() {
+        int[] values = {-2, -1, 0, 1, 200, 13999, 14000};
+        for (int q = 0; q <= 3; q++)
+            for (int first : values)
+                for (int second : values)
+                    for (int third : values) {
+                        int prior = 0;
+                        boolean missing = false, valid = q == 1 || q == 2;
+                        for (int ms : new int[] {first, second, third}) {
+                            if (ms == -1) missing = true;
+                            else {
+                                if (missing || ms < prior || ms >= 14000) valid = false;
+                                prior = ms;
+                            }
+                        }
+                        assertEquals(
+                                valid, ReportChannel.Timing.of(q, first, second, third) != null);
+                    }
+    }
+
     static class Gone implements LocalExchange.Route {
         int uses;
 

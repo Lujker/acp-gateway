@@ -131,3 +131,36 @@ async def test_window_does_not_finish_early_with_coarse_event_loop_clock(bench, 
     monkeypatch.setattr(bench.asyncio, "sleep", delay)
     await bench._until(1_000_000_000)
     assert waits == [1.0, 0.01, 0.001]
+
+
+@pytest.mark.parametrize(
+    ("case", "queries", "steps", "received", "client"),
+    [
+        ("read", 1, 3, "1 0 2 110", [0, 2, 110]),
+        ("second-query", 2, 3, "2 203 205 280", [203, 205, 280]),
+        ("no-discovery", 2, 0, "2 -1 -1 -1", []),
+        ("before-tls", 1, 1, "1 0 -1 -1", [0]),
+        ("no-reply", 1, 2, "1 2 15 -1", [2, 15]),
+        ("same-id", 1, 3, "1 0 0 0", [0, 0, 0]),
+    ],
+)
+def test_client_observes_the_same_attempt_from_its_own_clock(
+    bench, case, queries, steps, received, client
+):
+    capture = bench.Observation(case)
+    capture.incoming = [52] * queries
+    capture.stages = [1, 2, 3][:steps]
+    assert capture.client(received) == client
+    capture.incoming.append(52)
+    with pytest.raises(AssertionError):
+        capture.client(received)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["none", "1 4", "1 9 2 3", "1 0 10 14000", "1 0 3 8", "1 2 -1 4", "1 -1 -1 -1", "1 0 3 -2"],
+)
+def test_unknown_or_impossible_client_timing_is_not_a_measured_window(bench, reply):
+    capture = bench.Observation("no-reply", stages=[1, 2], incoming=[52])
+    with pytest.raises(AssertionError):
+        capture.client(reply)

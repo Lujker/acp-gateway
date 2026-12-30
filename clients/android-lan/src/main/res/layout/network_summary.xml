@@ -58,6 +58,8 @@
         android:layout_marginTop="10dp"
         android:visibility="gone" />
 
+    <include layout="@layout/read_timing" />
+
     <Button
         android:id="@+id/stop_wait"
         style="@style/Subtle"

@@ -43,10 +43,10 @@ library. Neither warning is suppressed.
 
 To render the guide images from the real views, run the following command.
 The PNGs in `build/panel-previews/testDebugUnitTest/` use a synthetic report.
-Only the `guide-*.png` previews are intended for the guides.
+The guides use `guide-*.png`, `times-ok-*.png` and `times-lost-*.png`.
 
 ```console
-gradle -PrenderPanels=true :testDebugUnitTest --tests "*PanelTest.guideRecovery*"
+gradle -PrenderPanels=true :testDebugUnitTest --tests "*PanelTest.guideRecovery*" --tests "*PanelTest.readStages*"
 ```
 
 ## Check the desktop protocol
@@ -68,7 +68,10 @@ To time the read-only path with the same dependencies, choose a new JSON
 file in a private directory. The [loopback study](../../docs/setup/radio-records.md#time-the-local-exchange)
 runs a JVM client and a temporary PC profile on the same host. It includes
 discovery loss, an interrupted connection and a dropped reply. It never
-runs a task. Allow about a minute with default settings.
+runs a task. The driver checks discovery counts and the completed stages
+on both sides. It prints the client's `client_ms` separately. The output
+file uses just the PC's observation windows. Allow about a minute with
+default settings.
 
 ```console
 python study_lan.py --jars JARS --out "$HOME/lan-trial.json"
@@ -86,7 +89,10 @@ gradle :writeDesktopClasspath
 python check_ui.py --robolectric-dir SDK_JAR_DIR
 ```
 
-The UI check runs two scenarios in separate temporary profiles. Pass
+The UI check runs two scenarios in separate temporary profiles. It opens
+the real [read stages](../../docs/setup/android-lan.md#where-did-the-read-stop)
+after a manual read and checks that confirmed actions, process restarts and
+permission loss do not expose old timings. Pass
 `--scenario recovery` or `--scenario access` to select one.
 
 - **Recovery** runs two JVM processes. The first goes through the picker

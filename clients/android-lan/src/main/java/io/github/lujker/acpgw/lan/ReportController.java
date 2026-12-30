@@ -30,6 +30,8 @@ final class ReportController implements Closeable {
     private Report saved;
     private boolean closed, reopen;
     private Job active;
+    // Ignore a posted result if another call or a pause intervened before the UI drew it.
+    private long observation;
 
     ReportController(
             PhoneStore store, PhoneStore.Profile profile, LongSupplier elapsed, LongSupplier wall) {
@@ -119,6 +121,7 @@ final class ReportController implements Closeable {
             throws IOException {
         ready(path);
         if (authorized != path) {
+            observation++;
             authorized = null;
             if (session != null) session.pause();
             throw unavailable();
@@ -129,6 +132,7 @@ final class ReportController implements Closeable {
 
     private Job start(LocalExchange.Route path, ReportSession.Call call, Report seen)
             throws IOException {
+        observation++;
         try {
             ReportChannel link = links.open(profile, path, call, elapsed);
             return active = new Job(profile, path, call, seen, link);
@@ -142,6 +146,7 @@ final class ReportController implements Closeable {
     void pause() {
         Job work;
         synchronized (this) {
+            observation++;
             authorized = null;
             if (session != null) session.pause();
             work = active;
@@ -172,8 +177,24 @@ final class ReportController implements Closeable {
         private final ReportSession.Call call;
         private final Report seen;
         private final ReportChannel link;
+        private final long observationAtStart = observation;
         private PhoneStore.Mark mark;
-        private boolean used, cancelled;
+        private boolean used, cancelled, answered;
+
+        ReportChannel.Timing timing() {
+            synchronized (ReportController.this) {
+                if (observationAtStart != observation
+                        || !used
+                        || active != null
+                        || closed
+                        || reopen
+                        || cancelled
+                        || !call.reading()) return null;
+                ReportChannel.Timing sample = link.timing();
+                if (sample == null || answered != (sample.reply >= 0)) return null;
+                return sample;
+            }
+        }
 
         private Job(
                 PhoneStore.Profile profile,
@@ -289,6 +310,7 @@ final class ReportController implements Closeable {
                         session.pause();
                         authorized = null;
                     }
+                    answered = finished;
                     active = null;
                 }
             }

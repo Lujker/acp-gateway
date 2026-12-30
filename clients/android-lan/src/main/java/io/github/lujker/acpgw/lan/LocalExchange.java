@@ -27,7 +27,6 @@ import javax.net.ssl.SSLSocketFactory;
 
 /** One foreground operation. Only discovery may make a second attempt. */
 final class LocalExchange implements ReportChannel {
-    private static final long TOTAL_MS = 14_000;
     private static final long SAMPLE_MS = 200;
     private static final int CANDIDATES = 16;
 
@@ -53,6 +52,12 @@ final class LocalExchange implements ReportChannel {
     private final long started;
     private boolean used, closed;
     private Closeable current;
+    private int questions, contact = -1, connected = -1, reply = -1;
+
+    @Override
+    public Timing timing() {
+        return call.reading() ? Timing.of(questions, contact, connected, reply) : null;
+    }
 
     LocalExchange(
             Route route,
@@ -114,10 +119,11 @@ final class LocalExchange implements ReportChannel {
         return (int) (budget - (current - started));
     }
 
-    private void check() throws IOException {
+    private int check() throws IOException {
         left(TOTAL_MS);
         route.check();
-        left(TOTAL_MS);
+        // Reuse the deadline check's elapsed clock. Observation never extends the budget.
+        return (int) TOTAL_MS - left(TOTAL_MS);
     }
 
     @Override
@@ -139,7 +145,7 @@ final class LocalExchange implements ReportChannel {
             check();
             SSLSocketFactory tls = identity.sockets(computer, pair.peer());
             InetAddress peer = discover();
-            check();
+            contact = check();
             try (Socket socket = new Socket(Proxy.NO_PROXY)) {
                 monitor(socket);
                 route.bind(socket);
@@ -189,6 +195,7 @@ final class LocalExchange implements ReportChannel {
                 long sent = clock.getAsLong();
                 socket.send(
                         new DatagramPacket(question, question.length, route.destination(), port));
+                questions++;
                 for (int i = 0; i < CANDIDATES; i++) {
                     long remaining = SAMPLE_MS - (clock.getAsLong() - sent);
                     if (remaining <= 0 || remaining > SAMPLE_MS) break;
@@ -231,7 +238,7 @@ final class LocalExchange implements ReportChannel {
             throw unavailable();
         byte[] nonce = receive(socket, 16);
         identity.certificate.checkValidity();
-        check();
+        connected = check();
         byte[] request = call.take(nonce, protocol);
         socket.getOutputStream().write(request);
         socket.getOutputStream().flush();
@@ -241,8 +248,10 @@ final class LocalExchange implements ReportChannel {
         socket.setSoTimeout(left(TOTAL_MS));
         if (socket.getInputStream().read() != -1)
             throw new IOException("Unexpected bytes after the report");
-        check();
-        return call.finish(answer);
+        int received = check();
+        Report result = call.finish(answer);
+        reply = received;
+        return result;
     }
 
     private byte[] receive(SSLSocket socket, int length) throws IOException {

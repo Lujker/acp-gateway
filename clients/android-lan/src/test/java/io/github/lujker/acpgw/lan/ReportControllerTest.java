@@ -55,6 +55,7 @@ public final class ReportControllerTest {
         int flags = 7, state;
         boolean lose;
         int opened, closed;
+        ReportChannel.Timing timing;
         CountDownLatch arrived, released;
         Runnable afterReply, beforeWrite;
 
@@ -71,6 +72,11 @@ public final class ReportControllerTest {
             opened++;
             return new ReportChannel() {
                 private boolean ended;
+
+                @Override
+                public Timing timing() {
+                    return timing;
+                }
 
                 @Override
                 public Report exchange() throws IOException {
@@ -127,6 +133,63 @@ public final class ReportControllerTest {
     public void setup() throws Exception {
         PhoneStoreTest.linked(vault);
         panel = open(vault);
+    }
+
+    @Test
+    public void aMeasurementOnlyDescribesTheFinishedRead() throws Exception {
+        pc.timing = ReportChannel.Timing.of(1, 0, 3, 10);
+        ReportController.Job read = panel.read(TASK, link);
+        assertNull(read.timing());
+        read.execute();
+        Report answer = panel.live();
+        assertSame(pc.timing, read.timing());
+        ReportController.Job action = panel.action(Report.Op.RUN, answer, link);
+        assertNull(action.timing());
+        pc.state = 2;
+        pc.flags = 1;
+        action.execute();
+        assertNull(action.timing());
+        assertNull(read.timing());
+        panel.close();
+        assertNull(read.timing());
+    }
+
+    @Test
+    public void onlyTheLastReadCanSupplyTheTimingAfterAnotherAttempt() throws Exception {
+        pc.timing = ReportChannel.Timing.of(1, 0, 3, 10);
+        ReportController.Job first = panel.read(TASK, link);
+        first.execute();
+        ReportController.Job second = panel.read(TASK, link);
+        assertNull(first.timing());
+        pc.lose = true;
+        pc.timing = ReportChannel.Timing.of(2, -1, -1, -1);
+        assertThrows(IOException.class, second::execute);
+        assertNull(first.timing());
+        assertSame(pc.timing, second.timing());
+        assertNull(panel.live());
+    }
+
+    @Test
+    public void timingCannotClaimAReplyAfterTheRouteWasLost() throws Exception {
+        pc.timing = ReportChannel.Timing.of(2, 200, 250, 300);
+        pc.afterReply = panel::pause;
+        ReportController.Job read = panel.read(TASK, link);
+        assertThrows(IOException.class, read::execute);
+        assertNull(read.timing());
+        assertNull(panel.live());
+    }
+
+    @Test
+    public void interruptedTimingHasNoAnswerOrAuthority() throws Exception {
+        pc.timing = ReportChannel.Timing.of(1, 12, 72, -1);
+        pc.lose = true;
+        ReportController.Job read = panel.read(TASK, link);
+        assertThrows(IOException.class, read::execute);
+        assertEquals(-1, read.timing().reply);
+        assertNull(panel.live());
+        assertNull(panel.profile().last);
+        panel.pause();
+        assertNull(read.timing());
     }
 
     private Report show() throws Exception {

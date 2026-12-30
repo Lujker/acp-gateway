@@ -172,8 +172,23 @@ public final class DesktopRecovery {
                         () -> System.nanoTime() / 1_000_000,
                         System::currentTimeMillis)) {
             say(snapshot(app));
+            ReportChannel.Timing timing = null;
             String line;
             while ((line = in.readLine()) != null) {
+                if (line.equals("TIMING")) {
+                    if (timing == null) say("none");
+                    else
+                        say(
+                                timing.queries
+                                        + " "
+                                        + timing.contact
+                                        + " "
+                                        + timing.connected
+                                        + " "
+                                        + timing.reply);
+                    continue;
+                }
+                timing = null;
                 String[] parts = line.split(" ");
                 try {
                     if (parts[0].equals("SHOW")) {
@@ -181,7 +196,12 @@ public final class DesktopRecovery {
                             say("disabled");
                             continue;
                         }
-                        app.read(parts[1], path).execute();
+                        ReportController.Job read = app.read(parts[1], path);
+                        try {
+                            read.execute();
+                        } finally {
+                            timing = read.timing();
+                        }
                     } else if (parts[0].equals("RUN")) {
                         Report shown = app.live();
                         if (!app.allows(Report.Op.RUN, shown)) {
