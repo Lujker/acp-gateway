@@ -32,6 +32,9 @@ final class Panel {
         host.setContentView(R.layout.gateway);
         root = host.findViewById(R.id.screen);
         root.setSaveFromParentEnabled(false);
+        if (Build.VERSION.SDK_INT >= 30)
+            root.setImportantForContentCapture(
+                    View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
         stage = host.findViewById(R.id.stage);
         navigation = host.findViewById(R.id.navigation);
         navigation.setOnClickListener(tap);

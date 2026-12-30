@@ -6,9 +6,9 @@
         android:labelFor="@+id/subnet" />
 
     <EditText
+        android:importantForAutofill="no"
         android:id="@+id/subnet"
-        style="@style/Field"
-        android:hint="@string/network_hint" />
+        style="@style/Field" />
 
     <TextView style="@style/Caption" android:text="@string/network_help" />
 
@@ -18,6 +18,7 @@
         android:labelFor="@+id/port" />
 
     <EditText
+        android:importantForAutofill="no"
         android:id="@+id/port"
         style="@style/Field"
         android:inputType="number"

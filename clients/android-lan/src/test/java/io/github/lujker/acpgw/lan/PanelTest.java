@@ -325,4 +325,45 @@ public final class PanelTest {
         panel.network(phone);
         render("settings-en", 320, 1080);
     }
+
+    private static int labels(View v, int id) {
+        if (v instanceof TextView && v.getLabelFor() == id && ((TextView) v).length() != 0)
+            return 1;
+        if (!(v instanceof ViewGroup)) return 0;
+        ViewGroup group = (ViewGroup) v;
+        int n = 0;
+        for (int i = 0; i < group.getChildCount(); i++) n += labels(group.getChildAt(i), id);
+        return n;
+    }
+
+    private void privateFields(int... ids) {
+        View screen = activity.findViewById(R.id.screen);
+        assertEquals(
+                View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
+                screen.getImportantForAutofill());
+        assertEquals(
+                View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS,
+                screen.getImportantForContentCapture());
+        for (int id : ids) {
+            TextView input = activity.findViewById(id);
+            assertEquals(1, labels(screen, id));
+            assertNull(input.getHint());
+            assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO, input.getImportantForAutofill());
+            assertFalse(input.isSaveEnabled());
+        }
+    }
+
+    @Test
+    public void visibleFieldLabelsRemainAfterTypingWithoutAutofillOrSavedValues() throws Exception {
+        try (PairOffer file = PhoneStoreTest.offer(phone)) {
+            panel.verify(file);
+            ((TextView) activity.findViewById(R.id.computer)).setText("mini");
+            privateFields(R.id.suffix, R.id.computer, R.id.subnet, R.id.port);
+        }
+        pair();
+        panel.network(phone);
+        privateFields(R.id.subnet, R.id.port);
+        panel.choose(phone);
+        privateFields(R.id.task_id);
+    }
 }

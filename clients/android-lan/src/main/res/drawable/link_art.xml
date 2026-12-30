@@ -1,5 +1,5 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="320dp" android:height="136dp"
+    android:width="200dp" android:height="85dp"
     android:viewportWidth="320" android:viewportHeight="136">
     <!-- The direct link is intentionally shown without a server or third hop. -->
     <path android:fillColor="#102833" android:pathData="M3,64 Q3,5 85,6 L245,6 Q318,6 318,68 Q318,130 255,130 L77,130 Q3,130 3,64 Z" />

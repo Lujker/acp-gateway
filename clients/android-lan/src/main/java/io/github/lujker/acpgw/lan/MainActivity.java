@@ -35,12 +35,12 @@ public final class MainActivity extends Activity {
         worker = new ForegroundWork(app);
         confirmation = new Confirmation(this);
         panel = new Panel(this, this::tap);
-        if (Build.VERSION.SDK_INT >= 33) unregisterBack = Back.register(this);
+        unregisterBack = Back.register(this);
     }
 
-    @android.annotation.TargetApi(33)
     private static final class Back {
         static Runnable register(MainActivity host) {
+            if (Build.VERSION.SDK_INT < 33) return null;
             OnBackInvokedDispatcher dispatcher = host.getOnBackInvokedDispatcher();
             OnBackInvokedCallback callback = host::back;
             dispatcher.registerOnBackInvokedCallback(

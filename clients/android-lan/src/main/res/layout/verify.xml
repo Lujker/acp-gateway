@@ -34,9 +34,9 @@
             android:labelFor="@+id/suffix" />
 
         <EditText
+            android:importantForAutofill="no"
             android:id="@+id/suffix"
             style="@style/Field"
-            android:hint="@string/hex_hint"
             android:inputType="textCapCharacters|textNoSuggestions"
             android:maxLength="32" />
     </LinearLayout>
@@ -47,9 +47,9 @@
         android:labelFor="@+id/computer" />
 
     <EditText
+        android:importantForAutofill="no"
         android:id="@+id/computer"
-        style="@style/Field"
-        android:hint="@string/name_hint" />
+        style="@style/Field" />
 
     <include layout="@layout/network_fields" />
 

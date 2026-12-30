@@ -31,14 +31,11 @@
     <string name="pc_compare">Выполните на ПК acpgw mesh show. Сравните весь отпечаток ниже с тем, что показан на экране ПК.</string>
     <string name="pc_pin">Отпечаток ПК · SHA-256</string>
     <string name="check_pin">Все 32 пары знаков совпадают</string>
-    <string name="suffix">Последние 8 знаков с ПК</string>
-    <string name="hex_hint">A1B2C3D4</string>
-    <string name="name_field">Mesh ID компьютера</string>
-    <string name="name_hint">Например, mini</string>
+    <string name="suffix">Последние 8 знаков с ПК без двоеточий</string>
+    <string name="name_field">Mesh ID компьютера, например mini</string>
     <string name="network_label">Подсеть Wi-Fi</string>
-    <string name="network_hint">192.168.10.0/24</string>
     <string name="port_label">Порт общего доступа</string>
-    <string name="network_help">Посмотрите acpgw mesh interfaces на ПК. Введите точную частную подсеть IPv4, в которой открыт доступ.</string>
+    <string name="network_help">Укажите подсеть из acpgw mesh interfaces на ПК, например 192.168.10.0/24.</string>
     <string name="finish_pair">Связать с этим ПК</string>
     <string name="pick_again">Выбрать другой файл</string>
     <string name="network_heading">Пара и сеть</string>
@@ -61,7 +58,6 @@
     <string name="wifi_missing_note">Android не предоставил сведения о сети. Проверьте доступ к Wi-Fi и откройте приложение снова.</string>
     <string name="pc_label">Связанный ПК</string>
     <string name="report_id">ID отчёта</string>
-    <string name="id_hint">32 знака · 0–9, a–f</string>
     <string name="get_title">Открыть отчёт</string>
     <string name="get_info">Откройте доступ к одному отчёту на ПК и введите его task_id. Первый запрос только читает состояние.</string>
     <string name="open">Прочитать с ПК</string>
@@ -128,4 +124,5 @@
     <string name="confirm_run">Прочитать</string>
     <string name="confirm_ask">Запросить</string>
     <string name="confirm_cancel">Отменить</string>
+    <string name="task_label">ID отчёта · 32 знака (0–9, a–f)</string>
 </resources>

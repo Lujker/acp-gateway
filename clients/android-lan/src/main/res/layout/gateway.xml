@@ -6,7 +6,6 @@
     android:fillViewport="true"
     android:clipToPadding="false"
     android:importantForAutofill="noExcludeDescendants"
-    android:importantForContentCapture="noExcludeDescendants"
     android:saveEnabled="false"
     android:focusable="true"
     android:focusableInTouchMode="true">

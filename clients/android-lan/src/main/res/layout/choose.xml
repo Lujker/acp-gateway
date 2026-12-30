@@ -11,13 +11,13 @@
 
     <TextView
         style="@style/FieldLabel"
-        android:text="@string/report_id"
+        android:text="@string/task_label"
         android:labelFor="@+id/task_id" />
 
     <EditText
+        android:importantForAutofill="no"
         android:id="@+id/task_id"
         style="@style/Field"
-        android:hint="@string/id_hint"
         android:inputType="textNoSuggestions|textMultiLine"
         android:imeOptions="flagNoPersonalizedLearning|actionDone"
         android:maxLines="3"

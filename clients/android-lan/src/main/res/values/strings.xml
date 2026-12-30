@@ -31,14 +31,11 @@
     <string name="pc_compare">On the PC, run acpgw mesh show. Compare the entire fingerprint below with the one on the PC screen.</string>
     <string name="pc_pin">PC fingerprint · SHA-256</string>
     <string name="check_pin">All 32 pairs of digits match</string>
-    <string name="suffix">Last 8 characters from the PC</string>
-    <string name="hex_hint">A1B2C3D4</string>
-    <string name="name_field">PC mesh ID</string>
-    <string name="name_hint">e.g. mini</string>
+    <string name="suffix">Last 8 characters from the PC, no colons</string>
+    <string name="name_field">PC mesh ID, e.g. mini</string>
     <string name="network_label">Wi-Fi subnet</string>
-    <string name="network_hint">192.168.10.0/24</string>
     <string name="port_label">Sharing port</string>
-    <string name="network_help">On the PC, use acpgw mesh interfaces. Enter the exact private IPv4 subnet used for sharing.</string>
+    <string name="network_help">Enter the exact subnet shown by acpgw mesh interfaces on the PC, e.g. 192.168.10.0/24.</string>
     <string name="finish_pair">Pair with this PC</string>
     <string name="pick_again">Choose another file</string>
     <string name="network_heading">Pair and network</string>
@@ -61,7 +58,6 @@
     <string name="wifi_missing_note">Android could not provide network information. Check Wi-Fi access and reopen the app.</string>
     <string name="pc_label">Paired PC</string>
     <string name="report_id">Report ID</string>
-    <string name="id_hint">32 characters · 0–9, a–f</string>
     <string name="get_title">Open a report</string>
     <string name="get_info">Share one test report from your PC, then enter its task_id. The first request only reads its state.</string>
     <string name="open">Read from PC</string>
@@ -128,4 +124,5 @@
     <string name="confirm_run">Read</string>
     <string name="confirm_ask">Request</string>
     <string name="confirm_cancel">Cancel task</string>
+    <string name="task_label">Report ID · 32 characters (0–9, a–f)</string>
 </resources>
