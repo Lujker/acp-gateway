@@ -13,7 +13,7 @@ import java.util.function.LongSupplier;
 public final class DesktopLink {
     private static final LongSupplier CLOCK = () -> System.nanoTime() / 1_000_000;
 
-    private static final class Loopback implements LocalExchange.Route {
+    static final class Loopback implements LocalExchange.Route {
         final InetAddress local, remote;
 
         Loopback(int localLast, int remoteLast) throws IOException {

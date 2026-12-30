@@ -37,7 +37,7 @@ def require(condition, reason):
         raise AssertionError(reason)
 
 
-def compile_device(folder, output):
+def compile_device(folder, output, *, recovery=False):
     java, javac = shutil.which("java"), shutil.which("javac")
     if not java or not javac:
         raise SystemExit("Install a JDK supporting Java 11 to run this check")
@@ -59,6 +59,17 @@ def compile_device(folder, output):
         "ReportData",
         "ReportSession",
     )
+    drivers = ["DesktopLink"]
+    if recovery:
+        classes += (
+            "AndroidFiles",
+            "Ipv4Lan",
+            "PairOffer",
+            "PhoneRecord",
+            "PhoneStore",
+            "ReportController",
+        )
+        drivers.append("DesktopRecovery")
     subprocess.run(  # noqa: S603 - fixed sources and verified test classpath
         [
             javac,
@@ -72,12 +83,12 @@ def compile_device(folder, output):
             "-d",
             output,
             *[main / (c + ".java") for c in classes],
-            tests / "DesktopLink.java",
+            *[tests / (c + ".java") for c in drivers],
         ],
         check=True,
         timeout=60,
     )
-    return java, "-cp", os.pathsep.join([str(output), *jars]), MODULE + ".DesktopLink"
+    return java, "-cp", os.pathsep.join([str(output), *jars]), MODULE + "." + drivers[-1]
 
 
 @asynccontextmanager
