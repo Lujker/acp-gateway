@@ -46,3 +46,20 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.18'
 }
+
+// Explicit host-only integration check. Neither the APK nor the regular unit suite
+// starts an exchange. Resolve exactly the same classes and resources as the unit tests.
+tasks.register('writeDesktopClasspath') {
+    group = 'verification'
+    description = 'Prepare the local classpath for check_ui.py (does not run it).'
+    def runtime = tasks.named('testDebugUnitTest', Test).get().classpath
+    def list = layout.buildDirectory.file('desktop-ui/classpath.list')
+    dependsOn(runtime)
+    outputs.file(list)
+    // The paths are absolute and belong to this checkout and its Gradle cache.
+    outputs.upToDateWhen { false }
+    doLast {
+        def paths = runtime.files.findAll { it.exists() }.collect { it.absolutePath }
+        list.get().asFile.setText(paths.join('\n'), 'UTF-8')
+    }
+}

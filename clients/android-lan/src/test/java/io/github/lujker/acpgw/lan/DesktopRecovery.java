@@ -19,7 +19,7 @@ import javax.crypto.SecretKey;
  * private test directory. Android never uses this provider or receives this code.
  */
 public final class DesktopRecovery {
-    private static final class TestKeys implements PhoneStore.Keys {
+    static final class TestKeys implements PhoneStore.Keys {
         private KeyPair phone;
         private SecretKey data, key;
 
