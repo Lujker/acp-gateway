@@ -69,11 +69,50 @@ change can advance one attempt at most every 15 seconds. The group model
 places 256 clients evenly across a 0.25–3.75 second interval to illustrate
 load. This is a deterministic comparison. A live group can cluster more.
 
-The route cases use the branch's real ordering function. A third route
-without two comparable samples currently keeps the whole configured order.
+The route cases use the original `quality` policy. A third route without
+two comparable samples keeps the whole configured order.
 A change of network with the same observations leaves the old preference in
 place. The experiment also prints the order after clearing observations.
 A failed trust check is never evidence that a different path is faster.
+
+## Reproduce the fallback ordering experiment
+
+```sh
+uv run --frozen --offline python scripts/study_routes.py
+uv run --frozen --offline pytest -q tests/unit/test_route_study.py
+```
+
+This offline comparison starts **after direct WSS failed**. The letters
+stand for three permitted paths. A and C share the last link to the
+dispatcher. A measured 700 ms twice and B measured 110 ms twice. C has
+no measurements. A successful C takes 40 ms in this model. A failed
+path takes one second. The 500 ms budget is an experiment parameter.
+
+```mermaid
+flowchart LR
+    PC --> A --> X["Shared exit"] --> D["Dispatcher"]
+    PC --> B --> Y["Other exit"] --> D
+    PC --> C --> X
+```
+
+The study takes all six initial orders and all 256 subsets of failed
+links, including loss of both exits. Exactly 486 of 1,536 combinations
+have a usable path. We count every combination equally and include
+unreachable cases. The counts do not estimate actual failure rates.
+
+| Strategy | Within 500 ms | Within 500 ms if A and B exchange speeds | Times C moved |
+|---|---:|---:|---:|
+| Existing `quality` with incomplete evidence | 128 | 128 | 0 |
+| Move measured paths ahead of C | 192 | 0 | 1,024 |
+| Keep C in place and compare A with B | 192 | 64 | 0 |
+
+Discarding old measurements at a network change gives 128 in the reversed
+case. The separate evidence sweep tests 9³ combinations of observations and
+four cost patterns. It counts crossings of proposed cost boundaries. The
+existing `quality` function does not receive those prices. Both alternatives
+keep cost boundaries and freeze the order on a trust failure. The last trial
+uses synthetic one-second samples to compare 120 decisions under rapid
+fluctuations. It does not change any probe interval or active connection.
 
 ## Explicit checkout configuration
 
