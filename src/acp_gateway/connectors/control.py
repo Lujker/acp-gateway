@@ -28,7 +28,7 @@ from acp_gateway.agents.tls import pin_certificate
 from acp_gateway.agents.transport import _NoRedirectConnect, pinned_client
 from acp_gateway.connectors import reconnect
 from acp_gateway.connectors.addresses import mesh_endpoint
-from acp_gateway.connectors.mesh import MeshNetwork, MeshRefused
+from acp_gateway.connectors.mesh import LocalGroupInactive, MeshNetwork, MeshRefused
 from acp_gateway.connectors.mesh_health import ReceivedHealth, monitor
 from acp_gateway.connectors.mesh_report import ReportedRoute
 from acp_gateway.connectors.mesh_selection import OrderReason
@@ -1007,22 +1007,33 @@ async def _run_connection(url, *, mesh=None, **options):
                 order_reason=order.reason,
                 path_numbers=[mesh.routes.index(item) + 1 for item in order.routes],
             )
-        async with contextlib.AsyncExitStack() as stack:
-            dial = (
-                _RelayDial(mesh, path, index, stack, order_reason=order.reason) if index else None
-            )
-            try:
-                return await _serve_connection(url, mesh=mesh, dial=dial, **options)
-            except MeshRefused as exc:
-                raise ConnectorAccessError(str(exc)) from None
-            except _EndpointUnreachable:
-                if index == len(order.routes):
-                    raise ConnectorUnavailable(
-                        "all configured dispatcher paths unavailable"
-                    ) from None
-                get_logger(__name__).info(
-                    "dispatcher path unavailable", computer_id=mesh.computer_id, via=path[1:]
+        try:
+            async with contextlib.AsyncExitStack() as stack:
+                dial = (
+                    _RelayDial(mesh, path, index, stack, order_reason=order.reason)
+                    if index
+                    else None
                 )
+                try:
+                    return await _serve_connection(url, mesh=mesh, dial=dial, **options)
+                except _EndpointUnreachable:
+                    if index == len(order.routes):
+                        raise ConnectorUnavailable(
+                            "all configured dispatcher paths unavailable"
+                        ) from None
+            # A local withdrawal can race with the interface lookup, the dial
+            # or its asynchronous cleanup. Check again before any later route.
+            if index:
+                mesh.check_groups(path)
+        except LocalGroupInactive:
+            raise ConnectorUnavailable(
+                "local discovery disabled, waiting for the dispatcher"
+            ) from None
+        except MeshRefused as exc:
+            raise ConnectorAccessError(str(exc)) from None
+        get_logger(__name__).info(
+            "dispatcher path unavailable", computer_id=mesh.computer_id, via=path[1:]
+        )
 
 
 async def _serve_connection(

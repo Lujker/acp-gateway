@@ -37,6 +37,10 @@ class MeshRefused(ValueError):
     """Identity, TLS or path policy failed. Do not select another path."""
 
 
+class LocalGroupInactive(MeshRefused):
+    """This process cannot use its own opt-in group. No remote rejection is implied."""
+
+
 class MeshUnavailable(OSError):
     """A trusted route is absent or at capacity."""
 
@@ -189,7 +193,8 @@ class MeshNetwork:
         if maintenance is not None and settings.listen:
             maintenance.services.append(self)
 
-    def _permissions(self, path):
+    def check_groups(self, path):
+        """Recheck only this machine's own group permissions on an existing path."""
         if not self._grouped:
             return ()
         idx = path.index(self.node)
@@ -197,7 +202,7 @@ class MeshNetwork:
         try:
             return tuple(self.discovery.require(peer) for peer in adjacent if peer in self._grouped)
         except ValueError:
-            raise MeshRefused("discovery group is no longer active") from None
+            raise LocalGroupInactive("local discovery group is no longer active") from None
 
     def maintenance_status(self):
         # A relay cannot inspect which agent is busy inside an encrypted stream.
@@ -249,6 +254,8 @@ class MeshNetwork:
             if isinstance(address, LanPeer):
                 try:
                     sock = await self.discovery.connect(peer, address.port)
+                except LocalGroupInactive:
+                    raise
                 except ValueError:
                     raise MeshRefused("mesh LAN discovery permission unavailable") from None
                 try:
@@ -288,6 +295,8 @@ class MeshNetwork:
                 raise _LostReply(confirmed) from None
             except ConnectionError:
                 raise _LostReply(confirmed) from None
+            except LocalGroupInactive:
+                raise
             except (ValueError, OSError, asyncio.LimitOverrunError):
                 raise MeshRefused("mesh neighbor authentication failed") from None
             if reply == _DOWN:
@@ -347,7 +356,7 @@ class MeshNetwork:
         try:
             async with asyncio.timeout(_HANDSHAKE):
                 try:
-                    pairs = self._permissions(path)
+                    pairs = self.check_groups(path)
                 except MeshRefused:
                     self.history.refused_at = monotonic()
                     writer.write(_DENIED)
@@ -362,7 +371,7 @@ class MeshNetwork:
                 if start[:3] not in {b"\x16\x03\x01", b"\x16\x03\x03"} or start[5] != 1:
                     return
                 try:
-                    self._permissions(path)
+                    self.check_groups(path)
                 except MeshRefused:
                     return
                 upstream[1].write(start)
@@ -503,7 +512,7 @@ class MeshNetwork:
             raise MeshUnavailable("mesh setup timed out") from None
 
         try:
-            pairs = self._permissions(path)
+            pairs = self.check_groups(path)
             with contextlib.ExitStack() as stack:
                 first, second = socket.socketpair()
                 stack.callback(first.close)

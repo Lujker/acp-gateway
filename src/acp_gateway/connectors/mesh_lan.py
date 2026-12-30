@@ -119,8 +119,9 @@ async def _tcp(choice: Candidate, port: int):
 
 
 class Discovery:
-    def __init__(self, interfaces, pairs, incoming):
+    def __init__(self, interfaces, pairs, incoming, *, grouped=()):
         self.interfaces = interfaces
+        self._grouped = frozenset(grouped)
         self.pairs = pairs
         self.incoming = {name: pairs[name] for name in incoming if name in pairs}
         self._budget = Rate(8)
@@ -141,11 +142,15 @@ class Discovery:
         # Revoking discovery must leave the direct dispatcher route available.
         for name in sorted(wanted - pairs.keys()):
             get_logger(__name__).warning("LAN discovery key unavailable", neighbor=name)
-        return cls(settings.lan_interfaces, pairs, incoming & wanted)
+        return cls(settings.lan_interfaces, pairs, incoming & wanted, grouped=grouped)
 
     def require(self, peer):
         pair = self.pairs.get(peer)
         if pair is None or not pair.current():
+            if peer in self._grouped:
+                from acp_gateway.connectors.mesh import LocalGroupInactive
+
+                raise LocalGroupInactive("local discovery group is no longer active")
             raise ValueError("LAN discovery permission missing, expired or changed")
         return pair
 

@@ -29,6 +29,7 @@ def fixture(*routes, interval=60, mode="quality"):
         settings=settings,
         url=URL,
         routes=settings.routes("home"),
+        check_groups=lambda path: (),
         history=mesh_health.ProbeHistory(),
     )
 
