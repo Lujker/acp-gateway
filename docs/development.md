@@ -4,8 +4,8 @@
 
 Use a source checkout for development. For deployment, use the
 [uv/PyPI installation guide](setup/self-install-pypi.ru.md).
-The source version is `0.2.8`. Changes on a working branch are separate from
-published artifacts; see the [current Telegram journal](items/telegram-recovery.ru.md).
+Check the source version in [pyproject.toml](../pyproject.toml) and the
+[published release status](project-status.md) separately.
 Development does not rebuild or publish an installed version.
 
 ## Checkout and environment
@@ -38,6 +38,42 @@ Integration tests use recorded ACP fixtures and fake agents/Bot API; passing
 them does not imply live provider, Telegram or reboot acceptance.
 Recorded Goose traffic is in `tests/fixtures/acp/`. Sanitize new recordings
 with `scripts/sanitize_fixture.py` before committing.
+
+## Reproduce the contact window experiment
+
+Run the deterministic study from the project root on the dynamic mesh branch.
+It needs the development environment above. It uses no credentials, network
+interfaces, agent sessions or remote traffic.
+
+```sh
+uv run --frozen --offline python scripts/study_contacts.py
+uv run --frozen --offline pytest -q tests/unit/test_contact_windows.py tests/unit/test_mesh_selection.py
+```
+
+A round starts with a direct attempt. Its cost includes any allowed fallbacks.
+A hit means that a round started during the contact. It can still fail before
+registration. Try the three half-open windows [17, 24), [20, 27) and [20, 50)
+with fast failures and with two seconds of work per round. The sweep varies
+the start from 20 through 139 seconds and samples 16 fixed jitter positions
+per start. The 95th percentile includes late attempts.
+
+| Model with immediate failures | Missed 7 s windows out of 1,920 | 95th percentile | Rounds in 5 minutes without events |
+| --- | ---: | ---: | ---: |
+| Original timer up to 30 s | 1,472 | 28 s | 14 |
+| Timer capped at 5 s | 0 | 4 s | 62 |
+| Timer plus a prompt local notification | 0 | 3.64 s | 14 |
+
+A five-second notification delay raises the last row to 736 misses. With
+no notification the original timer applies. In the notification model a
+change can advance one attempt at most every 15 seconds. The group model
+places 256 clients evenly across a 0.25–3.75 second interval to illustrate
+load. This is a deterministic comparison. A live group can cluster more.
+
+The route cases use the branch's real ordering function. A third route
+without two comparable samples currently keeps the whole configured order.
+A change of network with the same observations leaves the old preference in
+place. The experiment also prints the order after clearing observations.
+A failed trust check is never evidence that a different path is faster.
 
 ## Explicit checkout configuration
 
