@@ -71,7 +71,9 @@
     <string name="timing_queries">Discovery requests · %1$d</string>
     <string name="timing_ms">%1$d ms</string>
     <string name="timing_missing">No</string>
-    <string name="timing_help">Times on this phone. “No” means the step was not confirmed.</string>
+    <string name="timing_bytes">Sent %1$d B · Received %2$d B</string>
+    <string name="timing_bytes_unknown">Byte counts unavailable</string>
+    <string name="timing_help">Measured on this phone, excluding TLS and network headers. “No” means the step was not confirmed. Sending does not guarantee delivery.</string>
     <string name="refresh">Refresh from PC</string>
     <string name="choose_other">Open another report</string>
     <string name="fresh">PC response</string>

@@ -16,7 +16,7 @@ from time import monotonic, time
 
 import pytest
 
-from acp_gateway.connectors import offline
+from acp_gateway.connectors import mesh_lan, offline
 from acp_gateway.connectors.mesh_identity import MeshIdentity
 from acp_gateway.connectors.mesh_lan_keys import install
 from acp_gateway.connectors.offline_contact import Contact, interfaces
@@ -180,6 +180,7 @@ async def exchange(tmp, line, patch):
     async with open_report(key, legacy=True, allow_run=True) as (send, _, _):
         await send("SHOW", "ID PREPARED 1 v1 0 0 0")
         await send("RUN", "disabled")
+        require(await line("BYTES") == "none", "A disabled action kept an old reading")
     async with open_report(key, allow_cancel=True) as (send, _, _):
         original = asyncio.StreamWriter.write
 
@@ -189,8 +190,37 @@ async def exchange(tmp, line, patch):
         with patch.context() as malformed:
             malformed.setattr(asyncio.StreamWriter, "write", extra_byte)
             await send("SHOW", "unavailable")
+        require(await line("BYTES") == "-1 -1", "Unexpected trailing bytes were counted as exact")
         await send("CANCEL", "disabled")
-        await send("SHOW", "ID PREPARED 5 v2 0 0 0")
+
+        def partial(writer, data):
+            return original(writer, data[:17] if len(data) == 115 else data)
+
+        with patch.context() as short:
+            short.setattr(asyncio.StreamWriter, "write", partial)
+            await send("SHOW", "unavailable")
+        require(await line("BYTES") == "101 85", "Partial reply counted as a complete reply")
+        await send("CANCEL", "disabled")
+
+        def unusable(writer, data):
+            # A complete frame from the fixture with a different echoed request.
+            return original(writer, bytes(115) if len(data) == 115 else data)
+
+        with patch.context() as mismatch:
+            mismatch.setattr(asyncio.StreamWriter, "write", unusable)
+            await send("SHOW", "unavailable")
+        require(await line("BYTES") == "101 183", "Unverified bytes are still application reads")
+        await send("CANCEL", "disabled")
+
+        def pieces(writer, data):
+            if len(data) in (16, 115):
+                original(writer, data[:5])
+                return original(writer, data[5:])
+            return original(writer, data)
+
+        with patch.context() as split:
+            split.setattr(asyncio.StreamWriter, "write", pieces)
+            await send("SHOW", "ID PREPARED 5 v2 0 0 0")
         await send("RUN", "disabled")
     async with open_report(key, allow_run=True, allow_cancel=True) as (send, _, _):
         await send("CANCEL", "unconfirmed")
@@ -212,6 +242,19 @@ async def exchange(tmp, line, patch):
 
     key = prepare()
     async with open_report(key, allow_run=True) as (send, _, _):
+        reply = mesh_lan.reply
+        filtered = []
+
+        def unrelated(*args):
+            data = reply(*args)
+            filtered.append(len(data))
+            return data + b"x"
+
+        with patch.context() as noisy:
+            noisy.setattr(mesh_lan, "reply", unrelated)
+            await send("SHOW", "unavailable")
+        require(filtered == [52, 52], "Did not exercise two ambiguous replies")
+        require(await line("BYTES") == "-1 -1", "Ambiguous traffic appeared measured")
         await send("SHOW", "unavailable", name="another")
         await send("SHOW", "ID PREPARED 3 v2 0 0 0")
         original = asyncio.StreamWriter.write
@@ -228,6 +271,7 @@ async def exchange(tmp, line, patch):
             loss.setattr(asyncio.StreamWriter, "write", lose_after_commit)
             await send("RUN", "unconfirmed")
         require(dropped == [True], "Did not lose the saved result")
+        require(await line("BYTES") == "none", "An interrupted action exposed measurements")
         await send("RUN", "disabled")
         island.client = "127.0.0.8"
         await send("SHOW", "ID SUCCEEDED 1 v2 47 1 2")

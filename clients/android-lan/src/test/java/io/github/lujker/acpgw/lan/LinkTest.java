@@ -90,6 +90,36 @@ public final class LinkTest {
                     }
     }
 
+    @Test
+    public void incompleteByteCountsDoNotFabricateAZeroOrHideValidTimes() {
+        for (int[] pair :
+                new int[][] {
+                    {-1, -1},
+                    {-1, 183},
+                    {101, -1},
+                    {0, 0},
+                    {85, 183},
+                    {101, 138},
+                    {101, 182},
+                    {101, 184},
+                    {153, 183},
+                    {Integer.MAX_VALUE, Integer.MAX_VALUE}
+                }) {
+            ReportChannel.Timing measured =
+                    ReportChannel.Timing.of(1, 10, 11, 12, pair[0], pair[1]);
+            assertEquals(12, measured.reply);
+            assertEquals(-1, measured.sentBytes);
+            assertEquals(-1, measured.receivedBytes);
+        }
+        assertEquals(-1, ReportChannel.Timing.of(1, 1, 2, 3).sentBytes);
+        assertEquals(0, ReportChannel.Timing.of(2, -1, -1, -1, 104, 0).receivedBytes);
+        assertEquals(57, ReportChannel.Timing.of(1, 1, -1, -1, 52, 57).receivedBytes);
+        assertEquals(85, ReportChannel.Timing.of(1, 1, 2, -1, 101, 85).receivedBytes);
+        assertEquals(183, ReportChannel.Timing.of(1, 1, 2, -1, 101, 183).receivedBytes);
+        assertEquals(85, ReportChannel.Timing.of(1, 1, 2, 3, 85, 138).sentBytes);
+        assertEquals(153, ReportChannel.Timing.of(2, 1, 2, 3, 153, 183).sentBytes);
+    }
+
     static class Gone implements LocalExchange.Route {
         int uses;
 

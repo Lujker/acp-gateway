@@ -64,7 +64,7 @@ def test_local_controller_guide(suffix, language):
         encoding="utf-8"
     )
     sizes = dict.fromkeys(("welcome", "access", "unknown", "result", "saved"), 844)
-    sizes.update({"times-ok": 1040, "times-lost": 1100})
+    sizes.update({"times-ok": 1120, "times-lost": 1180})
     for name, height in sizes.items():
         image = f"images/android-lan/{name}-{language}.png"
         assert image in guide

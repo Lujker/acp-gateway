@@ -53,10 +53,14 @@ final class LocalExchange implements ReportChannel {
     private boolean used, closed;
     private Closeable current;
     private int questions, contact = -1, connected = -1, reply = -1;
+    private int sentBytes, receivedBytes;
+    private boolean writing, ambiguous;
 
     @Override
     public Timing timing() {
-        return call.reading() ? Timing.of(questions, contact, connected, reply) : null;
+        if (!call.reading()) return null;
+        if (writing || ambiguous) return Timing.of(questions, contact, connected, reply);
+        return Timing.of(questions, contact, connected, reply, sentBytes, receivedBytes);
     }
 
     LocalExchange(
@@ -193,8 +197,11 @@ final class LocalExchange implements ReportChannel {
                 byte[] buffer = new byte[LanPair.PACKET_BYTES + 1];
                 check();
                 long sent = clock.getAsLong();
+                writing = true;
                 socket.send(
                         new DatagramPacket(question, question.length, route.destination(), port));
+                writing = false;
+                sentBytes += question.length;
                 questions++;
                 for (int i = 0; i < CANDIDATES; i++) {
                     long remaining = SAMPLE_MS - (clock.getAsLong() - sent);
@@ -206,6 +213,10 @@ final class LocalExchange implements ReportChannel {
                     } catch (SocketTimeoutException timeout) {
                         break;
                     }
+                    // An unrelated, late or truncated datagram makes this count ambiguous.
+                    // Keep the existing discovery rules even when we cannot show a count.
+                    boolean prior = ambiguous;
+                    ambiguous = true;
                     if (packet.getLength() != LanPair.PACKET_BYTES
                             || packet.getPort() < 1024
                             || !route.permits(packet.getAddress())) continue;
@@ -215,7 +226,11 @@ final class LocalExchange implements ReportChannel {
                             (InetSocketAddress) packet.getSocketAddress())) {
                         check();
                         long age = clock.getAsLong() - sent;
-                        if (age >= 0 && age < SAMPLE_MS) return packet.getAddress();
+                        if (age >= 0 && age < SAMPLE_MS) {
+                            receivedBytes += packet.getLength();
+                            ambiguous = prior;
+                            return packet.getAddress();
+                        }
                         break;
                     }
                 }
@@ -240,14 +255,19 @@ final class LocalExchange implements ReportChannel {
         identity.certificate.checkValidity();
         connected = check();
         byte[] request = call.take(nonce, protocol);
+        writing = true;
         socket.getOutputStream().write(request);
         socket.getOutputStream().flush();
+        writing = false;
+        sentBytes += request.length;
         byte[] answer =
                 receive(socket, Report.V1.equals(protocol) ? Report.LEGACY_SIZE : Report.SIZE);
         // One answer per connection. Never expose controls from a valid prefix.
         socket.setSoTimeout(left(TOTAL_MS));
-        if (socket.getInputStream().read() != -1)
+        if (socket.getInputStream().read() != -1) {
+            ambiguous = true;
             throw new IOException("Unexpected bytes after the report");
+        }
         int received = check();
         Report result = call.finish(answer);
         reply = received;
@@ -262,6 +282,7 @@ final class LocalExchange implements ReportChannel {
             socket.setSoTimeout(left(TOTAL_MS));
             int size = input.read(result, offset, length - offset);
             if (size < 0) throw new EOFException("Incomplete report");
+            receivedBytes += size;
             offset += size;
         }
         return result;

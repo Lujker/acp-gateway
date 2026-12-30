@@ -382,21 +382,23 @@ public final class PanelTest {
         panel.report(app);
         panel.connection(WifiLinks.State.READY);
         assertFalse(visible(R.id.read_times));
-        panel.timing(ReportChannel.Timing.of(2, 203, 212, 228));
+        panel.timing(ReportChannel.Timing.of(2, 203, 212, 228, 153, 183));
         render("times-short-" + language, 390, 844);
         panel.toggleTiming();
         assertTrue(visible(R.id.timing_steps));
-        render("times-ok-" + language, 390, 1040);
+        assertEquals(activity.getString(R.string.timing_bytes, 153, 183), text(R.id.timing_bytes));
+        render("times-ok-" + language, 390, 1120);
         panel.toggleTiming();
         assertFalse(visible(R.id.timing_steps));
         app.pause();
         panel.tick(app);
-        panel.timing(ReportChannel.Timing.of(1, 3, 14, -1));
+        panel.timing(ReportChannel.Timing.of(1, 3, 14, -1, 101, 68));
         panel.toggleTiming();
         assertTrue(visible(R.id.timing_steps));
         assertEquals(activity.getString(R.string.cached), text(R.id.freshness));
         assertEquals(activity.getString(R.string.timing_missing), text(R.id.timing_reply));
-        render("times-lost-" + language, 390, 1100);
+        assertEquals(activity.getString(R.string.timing_bytes, 101, 68), text(R.id.timing_bytes));
+        render("times-lost-" + language, 390, 1180);
         panel.connection(WifiLinks.State.PROTECTED);
         assertFalse(visible(R.id.read_times));
         assertFalse(visible(R.id.timing_steps));
@@ -411,13 +413,15 @@ public final class PanelTest {
             pair();
             panel.choose(phone);
             panel.connection(WifiLinks.State.READY);
-            panel.timing(ReportChannel.Timing.of(2, 13999, 13999, 13999));
+            panel.timing(ReportChannel.Timing.of(2, 13999, 13999, 13999, 153, 183));
             render("times-large-short", 320, 1700);
             panel.toggleTiming();
-            render("times-large-ok", 320, 1900);
-            panel.timing(ReportChannel.Timing.of(2, -1, -1, -1));
+            render("times-large-ok", 320, 2040);
+            panel.timing(ReportChannel.Timing.of(2, -1, -1, -1, 104, 0));
             panel.toggleTiming();
-            render("times-large-empty", 320, 1900);
+            assertEquals(
+                    activity.getString(R.string.timing_bytes, 104, 0), text(R.id.timing_bytes));
+            render("times-large-empty", 320, 2040);
         } finally {
             org.robolectric.RuntimeEnvironment.setFontScale(1f);
         }

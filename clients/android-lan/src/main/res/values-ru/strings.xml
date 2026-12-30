@@ -71,7 +71,9 @@
     <string name="timing_queries">Запросов поиска · %1$d</string>
     <string name="timing_ms">%1$d мс</string>
     <string name="timing_missing">Нет</string>
-    <string name="timing_help">Время на телефоне. «Нет» означает, что этап не подтверждён.</string>
+    <string name="timing_bytes">Отправлено %1$d Б · Принято %2$d Б</string>
+    <string name="timing_bytes_unknown">Объём данных неизвестен</string>
+    <string name="timing_help">Замер на телефоне без учёта TLS и сетевых заголовков. «Нет» — этап не подтверждён. Отправка не гарантирует доставку.</string>
     <string name="refresh">Обновить с ПК</string>
     <string name="choose_other">Другой отчёт</string>
     <string name="fresh">Ответ ПК</string>

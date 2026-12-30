@@ -136,12 +136,12 @@ async def test_window_does_not_finish_early_with_coarse_event_loop_clock(bench, 
 @pytest.mark.parametrize(
     ("case", "queries", "steps", "received", "client"),
     [
-        ("read", 1, 3, "1 0 2 110", [0, 2, 110]),
-        ("second-query", 2, 3, "2 203 205 280", [203, 205, 280]),
-        ("no-discovery", 2, 0, "2 -1 -1 -1", []),
-        ("before-tls", 1, 1, "1 0 -1 -1", [0]),
-        ("no-reply", 1, 2, "1 2 15 -1", [2, 15]),
-        ("same-id", 1, 3, "1 0 0 0", [0, 0, 0]),
+        ("read", 1, 3, "1 0 2 110 101 183", [0, 2, 110]),
+        ("second-query", 2, 3, "2 203 205 280 153 183", [203, 205, 280]),
+        ("no-discovery", 2, 0, "2 -1 -1 -1 104 0", []),
+        ("before-tls", 1, 1, "1 0 -1 -1 52 52", [0]),
+        ("no-reply", 1, 2, "1 2 15 -1 101 68", [2, 15]),
+        ("same-id", 1, 3, "1 0 0 0 101 183", [0, 0, 0]),
     ],
 )
 def test_client_observes_the_same_attempt_from_its_own_clock(
@@ -150,7 +150,10 @@ def test_client_observes_the_same_attempt_from_its_own_clock(
     capture = bench.Observation(case)
     capture.incoming = [52] * queries
     capture.stages = [1, 2, 3][:steps]
-    assert capture.client(received) == client
+    capture.outgoing = [52] if steps else []
+    capture.frames = [16, 49, 115] if steps == 3 else [16, 49] if steps == 2 else []
+    clock, sent, read = capture.client(received)
+    assert clock == client and sent + read == capture.volume
     capture.incoming.append(52)
     with pytest.raises(AssertionError):
         capture.client(received)
@@ -161,6 +164,19 @@ def test_client_observes_the_same_attempt_from_its_own_clock(
     ["none", "1 4", "1 9 2 3", "1 0 10 14000", "1 0 3 8", "1 2 -1 4", "1 -1 -1 -1", "1 0 3 -2"],
 )
 def test_unknown_or_impossible_client_timing_is_not_a_measured_window(bench, reply):
-    capture = bench.Observation("no-reply", stages=[1, 2], incoming=[52])
+    capture = bench.Observation(
+        "no-reply", stages=[1, 2], incoming=[52], outgoing=[52], frames=[16, 49]
+    )
     with pytest.raises(AssertionError):
-        capture.client(reply)
+        capture.client(reply + " 101 68")
+
+
+@pytest.mark.parametrize(
+    "counts", ["", "101", "-1 -1", "68 101", "100 69", "101 183", "101 0", "101 68 0"]
+)
+def test_byte_totals_need_both_directions_even_after_a_lost_reply(bench, counts):
+    capture = bench.Observation(
+        "no-reply", stages=[1, 2], incoming=[52], outgoing=[52], frames=[16, 49]
+    )
+    with pytest.raises(AssertionError):
+        capture.client("1 0 3 -1 " + counts)

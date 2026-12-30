@@ -120,13 +120,24 @@ In the first example the phone sent two discovery requests. It found
 the PC at 203 ms, established a secure link at 212 ms and received a
 verified reply at 228 ms. All times start at the beginning of the read.
 Do not add them up. In the second example the phone established a link
-but could not confirm the reply. The counts below come from the saved copy.
-Refresh the same report to reconcile it. Do not repeat the action.
+but could not confirm the reply. The 47, 1 and 2 below are from the saved
+copy. Refresh the same report to reconcile it. Do not repeat the action.
+
+The phone counts application bytes for this read, including discovery.
+It sent 153 B and received 183 B in the first example. In the second it
+sent 101 B and received 68 B before any report data arrived. Sent bytes
+indicate a completed local write. A byte count cannot confirm delivery
+or a valid result. Look for **Reply verified**.
+
+After an interruption the count can include part of a reply. An uncertain
+write or unexpected discovery packet makes the counts unavailable.
+**Received 0 B** means the app read no bytes in this attempt. This does
+not measure radio use, other apps, TLS overhead or network headers.
 
 **No** means the phone could not confirm that stage. **0 ms** is a valid
 reading at millisecond resolution. The button may be absent if discovery
-never started or access was revoked. The profile does not store timings.
-They disappear when the network changes, you leave the screen or another
+never started or access was revoked. The profile does not store these
+measurements. They disappear when the network changes, you leave the screen or another
 operation starts. [Record an observation](radio-records.md#time-the-local-exchange).
 
 ## 3. Optionally authorize one action

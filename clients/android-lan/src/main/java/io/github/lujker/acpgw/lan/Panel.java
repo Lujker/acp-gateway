@@ -270,7 +270,8 @@ final class Panel {
                     R.id.timing_contact,
                     R.id.timing_secure,
                     R.id.timing_reply,
-                    R.id.timing_queries
+                    R.id.timing_queries,
+                    R.id.timing_bytes
                 }) {
             text(id, "");
         }
@@ -288,6 +289,11 @@ final class Panel {
         elapsed(R.id.timing_secure, times.connected);
         elapsed(R.id.timing_reply, times.reply);
         text(R.id.timing_queries, string(R.string.timing_queries, times.queries));
+        text(
+                R.id.timing_bytes,
+                times.sentBytes < 0
+                        ? string(R.string.timing_bytes_unknown)
+                        : string(R.string.timing_bytes, times.sentBytes, times.receivedBytes));
         String title =
                 times.reply < 0
                         ? string(R.string.timing_interrupted)

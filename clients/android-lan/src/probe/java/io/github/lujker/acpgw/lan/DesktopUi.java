@@ -373,6 +373,17 @@ public final class DesktopUi {
         assertTrue(
                 searches.equals(screen.getString(R.string.timing_queries, 1))
                         || searches.equals(screen.getString(R.string.timing_queries, 2)));
+        if (verified) {
+            int discovery =
+                    searches.equals(screen.getString(R.string.timing_queries, 1)) ? 52 : 104;
+            boolean legacy =
+                    visible(R.id.hint)
+                            && label(R.id.hint).equals(screen.getString(R.string.legacy_note));
+            int sent = discovery + (legacy ? 33 : 49);
+            assertEquals(
+                    screen.getString(R.string.timing_bytes, sent, legacy ? 138 : 183),
+                    label(R.id.timing_bytes));
+        }
         int previous = 0;
         boolean missing = false;
         for (int id : new int[] {R.id.timing_contact, R.id.timing_secure, R.id.timing_reply}) {

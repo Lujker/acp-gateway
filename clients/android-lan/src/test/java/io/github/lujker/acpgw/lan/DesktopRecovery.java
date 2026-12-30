@@ -185,7 +185,11 @@ public final class DesktopRecovery {
                                         + " "
                                         + timing.connected
                                         + " "
-                                        + timing.reply);
+                                        + timing.reply
+                                        + " "
+                                        + timing.sentBytes
+                                        + " "
+                                        + timing.receivedBytes);
                     continue;
                 }
                 timing = null;

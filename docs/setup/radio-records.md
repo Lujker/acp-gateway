@@ -81,6 +81,15 @@ discovery requests and stages reached in this controlled trial. The two
 clocks start at different points and observe different events. Only the
 PC timestamps go into the JSON file.
 
+`client_sent` and `client_read` show application bytes written and read
+by the client in one attempt. This fixture cross-checks each direction
+independently against the PC. Dropping the first discovery request gives
+153 and 183 B. Dropping the reply after the request gives 101 and 68 B.
+`app_bytes` already includes both directions on the PC. Do not add the
+client values to it. On a real network the two sides can differ. Measure
+the entire interval at one endpoint. A single screenshot cannot account
+for other attempts or idle traffic.
+
 The [Android screen](android-lan.md#where-did-the-read-stop) shows the
 client times for a single manual read. The screenshots use a sample
 report and times from two local JVM trials. If your observation window

@@ -272,7 +272,7 @@ public final class MainActivityTest {
 
     @Test
     public void timesOnlyDescribeAnExplicitReadAndNeverSendAnother() throws Exception {
-        app.pc.timing = ReportChannel.Timing.of(1, 0, 7, 42);
+        app.pc.timing = ReportChannel.Timing.of(1, 0, 7, 42, 101, 183);
         read();
         assertTrue(visible(R.id.read_times));
         assertFalse(visible(R.id.timing_steps));
@@ -281,20 +281,24 @@ public final class MainActivityTest {
         assertEquals(screen.getString(R.string.timing_ms, 0), label(R.id.timing_contact));
         assertEquals(screen.getString(R.string.timing_ms, 7), label(R.id.timing_secure));
         assertEquals(screen.getString(R.string.timing_ms, 42), label(R.id.timing_reply));
+        assertEquals(screen.getString(R.string.timing_bytes, 101, 183), label(R.id.timing_bytes));
         assertTrue(visible(R.id.op_run));
         tap(R.id.read_times);
         assertFalse(visible(R.id.timing_steps));
         sent(Report.Op.SHOW);
         app.pc.lose = true;
-        app.pc.timing = ReportChannel.Timing.of(1, 1, 12, -1);
+        app.pc.timing = ReportChannel.Timing.of(1, 1, 12, -1, 101, 68);
         tap(R.id.refresh);
         assertFalse(visible(R.id.read_times));
+        assertEquals("", label(R.id.timing_bytes));
         drain();
         tap(R.id.read_times);
         assertEquals(screen.getString(R.string.timing_missing), label(R.id.timing_reply));
+        assertEquals(screen.getString(R.string.timing_bytes, 101, 68), label(R.id.timing_bytes));
         assertEquals(screen.getString(R.string.cached), label(R.id.freshness));
         assertFalse(visible(R.id.op_run));
         lose();
+        assertEquals("", label(R.id.timing_bytes));
         assertFalse(visible(R.id.read_times));
         assertFalse(visible(R.id.timing_steps));
         sent(Report.Op.SHOW, Report.Op.SHOW);
@@ -310,6 +314,7 @@ public final class MainActivityTest {
         drain();
         tap(R.id.read_times);
         assertEquals(screen.getString(R.string.timing_queries, 2), label(R.id.timing_queries));
+        assertEquals(screen.getString(R.string.timing_bytes_unknown), label(R.id.timing_bytes));
         for (int id : new int[] {R.id.timing_contact, R.id.timing_secure, R.id.timing_reply})
             assertEquals(screen.getString(R.string.timing_missing), label(id));
         assertEquals(ReportTest.ID, label(R.id.task_id));

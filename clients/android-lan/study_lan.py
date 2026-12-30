@@ -64,12 +64,12 @@ class Observation:
         return [t for t in self.stages if t < window]
 
     def client(self, text):
-        # The two clocks have different origins and checkpoints. Only the
-        # observed prefix and query count must match on these controlled links.
+        # Clocks have different origins. Compare the observed prefix and both
+        # byte counts, never infer what the client saw from the PC totals.
         try:
-            queries, contact, connected, reply = map(int, text.split())
+            queries, contact, connected, reply, sent, read = map(int, text.split())
         except ValueError:
-            raise AssertionError("Missing client timing") from None
+            raise AssertionError("Missing client timings or byte counts") from None
         values = [contact, connected, reply]
         n = len(self.stages)
         elapsed = values[:n]
@@ -79,7 +79,11 @@ class Observation:
             elapsed == sorted(elapsed) and all(0 <= ms < 14000 for ms in elapsed),
             "Inconsistent client time",
         )
-        return elapsed
+        # On this fixture the client sends the second TLS frame (the request).
+        # The PC sends the challenge, then the reply if it was not dropped.
+        require(sent == sum(self.incoming) + sum(self.frames[1::2]), "Client send mismatch")
+        require(read == sum(self.outgoing) + sum(self.frames[::2]), "Client receive mismatch")
+        return elapsed, sent, read
 
     @property
     def volume(self):
@@ -182,7 +186,7 @@ class Recorder:
         finally:
             self.current = None
         events = run.verify(window)
-        client = run.client(await line("TIMING"))
+        client, sent, read = run.client(await line("TIMING"))
         volume = run.volume
         processing = None
         if run.answer is not None and run.request is not None:
@@ -197,6 +201,10 @@ class Recorder:
             processing,
             "client_ms",
             client,
+            "client_sent",
+            sent,
+            "client_read",
+            read,
             flush=True,
         )
         await _until(run.start + window * MS)

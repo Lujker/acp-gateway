@@ -79,7 +79,13 @@ public final class DesktopLink {
         ReportSession session = null;
         String task = null;
         String line;
+        ReportChannel.Timing timing = null;
         while ((line = in.readLine()) != null) {
+            if (line.equals("BYTES")) {
+                say(timing == null ? "none" : timing.sentBytes + " " + timing.receivedBytes);
+                continue;
+            }
+            timing = null;
             String[] fields = line.split(" ");
             if (!fields[0].equals(task)) {
                 if (session != null) session.close();
@@ -97,11 +103,18 @@ public final class DesktopLink {
                     op == Report.Op.SHOW ? session.read() : session.act(op, session.last());
             try (LocalExchange link =
                     new LocalExchange(route, identity, pair, fields[5], port, call, CLOCK)) {
-                Report r = link.exchange();
-                ReportChannel.Timing timing = link.timing();
+                Report r;
+                try {
+                    r = link.exchange();
+                } finally {
+                    timing = link.timing();
+                }
                 if (op == Report.Op.SHOW) {
                     if (timing == null || timing.reply < 0)
                         throw new AssertionError("Missing complete read timing");
+                    if (timing.sentBytes != timing.queries * 52 + (r.legacy ? 33 : 49)
+                            || timing.receivedBytes != (r.legacy ? 138 : 183))
+                        throw new AssertionError("Incorrect application byte counts");
                 } else if (timing != null) throw new AssertionError("Measured an action");
                 int flags = r.pending() ? 16 : 0;
                 for (Report.Op action : Report.Op.values()) {

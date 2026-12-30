@@ -81,6 +81,10 @@
             style="@style/Caption"
             android:textColor="@color/text" />
         <TextView
+            android:id="@+id/timing_bytes"
+            style="@style/Caption"
+            android:textColor="@color/text" />
+        <TextView
             style="@style/Caption"
             android:text="@string/timing_help" />
     </LinearLayout>
