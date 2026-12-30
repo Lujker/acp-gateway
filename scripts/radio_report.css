@@ -1,0 +1,130 @@
+/* Offline and printable. All typefaces are supplied by the device. */
+:root {
+  color-scheme: light dark;
+  --bg: #edf2f2;
+  --card: #fff;
+  --ink: #122f3a;
+  --sub: #46616b;
+  --rule: #d3e2e2;
+  --accent: #006a62;
+  --track: #168d7d;
+  --badge-bg: #def6eb;
+  --badge: #06594b;
+  --warn-bg: #fff1d2;
+  --warn: #7a4900;
+  --stop-bg: #ffe8e5;
+  --stop: #a71c2e;
+  font: 100%/1.45 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c2027;
+    --card: #122d35;
+    --ink: #ebf4f3;
+    --sub: #bed4d5;
+    --rule: #35565b;
+    --accent: #71e6cb;
+    --track: #56d3c3;
+    --badge: #9ceedd;
+    --badge-bg: #063e3b;
+    --warn-bg: #473312;
+    --warn: #ffe3a2;
+    --stop-bg: #57232d;
+    --stop: #ffd5d1;
+  }
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--ink); overflow-wrap: anywhere }
+main { width: min(73rem, 100%); margin: auto; padding: clamp(.8rem, 3vw, 2rem) }
+h1, h2, h3, p, dl, dd { margin: 0 }
+h1 { margin-top: 1.15rem; font-size: clamp(1.7rem, 4vw, 3rem); line-height: 1.2; letter-spacing: -.042em }
+h1 span, .brand { color: var(--accent) }
+h2 { font-size: clamp(1.15rem, 2vw, 1.45rem); letter-spacing: -.025em }
+h3 { font-size: 1.14rem }
+p, small, .line span, .fine, dt { color: var(--sub) }
+h1 + p { margin: .5rem 0 1.25rem }
+.line, .banner { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem 1rem }
+.line { justify-content: space-between }
+.brand { display: flex; align-items: center; gap: .7rem; font-weight: 720; letter-spacing: -.015em }
+.brand i { width: .56em; height: .56em; margin: 0 .24rem; border-radius: 50%; background: currentColor;
+  box-shadow: .4em .34em currentColor, -.4em .34em currentColor; transform: translateY(-.1em) }
+.source, .line span, .fine, .sample, dl, .flags, footer { font-size: .88rem }
+.source { font-weight: 680; padding: .3rem .72rem; color: var(--ink);
+  background: var(--card); border: 1px solid var(--rule); border-radius: .65rem }
+.banner, .flags { padding: .86rem 1.07rem; border-radius: .7rem; border-inline-start: .22rem solid }
+.recorded { background: var(--badge-bg); color: var(--badge) }
+.incomplete { background: var(--warn-bg); color: var(--warn) }
+.stop { background: var(--stop-bg); color: var(--stop) }
+.flags { margin-top: .75rem }
+ul { padding-left: 1.2rem; margin: .3rem 0 0 }
+.totals, .runs { display: grid; gap: 1rem; margin: 1rem 0 1.4rem }
+.totals, article { background: var(--card); border: 1px solid var(--rule); border-radius: 1rem; padding: clamp(.89rem, 2vw, 1.55rem) }
+.totals { grid-template-columns: 2fr 3fr; align-items: end; gap: .6rem 1.85rem }
+.totals > .fine { margin-bottom: .35rem }
+.hero { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .6rem; align-items: end; padding-bottom: .75rem }
+.big { font-size: clamp(1.65rem, 3vw, 2.45rem); font-weight: 680; color: var(--accent); margin: .65rem 0 .15rem; letter-spacing: -.04em }
+.big small { font-size: .72em }
+.stages { grid-column: 2; grid-row: 1 / span 2 }
+.stages th:first-child { width: 43% }
+.stages .fine { margin-top: .55rem }
+progress { display: block; width: 100%; height: .38rem; margin-top: .24rem; border: 0; border-radius: 1rem; overflow: hidden;
+  appearance: none; background: var(--rule); accent-color: var(--track) }
+progress::-webkit-progress-bar { background: var(--rule) }
+progress::-webkit-progress-value { background: var(--track) }
+progress::-moz-progress-bar { background: var(--track) }
+td span { display: none }
+table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: .9rem }
+caption { font-size: .94rem; padding-bottom: .35rem; font-weight: 650; text-align: left }
+td, th { text-align: right; border-bottom: 1px solid var(--rule); padding: .57rem 0 .57rem .26rem; overflow-wrap: anywhere }
+th:first-child { text-align: left; width: 28%; padding-left: 0 }
+th { font-weight: 580 }
+th small { display: block; font-size: .78rem; font-weight: 450 }
+thead { color: var(--sub); font-size: .82rem }
+.added, .exceeded { font-weight: 700 }
+.exceeded { color: var(--stop); background: var(--stop-bg) }
+.runs { grid-template-columns: repeat(auto-fit, minmax(min(100%, 30rem), 1fr)) }
+.excluded { border-style: dashed; border-color: var(--stop) }
+.sample { margin: .85rem 0 1.1rem }
+dl { margin-top: .84rem }
+dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .5rem; padding: .14rem 0 }
+article, header, .totals, .stages, .hero { min-width: 0 }
+footer { border-top: 1px solid var(--rule); padding-top: 1rem }
+footer p + p { margin-top: .4rem }
+@media screen and (max-width: 57rem) {
+  .totals { display: block }
+  .stages { margin-top: 1.4rem }
+}
+@media screen and (max-width: 31rem) {
+  main { padding: .7rem }
+  .banner, .flags { padding: .68rem }
+  .hero { font-size: .88rem }
+  .totals, article { padding: .8rem }
+  .stages th:first-child { width: 43% }
+  table { font-size: .83rem }
+  thead { font-size: .75rem }
+  td, th { padding: .51rem 0 .51rem .15rem }
+  .runs table, .runs caption, .runs tbody { display: block }
+  .runs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  .runs tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--rule); padding: .5rem 0; gap: .38rem .55rem }
+  .runs th:first-child { grid-column: 1 / -1; width: 100%; color: var(--accent) }
+  .runs th, .runs td { border: none; padding: 0; font-size: .96rem; text-align: left }
+  td span { display: block; color: var(--sub); font-size: .79rem; font-weight: 400 }
+  th small { display: inline }
+  dl { border-top: 1px solid var(--rule); margin-top: .25rem; padding-top: .7rem }
+}
+@media print {
+  :root { font-size: 9pt; color-scheme: light }
+  body { background: white }
+  main { padding: 0; width: 100% }
+  .runs { display: block }
+  .totals, article { break-inside: avoid; margin: .65rem 0; padding: 1rem }
+  h2, header, .fine { break-after: avoid }
+  h1 { font-size: 2em }
+  .banner, .flags { padding: .45rem }
+  th, td { padding: .3rem }
+  th small { display: inline }
+  dl, .sample { margin: .35rem 0 }
+  progress { height: .18rem }
+}

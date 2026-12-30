@@ -43,6 +43,25 @@ The differences are **+120 mW** on the phone and **+240 mW** on the PC.
 App traffic increases by **20 B/s** in the first run and **30 B/s**
 in the second. Both the readings and the limits are illustrative.
 
+## View a report in your browser
+
+The [report tool](../../scripts/report_radio.py) creates one local HTML file
+with no external resources or scripts. Choose an unused filename.
+The first command is enough for the demo. In the second, replace
+`radio-plan.json` with your own trial input file.
+
+```console
+python scripts/report_radio.py --example --lang en --out "$HOME/radio-demo.html"
+python scripts/report_radio.py "$HOME/radio-plan.json" --lang en --out "$HOME/radio-results.html"
+```
+
+Open the file on your device. Check the source and first stop reason
+at the top. Below the timing table, each run shows the average power
+of the phone and peer. Compare **Change** with **Limit**. The report
+is also saved on exits 3 and 4. Both tools read the same input record.
+
+![Example report. Five of eight windows have verified replies. The increase of 120 mW on the phone is within the 200 mW limit.](images/radio-report-en.png)
+
 ## Prepare a record
 
 Start with `--template`. Use `--example` for the layout of a run.
