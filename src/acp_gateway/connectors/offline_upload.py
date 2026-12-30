@@ -11,7 +11,7 @@ from acp_gateway.connectors import offline
 from acp_gateway.connectors.offline_publication import RETRY_SECONDS, acknowledge, claim
 from acp_gateway.connectors.offline_storage import persist_reset
 from acp_gateway.connectors.offline_worker import _version
-from acp_gateway.connectors.protocol import ProtocolError
+from acp_gateway.connectors.protocol import OfflineAgentAck, OfflineAgentReport, ProtocolError
 from acp_gateway.log import get_logger
 
 
@@ -19,6 +19,8 @@ class OfflinePublisher:
     def __init__(self, cfg, launch, credential, maintenance):
         self.cfg, self.launch, self.maintenance = cfg, launch, maintenance
         self.owner = offline.enrollment(launch, credential)
+        self.reports = cfg.settings.connector.publish_offline_results
+        self.checks = cfg.settings.connector.publish_offline_agent_results
         self.active = False
         self.reset = None
 
@@ -33,7 +35,7 @@ class OfflinePublisher:
     def maintenance_status(self):
         return {"pending_requests": int(self.active)}
 
-    def bind(self, hello, url, credential, fingerprint):
+    def bind(self, hello, url, credential, fingerprint, *, reports=True, checks=False):
         current = replace(
             self.launch,
             computer_id=hello.computer_id,
@@ -42,11 +44,14 @@ class OfflinePublisher:
         )
         if (
             hello.role is not None
+            or not (reports or checks)
+            or (reports and not self.reports)
+            or (checks and not self.checks)
             or not url.startswith("wss://")
             or offline.enrollment(current, credential) != self.owner
         ):
             raise ProtocolError("offline publisher binding changed")
-        return _Session(self)
+        return _Session(self, reports=reports, checks=checks)
 
 
 async def _disk(stopping, operation, *args, **kwargs):
@@ -60,17 +65,23 @@ async def _disk(stopping, operation, *args, **kwargs):
 
 
 class _Session:
-    def __init__(self, publisher):
+    def __init__(self, publisher, *, reports, checks):
         self.publisher = publisher
+        self.reports, self.checks = reports, checks
+        self.agent_first = False
         self.pending = None
         self.warned = False
 
     def receive(self, ack):
+        agent = isinstance(ack, OfflineAgentAck)
+        if not (self.checks if agent else self.reports):
+            raise ProtocolError("unnegotiated offline acknowledgment")
         if self.pending is None:
             return
         frame, _, response, _ = self.pending
         if (
             not response.done()
+            and agent == isinstance(frame, OfflineAgentReport)
             and ack.request == frame.request
             and ack.epoch == frame.epoch
             and ack.task_id == frame.report.task_id
@@ -88,6 +99,7 @@ class _Session:
             try:
                 if (
                     not stopping.is_set()
+                    and (self.checks if isinstance(frame, OfflineAgentReport) else self.reports)
                     and not peer.closed.is_set()
                     and self.pending is None
                     and peer.outbox.empty()
@@ -129,9 +141,18 @@ class _Session:
         try:
             await service.flush_reset(stopping)
             submit = partial(self._submit, asyncio.get_running_loop(), peer, stopping)
-            await _disk(
-                stopping, claim, service.cfg, service.owner, peer.epoch, stopping, submit=submit
-            )
+            # Alternate priority across the two independent opt-ins. One in flight total.
+            order = (self.agent_first, not self.agent_first)
+            self.agent_first = not self.agent_first
+            for agent in order:
+                if not (self.checks if agent else self.reports):
+                    continue
+                pick = partial(claim, agent=True) if agent else claim
+                await _disk(
+                    stopping, pick, service.cfg, service.owner, peer.epoch, stopping, submit=submit
+                )
+                if self.pending is not None:
+                    break
             self.warned = False
             if self.pending is None:
                 return False

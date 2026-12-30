@@ -9,10 +9,15 @@ from acp_gateway.storage.db import Store
 def run_computers(cfg, args) -> int:
     store = None
     try:
-        if args.computer_command == "reports":
+        if args.computer_command in {"reports", "agent-checks"}:
             from acp_gateway.storage.offline_reports import read_reports
 
-            rows = read_reports(cfg.settings.resolved_data_dir(), args.computer_id, args.task_id)
+            rows = read_reports(
+                cfg.settings.resolved_data_dir(),
+                args.computer_id,
+                args.task_id,
+                agent=args.computer_command == "agent-checks",
+            )
             print(json.dumps(rows, ensure_ascii=True, indent=2))
             return 0
         store = Store.open_in(cfg.settings.resolved_data_dir())

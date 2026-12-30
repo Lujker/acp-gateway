@@ -46,6 +46,9 @@ def add_commands(commands):
         ("show", "read an existing check"),
         ("run", "check the selected endpoint once, or return the saved outcome"),
         ("cancel", "cancel a check before it starts"),
+        ("publish", "select one settled check for the paired dispatcher"),
+        ("delivery", "show delivery state without reading or sending results"),
+        ("stop-delivery", "stop further attempts. A copy already admitted may still arrive."),
     ):
         opt = checks.add_parser(action, allow_abbrev=False, help=help_text, description=help_text)
         if action == "prepare":
@@ -55,6 +58,8 @@ def add_commands(commands):
             opt.add_argument("task_id", help="ID printed by offline agent prepare")
         if action == "show":
             _add_explain(opt)
+        if action == "publish":
+            opt.add_argument("--ttl", type=int, help="lifetime in seconds, 1-86400 (default 900)")
         opt.add_argument("--json", action="store_true", help="print machine-readable JSON")
     _add_contact(checks, agent=True)
 
@@ -264,7 +269,7 @@ def run(cfg, args):
     if command in {"publish", "delivery", "stop-delivery"}:
         from acp_gateway.connectors.offline_publication import delivery
 
-        result = delivery(cfg, command, args.task_id, ttl=getattr(args, "ttl", None))
+        result = delivery(cfg, command, args.task_id, ttl=getattr(args, "ttl", None), agent=agent)
         if args.json:
             print_line(json.dumps(result, sort_keys=True))
         else:

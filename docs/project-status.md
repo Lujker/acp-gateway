@@ -27,11 +27,13 @@ computer sees the status and the source computer's update time. An agent
 that answered earlier may have disconnected. Model access remains unverified.
 
 [Optional delivery](setup/offline-delivery.md) lets the PC owner select one
-test report outcome for the dispatcher over WSS. Agent checks stay local
-or within the approved direct session. The receiving listener must
+test report outcome for the dispatcher over WSS. To [send a saved agent
+check](setup/offline-agent-delivery.md), enable separate permissions on both
+machines and select a settled ID on the original PC. An unknown check
+stays local until its outcome is known. The receiving listener must
 also use TLS, including behind a reverse proxy. The dispatcher confirms
 storage before the PC marks a delivery complete. The dynamic mesh branch
-requires a [consistent backup before migrating to schema 17](setup/standby.md),
+requires a [consistent backup before migrating to schema 18](setup/standby.md),
 even when delivery is disabled.
 
 An early offline journal upgrades from v1 to v2 on first access, including
@@ -61,7 +63,7 @@ The published 0.3.0 packages and the owner's installation are unchanged.
 
 Back up the existing database before the first normal start. The earlier
 reliability branch upgrades schema 12 from 0.3.0 to **16**. Dynamic mesh
-adds one further migration for offline reports.
+adds offline reports in **17** and distinguishes agent checks in **18**.
 An observed PC answer may complete the history of an interrupted turn.
 An unknown outcome requires checking the original computer. Neither a route
 change nor a standby promotion authorizes another execution.

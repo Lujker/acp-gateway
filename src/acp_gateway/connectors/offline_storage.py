@@ -180,11 +180,11 @@ class _Journal:
 
 
 @contextmanager
-def journal(data: Path, *, create=False):
+def journal(data: Path, *, create=False, existing_table=None):
     """Only enable can create a store. A lost existing journal must never be recreated."""
     try:
         directory = _prepare(data, create)
-        with _open_store(directory, fresh=False) as store:
+        with _open_store(directory, fresh=False, existing_table=existing_table) as store:
             yield store, directory
     except (OSError, sqlite3.Error):
         raise ValueError(
@@ -193,7 +193,7 @@ def journal(data: Path, *, create=False):
 
 
 @contextmanager
-def _open_store(directory, *, fresh):
+def _open_store(directory, *, fresh, existing_table=None):
     lock = directory / "tasks.lock"
     db = directory / "tasks.db"
     try:
@@ -241,6 +241,15 @@ def _open_store(directory, *, fresh):
             conn.row_factory = sqlite3.Row
             conn.execute("BEGIN IMMEDIATE")
             store = _Journal(conn, fd, fresh=fresh)
+            # A startup consent check must not migrate or advance unrelated journals.
+            if (
+                existing_table is not None
+                and not store.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (existing_table,)
+                ).fetchone()
+            ):
+                yield None
+                return
             if version == 1:
                 offline_clock.upgrade(store)
             offline_clock.fence_reset(store)

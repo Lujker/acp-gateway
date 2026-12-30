@@ -26,7 +26,8 @@ explicitly list the profile in `connector.offline_agent_checks`.
 | Read in the background | Also enable `offline_worker` and queue the specific ID | The result stays on the original PC |
 | Check an agent | List the profile in `offline_agent_checks`, prepare a separate ID and run the check | The PC shows protocol status. No model is called |
 | Share one ID | Verify the fingerprint and open a temporary `share` session | The selected PC can read one outcome. Running and cancelling need separate flags |
-| Deliver a result | Enable `publish_offline_results` on the PC and `accept_offline_results` on the dispatcher, then select a report ID | The dispatcher administrator sees that report summary |
+| Deliver a test report | Enable `publish_offline_results` on the PC and `accept_offline_results` on the dispatcher, then select a report ID | The dispatcher administrator sees that report summary |
+| [Deliver an agent check](offline-agent-delivery.md) | Enable `publish_offline_agent_results` on the PC and `accept_offline_agent_results` on the dispatcher, then select a check ID | The administrator sees one saved status without the profile name |
 
 `offline disable` closes the local grant, the second PC's access and future
 send attempts. A copy already handed off may arrive. The connector keeps its

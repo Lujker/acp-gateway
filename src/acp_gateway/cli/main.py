@@ -370,6 +370,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     reports.add_argument("computer_id")
     reports.add_argument("--task-id")
+    checks = computer_sub.add_parser(
+        "agent-checks", help="read selected offline agent checks on the dispatcher"
+    )
+    checks.add_argument("computer_id")
+    checks.add_argument("--task-id")
     computer_sub.add_parser("status", help="live computer and route diagnostics from owner API")
     for action in ("enroll", "rotate", "revoke"):
         cmd = computer_sub.add_parser(action, help=f"{action} a computer credential locally")

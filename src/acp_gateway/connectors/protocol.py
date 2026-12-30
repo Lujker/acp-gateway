@@ -82,6 +82,7 @@ class Welcome(_Frame):
     stream_resume: Literal[1] | None = None
     result_recovery: Literal[1] | None = None
     offline_results: Annotated[int, Field(ge=1, le=1, strict=True)] | None = None
+    offline_agent_results: Annotated[int, Field(ge=1, le=1, strict=True)] | None = None
     shell_operations: Literal[1] | None = None
     runtime_inventory: Literal[1] | None = None
     runtime_diagnostics: Literal[1] | None = None
@@ -558,6 +559,36 @@ class OfflineSummary(_Model):
         return self
 
 
+class AgentObservation(_Model):
+    endpoint: Literal["reachable", "unavailable", "auth-required", "incompatible"]
+    model: Literal["unverified"]
+
+
+class OfflineAgentSummary(_Model):
+    """Settled local observations only. An unknown check may still be running."""
+
+    task_id: ReportId
+    action: Literal["agent-check"]
+    state: Literal["succeeded", "failed", "cancelled", "expired"]
+    created_at: _ReportTime
+    expires_at: _ReportTime
+    updated_at: _ReportTime
+    result: AgentObservation | None = Field(default=None, repr=False)
+
+    @model_validator(mode="after")
+    def consistent(self):
+        reached = self.result is not None and self.result.endpoint == "reachable"
+        if (
+            not 1 <= self.expires_at - self.created_at <= 900
+            or self.updated_at < self.created_at
+            or (self.state == "expired" and self.updated_at < self.expires_at)
+            or (self.state in {"succeeded", "failed"}) != (self.result is not None)
+            or (self.state == "succeeded") != reached
+        ):
+            raise ValueError("invalid agent observation")
+        return self
+
+
 class OfflineReport(_Frame):
     type: Literal["offline_report"] = "offline_report"
     epoch: UUID
@@ -572,8 +603,30 @@ class OfflineReport(_Frame):
         return self
 
 
+class OfflineAgentReport(_Frame):
+    type: Literal["offline_agent_report"] = "offline_agent_report"
+    epoch: UUID
+    request: UUID
+    until: _ReportTime
+    report: OfflineAgentSummary
+
+    @model_validator(mode="after")
+    def within_retention(self):
+        if not 1 <= self.until - self.report.updated_at <= RECEIPT_TTL:
+            raise ValueError("invalid agent observation lifetime")
+        return self
+
+
 class OfflineAck(_Frame):
     type: Literal["offline_ack"] = "offline_ack"
+    epoch: UUID
+    request: UUID
+    task_id: ReportId
+    status: Literal["stored", "retry", "expired", "conflict"]
+
+
+class OfflineAgentAck(_Frame):
+    type: Literal["offline_agent_ack"] = "offline_agent_ack"
     epoch: UUID
     request: UUID
     task_id: ReportId
@@ -653,6 +706,8 @@ ControlFrame = (
     | ReceiptReply
     | OfflineReport
     | OfflineAck
+    | OfflineAgentReport
+    | OfflineAgentAck
     | Close
     | Ack
     | Resume

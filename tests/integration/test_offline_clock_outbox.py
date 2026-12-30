@@ -98,18 +98,22 @@ async def test_elapsed_limit_reaches_the_actual_wss_writer(local, monkeypatch, e
 
     peer = RelayPeer(SimpleNamespace(send=write), uuid4(), ["test"], offline_uploader=session)
     waiting = asyncio.Event()
-    real_enqueue = peer.enqueue
+    loop = asyncio.get_running_loop()
 
     def record(*args, **kwargs):
-        result = real_enqueue(*args, **kwargs)
-        waiting.set()
+        result = pub.claim(*args, **kwargs)
+        # Enqueue runs while claim still owns the lease. Take the competing
+        # lease after claim releases it, but before starting the WSS writer.
+        if result is not None:
+            loop.call_soon_threadsafe(waiting.set)
         return result
 
-    monkeypatch.setattr(peer, "enqueue", record)
+    monkeypatch.setattr("acp_gateway.connectors.offline_upload.claim", record)
     polling = asyncio.create_task(session.poll(peer))
     writer = None
     try:
         await asyncio.wait_for(waiting.wait(), 8)
+        assert peer.outbox.qsize() == 1
         block = journal(cfg.settings.resolved_data_dir())
         with block if event in ("busy", "replaced") else nullcontext():
             clock.tick = {

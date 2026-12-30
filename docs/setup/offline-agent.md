@@ -220,5 +220,5 @@ An admitted check may finish locally. To stop future checks for a profile,
 remove it from `offline_agent_checks`. The PC keeps up to 128 checks.
 Terminal entries are removed on journal activity after 24 hours. Avoid
 restoring an old snapshot of the entire offline directory, which could
-restore spent permissions. Agent checks do not support background queuing,
-third-party forwarding or [report delivery to the dispatcher](offline-delivery.md).
+restore spent permissions. Run checks in the foreground. With separate permission on
+both machines the original PC can [send one saved check to the dispatcher](offline-agent-delivery.md).

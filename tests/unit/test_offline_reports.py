@@ -238,7 +238,7 @@ def test_reports_do_not_upgrade_a_live_database_and_migration_is_reversible_by_b
         assert raw.execute("PRAGMA user_version").fetchone() == (16,)
     capsys.readouterr()
     with closing(Store.open(path)) as updated:
-        assert updated.schema_version == 17
+        assert updated.schema_version == 18
         assert updated.channel_state("scope", "existing") == 1
         assert updated._conn.execute("PRAGMA foreign_key_check").fetchall() == []
     with closing(sqlite3.connect(tmp_path / "backup.db")) as backup:

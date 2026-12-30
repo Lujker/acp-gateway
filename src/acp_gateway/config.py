@@ -105,6 +105,8 @@ class ConnectorSettings(_Section):
     offline_agent_checks: tuple[str, ...] = Field(default=(), max_length=16)
     publish_offline_results: bool = Field(default=False, strict=True)
     accept_offline_results: bool = Field(default=False, strict=True)
+    publish_offline_agent_results: bool = Field(default=False, strict=True)
+    accept_offline_agent_results: bool = Field(default=False, strict=True)
     enabled: bool = False
     remote_profiles: bool = False
     profile_operation: str | None = None
@@ -142,7 +144,8 @@ class ConnectorSettings(_Section):
             self.public_url = public_endpoint(self.public_url, self.connect_path)
         if bool(self.tls_cert) != bool(self.tls_key):
             raise ValueError("provide both connector.tls_cert and connector.tls_key")
-        if self.enabled and self.accept_offline_results and self.tls_cert is None:
+        receives = self.accept_offline_results or self.accept_offline_agent_results
+        if self.enabled and receives and self.tls_cert is None:
             raise ValueError(
                 "offline delivery needs connector.tls_cert and connector.tls_key on ingress"
             )
@@ -652,6 +655,8 @@ class Settings(BaseSettings):
                 or self.connector.offline_agent_checks
                 or self.connector.publish_offline_results
                 or self.connector.accept_offline_results
+                or self.connector.publish_offline_agent_results
+                or self.connector.accept_offline_agent_results
                 or self.connector.enabled
             )
         ):

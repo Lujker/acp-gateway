@@ -238,13 +238,18 @@ async def test_plain_ws_with_spoofed_proxy_headers_cannot_enable_results(tmp_pat
     with closing(Store.open(":memory:")) as store:
         token = tmp_path / "token"
         store.computers.issue("home", token, display_name="Home")
-        dispatcher = ControlDispatcher(store.computers, offline_reports=store.offline_reports)
+        dispatcher = ControlDispatcher(
+            store.computers,
+            offline_reports=store.offline_reports,
+            offline_agent_reports=store.offline_reports,
+        )
         async with dispatcher.listen("127.0.0.1", 0) as listener:
             url = f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}/connect"
             headers = {
                 "Authorization": "Bearer " + token.read_text().strip(),
                 "X-ACP-Computer": "home",
                 "X-ACP-Offline-Results": "1",
+                "X-ACP-Offline-Agent-Results": "1",
                 "Forwarded": "proto=https",
                 "X-Forwarded-Proto": "https",
             }
@@ -252,7 +257,8 @@ async def test_plain_ws_with_spoofed_proxy_headers_cannot_enable_results(tmp_pat
                 await ws.send(encode_frame(hello("home")))
                 welcome = decode_frame(await ws.recv())
                 assert isinstance(welcome, Welcome)
-                assert welcome.offline_results is None
+                assert welcome.offline_results is None and welcome.offline_agent_results is None
+                assert dispatcher.active["home"].relay.on_offline_agent_report is None
                 assert dispatcher.active["home"].relay.on_offline_report is None
                 assert not store.offline_reports.recent("home")
 

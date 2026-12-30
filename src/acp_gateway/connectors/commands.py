@@ -227,7 +227,10 @@ def run(config, args):
                     offline = OfflineWorker(config, launch, credential, maintenance)
                     maintenance.services.append(offline)
                     background.append(asyncio.create_task(offline.watch()))
-                if config.settings.connector.publish_offline_results:
+                if (
+                    config.settings.connector.publish_offline_results
+                    or config.settings.connector.publish_offline_agent_results
+                ):
                     from acp_gateway.connectors.offline_upload import OfflinePublisher
 
                     publisher = OfflinePublisher(config, launch, credential, maintenance)
@@ -288,6 +291,12 @@ def run(config, args):
         except Timeout:
             raise ValueError("another computer connector owns this data directory") from None
         try:
+            if not relay_only and (directory / "offline" / "tasks.db").is_file():
+                from acp_gateway.connectors.offline import enrollment
+                from acp_gateway.connectors.offline_publication import reconcile_check_consent
+
+                # Even a disabled sender must retire selections from its previous run.
+                reconcile_check_consent(config, enrollment(launch, credential))
             with control_record(directory, control_id=control_id) as instance:
                 asyncio.run(connect(instance))
         finally:

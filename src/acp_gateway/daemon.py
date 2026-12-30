@@ -115,6 +115,9 @@ def configured_app(config: AppConfig, *, takeover: Ticket | None = None):
                 offline_reports=store.offline_reports
                 if config.settings.connector.accept_offline_results
                 else None,
+                offline_agent_reports=store.offline_reports
+                if config.settings.connector.accept_offline_agent_results
+                else None,
                 max_answer_chars=config.settings.policy.max_response_length,
             )
             if config.settings.connector.enabled

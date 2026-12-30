@@ -6,6 +6,7 @@
 the dispatcher was offline. You select one result. In the morning the
 dispatcher shows its ID, state and three counts. The rest stay on the PC.
 Reconnecting by itself never publishes a result.
+[Agent checks](offline-agent-delivery.md) need their own permissions and commands.
 
 ```mermaid
 sequenceDiagram
@@ -35,7 +36,7 @@ Expiry establishes nothing about the arrival of an earlier copy.
 ## Enable both ends
 
 [Verify a backup](standby.md) before the first normal start. This branch
-upgrades the dispatcher to **schema 17** even with delivery disabled.
+upgrades the dispatcher to **schema 18** even with delivery disabled.
 Rolling back to the previous version requires a compatible data backup.
 Use an enrolled PC, a saved `wss://` endpoint and the regular dispatcher
 `acpgw serve` with secure connector ingress already configured.
@@ -151,7 +152,7 @@ check state again. Revoke the local grant before changing enrollment.
   copy gets a fresh acknowledgement. If the database is busy or the link
   drops, the same outcome can be sent again before the deadline. Check
   both clocks. Clock errors may prevent delivery.
-- The dispatcher allows up to 512 records per enrollment, 8192 in total.
+- Test reports and agent checks share a limit of 512 records per enrollment, 8192 in total.
   At capacity a new record must wait for space. Reports remain visible
   for up to 24 hours after the outcome and at most one day after receipt.
   Cleanup runs in batches. Revocation or credential rotation deletes that

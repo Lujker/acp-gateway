@@ -64,7 +64,7 @@ no visible report. History never copies today's route to older jobs. Legacy
 delivery times may be unknown. Expiring an audit also removes its decision
 from history. Job retention removes all associated history.
 
-The first dispatcher start on this branch migrates the database to schema 17. Keep a consistent
+The first dispatcher start on this branch migrates the database to schema 18. Keep a consistent
 pre-upgrade backup before rollout. To roll back, restore the matching database
 and application together. Check pending deliveries before resuming the sender.
 

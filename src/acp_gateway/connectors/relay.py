@@ -28,6 +28,8 @@ from acp_gateway.connectors.protocol import (
     Data,
     MeshHealth,
     OfflineAck,
+    OfflineAgentAck,
+    OfflineAgentReport,
     OfflineReport,
     Open,
     Opened,
@@ -433,6 +435,7 @@ class RelayPeer:
         reconciler=None,
         local_receipts=None,
         on_offline_report=None,
+        on_offline_agent_report=None,
         offline_uploader=None,
         parking: StreamParking | None = None,
         on_park: Callable[[list[_Link]], None] | None = None,
@@ -442,6 +445,7 @@ class RelayPeer:
         self.aliases = frozenset(aliases)
         self.relay_only = relay_only
         self.on_offline_report = on_offline_report
+        self.on_offline_agent_report = on_offline_agent_report
         self.offline_uploader = offline_uploader
         self._next_report = 0.0
         self.on_mesh_health = on_mesh_health
@@ -515,7 +519,7 @@ class RelayPeer:
             raise BufferError("relay writer queue overflow")
         done = asyncio.get_running_loop().create_future()
         deadline = None
-        if isinstance(frame, OfflineReport):
+        if isinstance(frame, (OfflineReport, OfflineAgentReport)):
             utc = time.time()
             if offline_budget is None:
                 raise ValueError("missing local offline delivery lifetime")
@@ -696,28 +700,34 @@ class RelayPeer:
                 continue
             if self.relay_only and not isinstance(frame, (Ping, Pong)):
                 raise ProtocolError("relay accepts heartbeat frames only")
-            if isinstance(frame, (OfflineReport, OfflineAck)):
+            if isinstance(frame, (OfflineReport, OfflineAgentReport, OfflineAck, OfflineAgentAck)):
                 if frame.epoch != self.epoch or self.closed.is_set():
                     raise ProtocolError("invalid offline delivery epoch")
-                if isinstance(frame, OfflineReport) and self.on_offline_report is not None:
-                    t = time.monotonic()
-                    if t >= self._next_report:
-                        self._next_report = t + 0.25
-                        status = self.on_offline_report(frame)
-                    else:
-                        status = "retry"
-                    await self.send(
-                        OfflineAck(
-                            epoch=self.epoch,
-                            request=frame.request,
-                            task_id=frame.report.task_id,
-                            status=status,
-                        )
-                    )
-                elif isinstance(frame, OfflineAck) and self.offline_uploader is not None:
+                if isinstance(frame, (OfflineAck, OfflineAgentAck)):
+                    if self.offline_uploader is None:
+                        raise ProtocolError("unnegotiated offline acknowledgment")
                     self.offline_uploader.receive(frame)
-                else:
+                    continue
+                agent = isinstance(frame, OfflineAgentReport)
+                receive = self.on_offline_agent_report if agent else self.on_offline_report
+                if receive is None:
                     raise ProtocolError("unnegotiated offline delivery or invalid direction")
+                # One shared write limit, including sessions with both capabilities.
+                t = time.monotonic()
+                if t >= self._next_report:
+                    self._next_report = t + 0.25
+                    status = receive(frame)
+                else:
+                    status = "retry"
+                reply = OfflineAgentAck if agent else OfflineAck
+                await self.send(
+                    reply(
+                        epoch=self.epoch,
+                        request=frame.request,
+                        task_id=frame.report.task_id,
+                        status=status,
+                    )
+                )
                 continue
             if isinstance(frame, (ReceiptRequest, ReceiptReply)):
                 if frame.epoch != self.epoch:

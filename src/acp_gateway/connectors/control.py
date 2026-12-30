@@ -92,6 +92,7 @@ class ControlDispatcher:
         pairing=None,
         result_store=None,
         offline_reports=None,
+        offline_agent_reports=None,
         max_answer_chars=100_000,
     ):
         if not 5 <= heartbeat_seconds <= 300:
@@ -101,6 +102,7 @@ class ControlDispatcher:
         self.pairing = PairingIngress(pairing) if pairing is not None else None
         self.registry = registry
         self.offline_reports = offline_reports
+        self.offline_agent_reports = offline_agent_reports
         self.result_store, self.max_answer_chars = result_store, max_answer_chars
         self.connect_path = validate_connect_path(connect_path)
         self.heartbeat_seconds = heartbeat_seconds
@@ -371,6 +373,7 @@ class ControlDispatcher:
             stream_resume = request.headers.get("X-ACP-Stream-Resume") == "1"
             recovery = request.headers.get("X-ACP-Result-Recovery") == "1"
             offline_results = request.headers.get("X-ACP-Offline-Results") == "1"
+            agent_results = request.headers.get("X-ACP-Offline-Agent-Results") == "1"
             shell_operations = request.headers.get("X-ACP-Shell-Operations") == "1"
             runtime_inventory = request.headers.get("X-ACP-Runtime-Inventory") == "1"
             runtime_diagnostics = (
@@ -408,11 +411,16 @@ class ControlDispatcher:
         connection.stream_resume = stream_resume
         # No proxy-supplied header establishes TLS. Terminating proxies must
         # also use TLS on the last hop to negotiate delivery.
-        connection.offline_results = (
-            offline_results
-            and self.offline_reports is not None
+        protected = (
+            (offline_results or agent_results)
             and getattr(connection, "transport", None) is not None
             and connection.transport.get_extra_info("ssl_object") is not None
+        )
+        connection.offline_results = (
+            protected and offline_results and self.offline_reports is not None
+        )
+        connection.offline_agent_results = (
+            protected and agent_results and self.offline_agent_reports is not None
         )
         connection.result_recovery = stream_resume and recovery and self.result_store is not None
         connection.shell_operations = shell_operations
@@ -474,15 +482,16 @@ class ControlDispatcher:
                     on_recovered=self.on_recovered,
                 )
 
-            def receive_offline(frame):
+            def receive_offline(inbox, frame):
                 if (
                     self.active.get(identity) is not registration
                     or registration.relay.closed.is_set()
                 ):
                     raise ProtocolError("inactive offline report source")
-                return self.offline_reports.receive(identity, generation, frame)
+                return inbox.receive(identity, generation, frame)
 
             offline_results = getattr(connection, "offline_results", False)
+            agent_results = getattr(connection, "offline_agent_results", False)
 
             def receive_health(status):
                 if (
@@ -507,7 +516,14 @@ class ControlDispatcher:
                 [agent.alias for agent in frame.agents],
                 relay_only=relay_only,
                 on_mesh_health=receive_health if health else None,
-                on_offline_report=receive_offline if offline_results else None,
+                on_offline_report=(lambda item: receive_offline(self.offline_reports, item))
+                if offline_results
+                else None,
+                on_offline_agent_report=(
+                    lambda item: receive_offline(self.offline_agent_reports, item)
+                )
+                if agent_results
+                else None,
                 on_overflow=record_overflow,
                 update_inventory=connection.update_inventory,
                 update_operations=connection.update_operations,
@@ -561,6 +577,7 @@ class ControlDispatcher:
                         stream_resume=1 if registration.relay.stream_resume else None,
                         result_recovery=1 if reconciler is not None else None,
                         offline_results=1 if offline_results else None,
+                        offline_agent_results=1 if agent_results else None,
                         shell_operations=1 if registration.relay.shell_operations else None,
                         runtime_inventory=1 if registration.relay.runtime_inventory else None,
                         runtime_diagnostics=1 if registration.relay.runtime_diagnostics else None,
@@ -755,6 +772,7 @@ async def connect_control(
     stream_resume=False,
     result_recovery=False,
     offline_results=False,
+    offline_agent_results=False,
     shell_operations=False,
     runtime_inventory=False,
     runtime_diagnostics=False,
@@ -775,6 +793,7 @@ async def connect_control(
                 stream_resume,
                 result_recovery,
                 offline_results,
+                offline_agent_results,
                 shell_operations,
                 runtime_inventory,
                 runtime_diagnostics,
@@ -782,7 +801,7 @@ async def connect_control(
         )
     ):
         raise ConnectorAccessError("relay requires WSS and cannot request work capabilities")
-    if offline_results and parts.scheme != "wss":
+    if (offline_results or offline_agent_results) and parts.scheme != "wss":
         raise ConnectorAccessError("offline delivery requires WSS")
     if result_recovery and (not stream_resume or parts.scheme != "wss"):
         raise ConnectorAccessError("result recovery requires WSS and stream resume")
@@ -811,6 +830,7 @@ async def connect_control(
                 **({"X-ACP-Stream-Resume": "1"} if stream_resume else {}),
                 **({"X-ACP-Result-Recovery": "1"} if result_recovery else {}),
                 **({"X-ACP-Offline-Results": "1"} if offline_results else {}),
+                **({"X-ACP-Offline-Agent-Results": "1"} if offline_agent_results else {}),
                 **({"X-ACP-Shell-Operations": "1"} if shell_operations else {}),
                 **({"X-ACP-Runtime-Inventory": "1"} if runtime_inventory else {}),
                 **({"X-ACP-Diagnostics": "1"} if runtime_diagnostics else {}),
@@ -873,6 +893,8 @@ async def connect_control(
             raise ProtocolError("unsolicited result recovery negotiation")
         if welcome.offline_results is not None and not offline_results:
             raise ProtocolError("unsolicited offline reports negotiation")
+        if welcome.offline_agent_results is not None and not offline_agent_results:
+            raise ProtocolError("unsolicited agent check negotiation")
         if welcome.shell_operations is not None and not shell_operations:
             raise ProtocolError("unsolicited shell negotiation")
         if welcome.runtime_inventory is not None and not runtime_inventory:
@@ -1026,7 +1048,8 @@ async def _serve_connection(
         agent_discovery=profiles_handler is not None,
         stream_resume=parking is not None and hello.role != "relay",
         result_recovery=receipt_journal is not None,
-        offline_results=offline_publisher is not None,
+        offline_results=offline_publisher is not None and offline_publisher.reports,
+        offline_agent_results=offline_publisher is not None and offline_publisher.checks,
         shell_operations=shell_handler is not None,
         runtime_inventory=runtime_handler is not None,
         runtime_diagnostics=runtime_handler is not None,
@@ -1073,8 +1096,15 @@ async def _serve_connection(
             runtime_diagnostics=welcome.runtime_diagnostics == 1,
             runtime_handler=runtime_handler,
             stream_resume=stream_resume,
-            offline_uploader=offline_publisher.bind(hello, url, credential, fingerprint)
-            if welcome.offline_results == 1
+            offline_uploader=offline_publisher.bind(
+                hello,
+                url,
+                credential,
+                fingerprint,
+                reports=welcome.offline_results == 1,
+                checks=welcome.offline_agent_results == 1,
+            )
+            if welcome.offline_results == 1 or welcome.offline_agent_results == 1
             else None,
             local_receipts=receipt_journal.bind(hello, url, credential)
             if welcome.result_recovery == 1

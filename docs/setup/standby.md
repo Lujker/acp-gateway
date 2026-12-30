@@ -14,7 +14,7 @@ answer may become available. An interrupted task is never submitted again.
 ## Before the first start
 
 The first ordinary start of this branch upgrades the dispatcher database
-to **schema 17**, even with standby disabled. Finish work and approvals,
+to **schema 18**, even with standby disabled. Finish work and approvals,
 pause incoming requests and check uncertain deliveries before an upgrade.
 Keep the previous binary and a consistent private backup of the data,
 configuration, enrollment keys, pins and managed sessions. Use a SQLite
@@ -116,7 +116,7 @@ effects before deciding whether to send another command.
 
 End the waiting command first, then stop the active process normally.
 Remove `local_standby` or set it to `false` and run the same binary normally.
-This keeps the history at schema 17. Never delete locks to force activation.
+This keeps the history at schema 18. Never delete locks to force activation.
 
 For a binary rollback, retain the current data for reconciliation, stop all
 writers and restore the matching pre-upgrade backup and installation together.

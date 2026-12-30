@@ -7,6 +7,8 @@ import time
 from dataclasses import dataclass, field
 from threading import Event
 
+from acp_gateway.connectors.offline_queues import Queue
+
 NS = 1_000_000_000
 
 
@@ -93,12 +95,15 @@ def _retire(db, tables):
             "UPDATE offline_agent_checks SET state='cancelled',"
             "changed=(SELECT last_time FROM policy WHERE id=1) WHERE state='prepared'"
         )
-    if "offline_publication" in tables:
-        db.execute(
-            "UPDATE offline_publication SET token=NULL,state=CASE state "
-            "WHEN 'queued' THEN 'stopped' ELSE 'stopped_unconfirmed' END "
-            "WHERE state IN ('queued','unconfirmed')"
-        )
+    for queue in Queue:
+        if queue in tables:
+            db.execute(
+                queue.sql(
+                    "UPDATE {queue} SET token=NULL,state=CASE state "
+                    "WHEN 'queued' THEN 'stopped' ELSE 'stopped_unconfirmed' END "
+                    "WHERE state IN ('queued','unconfirmed')"
+                )
+            )
     if "task_offer" in tables:
         db.execute("DELETE FROM task_offer")
     db.execute("UPDATE policy SET expires=0,last_tick=0,until_tick=0,generation=NULL WHERE id=1")
@@ -172,13 +177,16 @@ def advance(db, t):
             "WHERE state='prepared' AND (? OR until_tick<=?)",
             (t, stop, observed),
         )
-    if "offline_publication" in tables:
-        db.execute(
-            "UPDATE offline_publication SET token=NULL,state=CASE state "
-            "WHEN 'queued' THEN 'expired' ELSE 'expired_unconfirmed' END "
-            "WHERE state IN ('queued','unconfirmed') AND (until<=? OR until_tick<=? OR ?)",
-            (t, observed, stop),
-        )
+    for queue in Queue:
+        if queue in tables:
+            db.execute(
+                queue.sql(
+                    "UPDATE {queue} SET token=NULL,state=CASE state "
+                    "WHEN 'queued' THEN 'expired' ELSE 'expired_unconfirmed' END "
+                    "WHERE state IN ('queued','unconfirmed') AND (until<=? OR until_tick<=? OR ?)"
+                ),
+                (t, observed, stop),
+            )
     if stop and current["expires"] > t:
         # Revokes the offer generation as well. A new enable is explicit.
         db.execute("UPDATE policy SET expires=0,until_tick=0,generation=NULL WHERE id=1")

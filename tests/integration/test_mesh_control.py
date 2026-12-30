@@ -1181,7 +1181,7 @@ async def test_two_discovered_hops_and_address_change_preserve_one_agent_call(
     assert all(s.fileno() < 0 for s in listeners)
 
 
-async def _confirm_local_report(folder, cfg, key, monkeypatch):
+async def _confirm_local_task(folder, cfg, key, monkeypatch, *, agent):
     """Two previously paired PCs on loopback. The upstream server is unreachable."""
     from contextlib import ExitStack
 
@@ -1192,7 +1192,7 @@ async def _confirm_local_report(folder, cfg, key, monkeypatch):
     from acp_gateway.connectors.offline_grant import Grant
     from acp_gateway.connectors.offline_share import exchange, share
     from fakes.mesh import local_island
-    from fakes.offline import SAMPLE, enrolled
+    from fakes.offline import enrolled
 
     folder.mkdir(mode=0o700)
     laptop = enrolled(folder)
@@ -1220,40 +1220,48 @@ async def _confirm_local_report(folder, cfg, key, monkeypatch):
             return udp, set(links)
 
         lan.setattr(mesh_lan, "_listen", listen)
-        grant = Grant.issue(cfg, target, key, fingerprint=laptop_pin, confirm_run=True)
+        grant = Grant.issue(cfg, target, key, fingerprint=laptop_pin, confirm_run=True, agent=agent)
+        prefix = "agent-" if agent else ""
         tcp.close()
         async with share(grant, desk_link, port) as owner:
-            receipt = await exchange(caller, laptop_link, port, "request", key)
+            receipt = await exchange(caller, laptop_link, port, prefix + "request", key)
             assert receipt["state"] == "prepared" and receipt["confirmation"] == "requested"
             request = grant.pending
             island.client = "127.0.0.8"
             saved = await owner.decide(request, approve=True)
-            assert saved["result"] == SAMPLE
-            assert await exchange(caller, laptop_link, port, "show", key) == saved
+            assert "agent" not in saved
+            assert await exchange(caller, laptop_link, port, prefix + "show", key) == saved
         with pytest.raises(ValueError):
             grant.decide(request, approve=True)
         assert not grant.live() and len(island.sent) >= 2
+        return saved["result"]
 
 
-@pytest.mark.parametrize("confirmation", [False, True], ids=["local", "confirmed"])
+@pytest.mark.parametrize("mode", ["local", "confirmed", "agent"])
 async def test_selected_result_crosses_two_discovered_hops_and_survives_lost_ack(
-    fleet, tmp_path, monkeypatch, discovered_chain, confirmation
+    fleet, tmp_path, monkeypatch, discovered_chain, mode
 ):
     """Reuse the synthetic LAN and dispatcher. No traffic on physical interfaces."""
     import json
 
     from acp_gateway.config import load_config
-    from acp_gateway.connectors import offline, offline_upload
+    from acp_gateway.connectors import offline, offline_agent, offline_target, offline_upload
     from acp_gateway.connectors.launch import ConnectorLaunch
     from acp_gateway.connectors.maintenance import ConnectorMaintenance
     from acp_gateway.connectors.offline_publication import delivery
-    from acp_gateway.connectors.protocol import OfflineAck
+    from acp_gateway.connectors.protocol import OfflineAck, OfflineAgentAck
     from acp_gateway.connectors.relay import RelayPeer
     from fakes.offline import SAMPLE, enrolled, report
+    from fakes.offline_agent import ALIAS, setup
 
+    agent = mode == "agent"
+    expected = {"endpoint": "reachable", "model": "unverified"} if agent else SAMPLE
     f = fleet
     meshes, hosts, queries, listeners = discovered_chain
-    f.dispatcher.offline_reports = f.store.offline_reports
+    if agent:
+        f.dispatcher.offline_agent_reports = f.store.offline_reports
+    else:
+        f.dispatcher.offline_reports = f.store.offline_reports
     origin = tmp_path / "origin"
     origin.mkdir(mode=0o700)
     cfg = enrolled(origin, computer="work")
@@ -1263,36 +1271,53 @@ async def test_selected_result_crosses_two_discovered_hops_and_survives_lost_ack
     data["connection"].update(dispatcher_url=f.url, tls_fingerprint=fingerprint(f.cert))
     path.write_text(json.dumps(data), encoding="utf-8")
     settings = json.loads(cfg.config_path.read_text(encoding="utf-8"))
-    settings["connector"] = {"publish_offline_results": True}
+    settings["connector"] = {
+        "publish_offline_results": not agent,
+        "publish_offline_agent_results": agent,
+    }
     cfg.config_path.write_text(json.dumps(settings), encoding="utf-8")
     cfg = load_config(cfg.config_path)
+    if agent:
+        cfg = setup(origin, base=cfg)
     launch = ConnectorLaunch.from_saved(cfg)
     assert launch.dispatcher_url == f.url
     offline.execute(cfg, "enable")
-    report(origin)
-    key = offline.execute(cfg, "prepare")["task_id"]
-    if confirmation:
-        f.state.block = True
+    reads = []
+    if agent:
+
+        def check_once(_):
+            reads.append(1)
+            return "reachable"
+
+        monkeypatch.setattr(offline_target, "check", check_once)
+        key = offline_agent.execute(cfg, "prepare", alias=ALIAS)["task_id"]
+    else:
+        report(origin)
+        key = offline.execute(cfg, "prepare")["task_id"]
         real_read = offline.read_report
-        reads = []
 
         def once(directory):
             reads.append(1)
             return real_read(directory)
 
         monkeypatch.setattr(offline, "read_report", once)
-        await _confirm_local_report(tmp_path / "laptop", cfg, key, monkeypatch)
-        # Restore the relays' uplink before cutting only the origin's direct path.
-        f.state.block = False
-        assert reads == [1] and not f.state.attempts and not f.store.offline_reports.recent("work")
-        cfg = load_config(cfg.config_path)
-        assert offline.execute(cfg, "show", task_id=key)["result"] == SAMPLE
-        assert delivery(cfg, "delivery", key)["delivery"] == "not_published"
-    else:
+
+    if mode == "local":
         assert offline.execute(cfg, "run", task_id=key)["result"] == SAMPLE
+    else:
+        f.state.block = True
+        result = await _confirm_local_task(tmp_path / "laptop", cfg, key, monkeypatch, agent=agent)
+        f.state.block = False
+        assert result == expected and not f.state.attempts
+        assert not f.store.offline_reports.recent("work", agent=agent)
+        cfg = load_config(cfg.config_path, cfg.env_file)
+        execute = offline_agent.execute if agent else offline.execute
+        assert execute(cfg, "show", task_id=key)["result"] == expected
+        assert delivery(cfg, "delivery", key, agent=agent)["delivery"] == "not_published"
+    assert reads == [1]
     clock = [offline.now()]
     monkeypatch.setattr(offline, "now", lambda: clock[0])
-    delivery(cfg, "publish", key)
+    delivery(cfg, "publish", key, agent=agent)
     monkeypatch.setattr(offline, "read_report", lambda *_: pytest.fail("re-read"))
     publisher = offline_upload.OfflinePublisher(
         cfg, launch, f.credentials["work"], ConnectorMaintenance([], {})
@@ -1302,12 +1327,13 @@ async def test_selected_result_crosses_two_discovered_hops_and_survives_lost_ack
     sent = RelayPeer.send
 
     async def cut_after_first_commit(self, frame):
-        if isinstance(frame, OfflineAck):
+        if isinstance(frame, (OfflineAck, OfflineAgentAck)):
+            assert isinstance(frame, OfflineAgentAck) == agent
             assert f.row()["route"]["via"] == ["entry", "exit"]
             assert frame.status == "stored" and frame.task_id == key
             replies.append(frame)
             if len(replies) == 1:
-                assert f.store.offline_reports.recent("work")[0]["result"] == SAMPLE
+                assert f.store.offline_reports.recent("work", agent=agent)[0]["result"] == expected
                 hosts["entry"] = "127.0.0.4"
                 clock[0] += 20
                 self.connection.transport.abort()
@@ -1342,10 +1368,13 @@ async def test_selected_result_crosses_two_discovered_hops_and_survives_lost_ack
             assert replies[0].request != replies[1].request
             assert ("entry", "127.0.0.1") in queries and ("entry", "127.0.0.4") in queries
             assert queries.count(("exit", hosts["exit"])) >= 2
-            assert delivery(cfg, "delivery", key)["delivery"] == "delivered"
-            assert len(f.store.offline_reports.recent("work")) == 1
-            assert not f.store.offline_reports.recent("entry")
-            assert not f.store.offline_reports.recent("exit")
+            assert delivery(cfg, "delivery", key, agent=agent)["delivery"] == "delivered"
+            assert reads == [1]
+            assert len(f.store.offline_reports.recent("work", agent=agent)) == 1
+            assert not f.store.offline_reports.recent("work", agent=not agent)
+            for hop in ("entry", "exit"):
+                assert not f.store.offline_reports.recent(hop)
+                assert not f.store.offline_reports.recent(hop, agent=True)
             assert not f.agents
         finally:
             task.cancel()

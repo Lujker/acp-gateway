@@ -9,6 +9,8 @@ from contextlib import closing, contextmanager
 
 from acp_gateway.connectors.protocol import (
     RECEIPT_TTL,
+    OfflineAgentReport,
+    OfflineAgentSummary,
     OfflineReport,
     OfflineSummary,
     ProtocolError,
@@ -41,7 +43,7 @@ class OfflineReports:
         self._store = store
         self._conn = store._conn
 
-    def receive(self, computer, generation, frame: OfflineReport, *, now=None):
+    def receive(self, computer, generation, frame: OfflineReport | OfflineAgentReport, *, now=None):
         """Return stored only after the transaction (including duplicates) commits."""
         try:
             with _write(self._conn):
@@ -68,14 +70,15 @@ class OfflineReports:
         key = (computer, generation, report.task_id)
         body = report.model_dump_json(exclude_none=True)
         existing = self._conn.execute(
-            "SELECT outcome,purge_after FROM offline_reports WHERE computer_id=? "
+            "SELECT outcome,purge_after,kind FROM offline_reports WHERE computer_id=? "
             "AND generation=? AND task_id=?",
             key,
         ).fetchone()
         if existing:
             if existing["purge_after"] <= t:
                 return "expired"
-            return "stored" if existing["outcome"] == body else "conflict"
+            same = existing["kind"] == report.action and existing["outcome"] == body
+            return "stored" if same else "conflict"
         self.expire(limit=64, now=t)
         used = self._conn.execute(
             "SELECT count(*) FROM offline_reports WHERE computer_id=?", (computer,)
@@ -88,13 +91,13 @@ class OfflineReports:
         expires = min(report.updated_at, t) + RECEIPT_TTL
         self._conn.execute(
             "INSERT INTO offline_reports(computer_id,generation,task_id,outcome,"
-            "received_at,purge_after) "
-            "VALUES(?,?,?,?,?,?)",
-            (*key, body, t, expires),
+            "received_at,purge_after,kind) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (*key, body, t, expires, report.action),
         )
         return "stored"
 
-    def recent(self, computer, task_id=None, *, now=None):
+    def recent(self, computer, task_id=None, *, now=None, agent=False):
         _validate_id(computer)
         if task_id is not None and not re.fullmatch("[a-f0-9]{32}", task_id):
             raise ValueError("invalid offline task ID")
@@ -104,16 +107,18 @@ class OfflineReports:
         ).fetchone()
         if not row or not self._store.computers.grant_valid(computer, row[0]):
             raise ValueError("offline reports unavailable for this computer")
+        kind = "agent-check" if agent else "test-report"
+        schema = OfflineAgentSummary if agent else OfflineSummary
         rows = self._conn.execute(
             "SELECT task_id,outcome,received_at FROM offline_reports WHERE computer_id=? "
-            "AND generation=? AND purge_after>? AND (? IS NULL OR task_id=?) "
+            "AND generation=? AND kind=? AND purge_after>? AND (? IS NULL OR task_id=?) "
             "ORDER BY received_at DESC, task_id LIMIT ?",
-            (computer, row[0], t, task_id, task_id, PER_COMPUTER),
+            (computer, row[0], kind, t, task_id, task_id, PER_COMPUTER),
         ).fetchall()
         results = []
         for item in rows:
             try:
-                entry = OfflineSummary.model_validate_json(item["outcome"])
+                entry = schema.model_validate_json(item["outcome"])
                 if entry.task_id != item["task_id"] or type(item["received_at"]) is not int:
                     raise ValueError
             except ValueError:
@@ -138,7 +143,7 @@ class OfflineReports:
         ).rowcount
 
 
-def read_reports(directory, computer, task_id):
+def read_reports(directory, computer, task_id, *, agent=False):
     """This read-only inspection never creates or migrates an older dispatcher."""
     path = (directory / DB_FILENAME).absolute()
     with closing(
@@ -149,4 +154,4 @@ def read_reports(directory, computer, task_id):
         store = Store(conn)
         if store.schema_version != _migrations()[-1][0]:
             raise ValueError("use a matching dispatcher database to read offline reports")
-        return store.offline_reports.recent(computer, task_id)
+        return store.offline_reports.recent(computer, task_id, agent=agent)

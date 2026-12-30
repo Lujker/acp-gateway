@@ -3,16 +3,24 @@
 from __future__ import annotations
 
 import re
+import time
 from uuid import uuid4
 
 from acp_gateway.connectors import offline, offline_clock
 from acp_gateway.connectors.launch import ConnectorLaunch
-from acp_gateway.connectors.offline_storage import journal
-from acp_gateway.connectors.protocol import OfflineReport, OfflineSummary
+from acp_gateway.connectors.offline_queues import Queue
+from acp_gateway.connectors.offline_storage import JournalBusy, journal
+from acp_gateway.connectors.protocol import (
+    OfflineAgentAck,
+    OfflineAgentReport,
+    OfflineAgentSummary,
+    OfflineReport,
+    OfflineSummary,
+)
 
 RETRY_SECONDS = 15
 _TABLE = """
-CREATE TABLE IF NOT EXISTS offline_publication (
+CREATE TABLE IF NOT EXISTS {queue} (
     id TEXT NOT NULL PRIMARY KEY,
     until INTEGER NOT NULL CHECK(typeof(until)='integer' AND until>0),
     until_tick INTEGER NOT NULL CHECK(typeof(until_tick)='integer' AND until_tick>0),
@@ -24,29 +32,33 @@ CREATE TABLE IF NOT EXISTS offline_publication (
 )
 """
 _REVOKE = """
-CREATE TRIGGER IF NOT EXISTS revoke_publication AFTER UPDATE OF owner,expires ON policy
+CREATE TRIGGER IF NOT EXISTS revoke_{prefix}publication AFTER UPDATE OF owner,expires ON policy
 WHEN OLD.owner IS NOT NEW.owner OR OLD.expires!=NEW.expires
 BEGIN
-    UPDATE offline_publication SET token=NULL,
+    UPDATE {queue} SET token=NULL,
         state=CASE state WHEN 'queued' THEN 'stopped' ELSE 'stopped_unconfirmed' END
         WHERE state IN ('queued','unconfirmed');
 END
 """
 _DELETE = """
-CREATE TRIGGER IF NOT EXISTS purge_publication AFTER DELETE ON tasks
+CREATE TRIGGER IF NOT EXISTS purge_{prefix}publication AFTER DELETE ON {jobs}
 BEGIN
-    DELETE FROM offline_publication WHERE id=OLD.id;
+    DELETE FROM {queue} WHERE id=OLD.id;
 END
 """
 
 
-def _exists(db):
+def _exists(db, queue):
     return (
-        db.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='offline_publication'"
-        ).fetchone()
+        db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (queue,)).fetchone()
         is not None
     )
+
+
+def _allowed(settings, agent):
+    if agent:
+        return settings.publish_offline_agent_results
+    return settings.publish_offline_results
 
 
 def _current(db, owner):
@@ -60,15 +72,62 @@ def _current(db, owner):
     return t, offline_clock.policy(db)["expires"]
 
 
-def _check(cfg, row, stopping=None):
+def _retire_checks(db, owner, policy):
+    """Remember a withdrawn permission even if the same alias is enabled again."""
+    if not _exists(db, Queue.CHECKS):
+        return
+    allowed = policy.offline_agent_checks if policy.publish_offline_agent_results else ()
+    selected = db.execute(
+        "SELECT c.id,c.alias FROM offline_agent_checks c "
+        "JOIN offline_agent_publication p ON p.id=c.id "
+        "WHERE c.owner=? AND p.state IN ('queued','unconfirmed')",
+        (owner,),
+    ).fetchall()
+    revoked = [item["id"] for item in selected if item["alias"] not in allowed]
+    if revoked:
+        for key in revoked:
+            db.execute(
+                "UPDATE offline_agent_publication SET token=NULL,state=CASE state "
+                "WHEN 'queued' THEN 'stopped' ELSE 'stopped_unconfirmed' END WHERE id=?",
+                (key,),
+            )
+        # The caller may reject this very request. Do not roll back revocation.
+        db.commit()
+
+
+def reconcile_check_consent(cfg, enrollment):
+    """Observe withdrawal before connecting, including a restart with no publisher."""
+    data = cfg.settings.resolved_data_dir()
+    if not (data / "offline" / "tasks.db").is_file():
+        return
+    _, owner = enrollment
+    for attempt in range(5):
+        try:
+            with journal(data, existing_table=Queue.CHECKS) as (db, _):
+                if db is not None:
+                    _retire_checks(db, owner, cfg.settings.connector)
+            return
+        except JournalBusy:
+            if attempt == 4:
+                raise
+            time.sleep(0.05 * (2**attempt))
+
+
+def _check(cfg, db, row, stopping=None, *, agent=False):
     current = offline._confirm(cfg, row, stopping)
-    if not current.settings.connector.publish_offline_results:
-        raise ValueError("enable connector.publish_offline_results on this computer")
+    policy = current.settings.connector
+    if agent:
+        _retire_checks(db, row["owner"], policy)
+    if not _allowed(policy, agent):
+        flag = "publish_offline_agent_results" if agent else "publish_offline_results"
+        raise ValueError(f"enable connector.{flag} on this computer")
+    if agent and row["alias"] not in policy.offline_agent_checks:
+        raise ValueError("the original agent is no longer allowed for offline checks")
     if not ConnectorLaunch.from_saved(current).dispatcher_url.startswith("wss://"):
         raise ValueError("publishing requires a wss:// dispatcher")
 
 
-def delivery(cfg, command, task_id, *, ttl=None):
+def delivery(cfg, command, task_id, *, ttl=None, agent=False):
     if (
         command not in {"publish", "delivery", "stop-delivery"}
         or not isinstance(task_id, str)
@@ -83,65 +142,90 @@ def delivery(cfg, command, task_id, *, ttl=None):
         raise ValueError("unexpected delivery lifetime")
     computer, owner = offline._owner(cfg)
     info = {"computer": computer, "task_id": task_id}
+    queue = Queue.CHECKS if agent else Queue.REPORTS
     with journal(cfg.settings.resolved_data_dir()) as (db, _):
         t, expires = _current(db, owner)
-        row = offline._load(db, owner, task_id)
+        if agent:
+            from acp_gateway.connectors import offline_agent
+
+            row = offline_agent.load(db, owner, task_id)
+            if command != "publish":
+                _retire_checks(db, owner, cfg.settings.connector)
+        else:
+            row = offline._load(db, owner, task_id)
         if command == "publish":
             if expires <= t or row["state"] in {"prepared", "queued"}:
                 raise ValueError("select a terminal task during an active local grant")
-            _check(cfg, row)
+            if agent and row["state"] == "unknown":
+                raise ValueError("outcome unknown, check the same agent ID again with show")
+            _check(cfg, db, row, agent=agent)
+            other = Queue.REPORTS if agent else Queue.CHECKS
+            if (
+                _exists(db, other)
+                and db.execute(other.sql("SELECT 1 FROM {queue} WHERE id=?"), (task_id,)).fetchone()
+            ):
+                raise ValueError("another outcome already uses this ID")
             for sql in (_TABLE, _REVOKE, _DELETE):
-                db.execute(sql)
+                db.execute(queue.sql(sql))
             until = min(t + ttl, expires, row["changed"] + offline.RETENTION)
             db.execute(
-                "INSERT INTO offline_publication(id,until,until_tick,state) "
-                "VALUES(?,?,?,'queued') ON CONFLICT(id) DO NOTHING",
+                queue.sql(
+                    "INSERT INTO {queue}(id,until,until_tick,state) "
+                    "VALUES(?,?,?,'queued') ON CONFLICT(id) DO NOTHING"
+                ),
                 (task_id, until, offline_clock.window(db).limit(until - t).end),
             )
-        elif not _exists(db):
+        elif not _exists(db, queue):
             return {**info, "delivery": "not_published"}
         elif command == "stop-delivery":
             db.execute(
-                "UPDATE offline_publication SET token=NULL,state=CASE state "
-                "WHEN 'queued' THEN 'stopped' ELSE 'stopped_unconfirmed' END "
-                "WHERE id=? AND state IN ('queued','unconfirmed')",
+                queue.sql(
+                    "UPDATE {queue} SET token=NULL,state=CASE state "
+                    "WHEN 'queued' THEN 'stopped' ELSE 'stopped_unconfirmed' END "
+                    "WHERE id=? AND state IN ('queued','unconfirmed')"
+                ),
                 (task_id,),
             )
         item = db.execute(
-            "SELECT state,until FROM offline_publication WHERE id=?", (task_id,)
+            queue.sql("SELECT state,until FROM {queue} WHERE id=?"), (task_id,)
         ).fetchone()
         if item is None:
             return {**info, "delivery": "not_published"}
         return {**info, "delivery": item["state"], "until": item["until"]}
 
 
-def claim(cfg, enrollment, epoch, stopping, *, submit=None):
+def claim(cfg, enrollment, epoch, stopping, *, submit=None, agent=False):
     """Admit one transmission. A later stop cannot retract an admitted copy."""
     data = cfg.settings.resolved_data_dir()
-    if (
-        stopping.is_set()
-        or not cfg.settings.connector.publish_offline_results
-        or not (data / "offline" / "tasks.db").is_file()
-    ):
+    queue = Queue.CHECKS if agent else Queue.REPORTS
+    if stopping.is_set() or not (data / "offline" / "tasks.db").is_file():
+        return None
+    if not _allowed(cfg.settings.connector, agent):
+        if agent:
+            reconcile_check_consent(cfg, enrollment)
         return None
     computer, owner = enrollment
     with journal(data) as (db, _):
         if (
-            not _exists(db)
+            not _exists(db, queue)
             or not db.execute(
-                "SELECT 1 FROM offline_publication WHERE state IN ('queued','unconfirmed') "
-                "AND (attempted=0 OR attempted<=? OR until<=?) LIMIT 1",
+                queue.sql(
+                    "SELECT 1 FROM {queue} WHERE state IN ('queued','unconfirmed') "
+                    "AND (attempted=0 OR attempted<=? OR until<=?) LIMIT 1"
+                ),
                 (offline.now() - RETRY_SECONDS, offline.now()),
             ).fetchone()
         ):
             return None
         t, expiry = _current(db, owner)
         row = db.execute(
-            "SELECT tasks.*,p.until,p.until_tick AS send_until,p.state AS prior,"
-            "p.attempted,p.token "
-            "FROM offline_publication p JOIN tasks USING(id) "
-            "WHERE tasks.owner=? AND p.state IN ('queued','unconfirmed') "
-            "AND (p.attempted=0 OR p.attempted<=?) ORDER BY p.attempted,p.rowid LIMIT 1",
+            queue.sql(
+                "SELECT j.*,p.until,p.until_tick AS send_until,p.state AS prior,"
+                "p.attempted,p.token "
+                "FROM {queue} p JOIN {jobs} j USING(id) "
+                "WHERE j.owner=? AND p.state IN ('queued','unconfirmed') "
+                "AND (p.attempted=0 OR p.attempted<=?) ORDER BY p.attempted,p.rowid LIMIT 1"
+            ),
             (owner, t - RETRY_SECONDS),
         ).fetchone()
         if row is None:
@@ -149,25 +233,32 @@ def claim(cfg, enrollment, epoch, stopping, *, submit=None):
         if not t < row["until"] <= expiry:
             raise ValueError("invalid delivery deadline")
         budget = offline_clock.window(db, {"until_tick": row["send_until"]})
-        _check(cfg, row, stopping)
-        summary = offline._summary(row, computer)
+        _check(cfg, db, row, stopping, agent=agent)
+        if agent:
+            from acp_gateway.connectors import offline_agent
+
+            summary = offline_agent._summary(row, computer, local=False)
+            message, schema = OfflineAgentReport, OfflineAgentSummary
+        else:
+            summary = offline._summary(row, computer)
+            message, schema = OfflineReport, OfflineSummary
         del summary["computer"]
         request = uuid4()
         try:
-            frame = OfflineReport(
+            frame = message(
                 epoch=epoch,
                 request=request,
                 until=row["until"],
-                report=OfflineSummary.model_validate(summary),
+                report=schema.model_validate(summary),
             )
         except ValueError:
             raise ValueError("invalid local offline outcome") from None
         db.execute(
-            "UPDATE offline_publication SET state='unconfirmed',attempted=?,token=? WHERE id=?",
+            queue.sql("UPDATE {queue} SET state='unconfirmed',attempted=?,token=? WHERE id=?"),
             (t, epoch.bytes + request.bytes, row["id"]),
         )
         db.commit()
-        _check(cfg, row, stopping)
+        _check(cfg, db, row, stopping, agent=agent)
         current = offline.now()
         live = budget.live()
         if budget.reset.is_set():
@@ -183,7 +274,7 @@ def claim(cfg, enrollment, epoch, stopping, *, submit=None):
             # Positive evidence of non-admission. Keep an older unconfirmed
             # attempt intact, and do not spend a retry slot on a busy writer.
             db.execute(
-                "UPDATE offline_publication SET state=?,attempted=?,token=? WHERE id=? AND token=?",
+                queue.sql("UPDATE {queue} SET state=?,attempted=?,token=? WHERE id=? AND token=?"),
                 (
                     row["prior"],
                     row["attempted"],
@@ -199,8 +290,9 @@ def claim(cfg, enrollment, epoch, stopping, *, submit=None):
 def acknowledge(cfg, enrollment, ack):
     """A delayed reply must never settle a more recent attempt."""
     _, owner = enrollment
+    queue = Queue.CHECKS if isinstance(ack, OfflineAgentAck) else Queue.REPORTS
     with journal(cfg.settings.resolved_data_dir()) as (db, _):
-        if not _exists(db):
+        if not _exists(db, queue):
             return False
         policy = db.execute("SELECT owner FROM policy WHERE id=1").fetchone()
         if not policy or policy["owner"] != owner:
@@ -214,9 +306,11 @@ def acknowledge(cfg, enrollment, ack):
         }[ack.status]
         return (
             db.execute(
-                "UPDATE offline_publication SET state=?,token=NULL "
-                "WHERE id=? AND state='unconfirmed' AND token=? "
-                "AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND owner=?)",
+                queue.sql(
+                    "UPDATE {queue} SET state=?,token=NULL "
+                    "WHERE id=? AND state='unconfirmed' AND token=? "
+                    "AND EXISTS(SELECT 1 FROM {jobs} WHERE id=? AND owner=?)"
+                ),
                 (state, ack.task_id, ack.epoch.bytes + ack.request.bytes, ack.task_id, owner),
             ).rowcount
             == 1

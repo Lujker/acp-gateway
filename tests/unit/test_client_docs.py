@@ -222,6 +222,55 @@ def test_offline_delivery_examples_match_the_wire_and_both_cli_roles(suffix):
 
 
 @pytest.mark.parametrize("suffix", ["", ".ru"])
+def test_offline_agent_delivery_examples_and_separate_permissions(suffix):
+    from acp_gateway.connectors.protocol import OfflineAgentSummary
+    from acp_gateway.storage.db import _migrations
+
+    file = ROOT / "docs" / "setup" / f"offline-agent-delivery{suffix}.md"
+    guide = file.read_text(encoding="utf-8")
+    dispatcher, pc = [
+        Settings.model_validate(yaml.safe_load(example)).connector
+        for example in re.findall(r"`{3}yaml\n(.*?)`{3}", guide, re.S)
+    ]
+    assert dispatcher.enabled and dispatcher.tls_cert and dispatcher.tls_key
+    assert dispatcher.accept_offline_agent_results and not dispatcher.publish_offline_agent_results
+    assert pc.publish_offline_agent_results and not pc.accept_offline_agent_results
+    assert pc.offline_agent_checks == ("lab",)
+    for policy in [dispatcher, pc]:
+        assert not policy.accept_offline_results and not policy.publish_offline_results
+    assert ("схемы " if suffix else "schema ") + str(_migrations()[-1][0]) in guide
+    commands = re.findall(r"^acpgw (.+)$", guide, re.M)
+    en = (file.parent / "offline-agent-delivery.md").read_text(encoding="utf-8")
+    assert commands == re.findall(r"^acpgw (.+)$", en, re.M)
+    parser = _build_parser()
+    args = [parser.parse_args(shlex.split(line)) for line in commands]
+    local = [a for a in args if a.command == "offline"]
+    assert all(a.offline_action == "agent" and a.task_id == "CHECK_ID" for a in local)
+    assert [a.agent_action for a in local] == ["show", "publish", "delivery", "stop-delivery"]
+    assert local[0].explain and local[0].json and local[1].ttl == 900 and local[2].json
+    selected, all_checks = [a for a in args if a.command == "computers"]
+    assert selected.computer_command == all_checks.computer_command == "agent-checks"
+    assert selected.computer_id == all_checks.computer_id == "home"
+    assert selected.task_id == "CHECK_ID" and all_checks.task_id is None
+    (sample,) = re.findall(r"`{3}json\n(.*?)`{3}", guide, re.S)
+    (entry,) = json.loads(sample)
+    assert entry.pop("computer") == "home" and entry.pop("received_at") >= entry["updated_at"]
+    saved = OfflineAgentSummary.model_validate(entry)
+    assert saved.result.endpoint == "unavailable" and saved.result.model == "unverified"
+    for term in (
+        "unknown",
+        "stopped_unconfirmed",
+        "expired_unconfirmed",
+        "conflict",
+        "512",
+        "8192",
+    ):
+        assert term in guide
+    for target in re.findall(r"\]\(([^)]+)\)", guide):
+        assert (file.parent / target).is_file()
+
+
+@pytest.mark.parametrize("suffix", ["", ".ru"])
 def test_offline_agent_guides_bind_one_profile_and_one_operation(suffix, tmp_path):
     from acp_gateway.connectors import offline_wire
     from acp_gateway.connectors.offline_contact import interfaces
@@ -314,6 +363,8 @@ def test_offline_access_table_documents_settings_that_default_to_off(suffix):
         "offline_agent_checks": (),
         "publish_offline_results": False,
         "accept_offline_results": False,
+        "publish_offline_agent_results": False,
+        "accept_offline_agent_results": False,
         "mesh": None,
     }
     settings = Settings().connector
