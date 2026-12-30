@@ -69,6 +69,11 @@ confirmed, check `acpgw devices list`. The snapshot may already have
 printed. Omit `--watch`, `-i` and `--timeline` when
 using `--explain`.
 
+For a missing LAN neighbor check the receiving PC's log. The
+[listener codes](mesh-lan.md) distinguish a missing interface,
+a port conflict and a failed multicast join. A restored local listener
+does not confirm contact with a peer.
+
 ## When the dispatcher or its receipt is missing
 
 On the original PC find the local ID for the [agent check](offline-agent.md)

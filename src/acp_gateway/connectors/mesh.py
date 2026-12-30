@@ -478,7 +478,8 @@ class MeshNetwork:
                     server = await self._listen(listener.host)
                 except OSError:
                     raise MeshRefused("cannot bind the configured mesh listener") from None
-            get_logger(__name__).info("mesh forwarding active", computer_id=self.node)
+            if self._responder is None or self._responder.listening:
+                get_logger(__name__).info("mesh forwarding active", computer_id=self.node)
             yield
         finally:
             self._admitting = False

@@ -7,6 +7,7 @@ Failed TLS or path authorization never triggers an alternate address attempt.
 from __future__ import annotations
 
 import asyncio
+import errno
 import socket
 from dataclasses import dataclass
 from time import monotonic
@@ -61,6 +62,21 @@ def _join(sock, active):
     return joined
 
 
+class _NoMembership(OSError):
+    """Distinguish a failed multicast join from an unavailable UDP socket."""
+
+
+def _open_reason(protocol, error):
+    # asyncio may wrap an OSError with only its errno. Winsock can also
+    # report access denied for an exclusive bind. Never guess its owner.
+    code = getattr(error, "winerror", None) or error.errno
+    if code in (errno.EADDRINUSE, 10048):
+        return f"{protocol}-in-use"
+    if code in (errno.EACCES, errno.EPERM, 10013):
+        return f"{protocol}-denied"
+    return f"{protocol}-open-failed"
+
+
 def _listen(active, port):
     # IPv4 multicast membership selects an interface. The wildcard UDP socket
     # never accepts TCP, advertises a name, or replies to an unverified source.
@@ -72,7 +88,7 @@ def _listen(active, port):
         sock.bind(("", port))
         joined = _join(sock, active)
         if not joined:
-            raise OSError("no available multicast interface")
+            raise _NoMembership("no available multicast interface")
         return sock, joined
     except BaseException:
         sock.close()
@@ -232,7 +248,7 @@ class Responder:
         self._watcher = None
         self._streams = {}
         self._confirmed = False
-        self._warned = False
+        self._reported = set()
 
     @property
     def listening(self):
@@ -267,6 +283,7 @@ class Responder:
             try:
                 data, source = await loop.sock_recvfrom(self._udp, 65535)
             except OSError:
+                self._issue("udp-read-failed")
                 return
             now = monotonic()
             if not packets.take(now):
@@ -297,10 +314,29 @@ class Responder:
             self._udp = None
         self._members.clear()
 
-    def _warn(self):
-        if not self._warned:
-            get_logger(__name__).warning("LAN discovery listener unavailable, retrying")
-            self._warned = True
+    def _issue(self, reason, *, partial=False):
+        # Report each fixed code once per continuous outage. Even alternating
+        # OS errors cannot introduce unbounded state or private socket details.
+        key = reason, partial
+        if key in self._reported:
+            return
+        self._reported.add(key)
+        log = get_logger(__name__)
+        if reason in ("no-current-pair", "no-matching-interface"):
+            log.info("LAN discovery waiting", reason=reason)
+        else:
+            log.warning("LAN discovery listener issue", reason=reason, partial=partial)
+
+    def _status(self, issues, *, continued=False):
+        if self._members and self._members != self._servers.keys():
+            issues.add("multicast-partial")
+        for reason in sorted(issues):
+            self._issue(reason, partial=self.listening)
+        # A newly started reader might exit on the first receive. Wait for
+        # a refresh with this same reader healthy on all current links.
+        if continued and not issues and self._reported and self.listening:
+            get_logger(__name__).info("LAN discovery listener restored")
+            self._reported.clear()
 
     async def _refresh(self):
         active = await asyncio.to_thread(links, self.discovery.interfaces)
@@ -316,10 +352,14 @@ class Responder:
         self._confirmed = active is not None
         if active is None:
             self.gate.retain(())
-            self._warn()
+            self._issue("inventory-unavailable")
             return
+        issues = set()
         if not any(pair.current() for pair in self.discovery.incoming.values()):
             active = []
+            issues.add("no-current-pair")
+        elif not active:
+            issues.add("no-matching-interface")
         self.gate.retain(active)
         previous = set(self._servers)
         for link in self._servers.keys() - set(active):
@@ -328,26 +368,28 @@ class Responder:
             if link not in self._servers:
                 try:
                     self._servers[link] = await self._start(link.host)
-                except OSError:
-                    self._warn()
+                except OSError as exc:
+                    issues.add(_open_reason("tcp", exc))
         if previous == self._servers.keys() and self._reader and not self._reader.done():
             # A failed bind or join on a second interface must not invalidate
             # authenticated responses in flight on a healthy one.
             missing = previous - self._members
             if missing:
                 self._members.update(_join(self._udp, missing))
+            self._status(issues, continued=True)
             return
         await self._stop_udp()
         self.gate.retain(self._servers)
         if self._servers:
             try:
                 self._udp, self._members = _listen(tuple(self._servers), self.port)
-            except OSError:
-                self._warn()
-                return
-            self._reader = asyncio.create_task(self._respond())
-            if len(self._members) == len(active):
-                self._warned = False
+            except _NoMembership:
+                issues.add("multicast-unavailable")
+            except OSError as exc:
+                issues.add(_open_reason("udp", exc))
+            else:
+                self._reader = asyncio.create_task(self._respond())
+        self._status(issues)
 
     async def _watch(self):
         while True:

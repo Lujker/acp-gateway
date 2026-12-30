@@ -161,6 +161,32 @@ The relay periodically refreshes its local interface inventory. Losing
 an address can interrupt a route. Conversation recovery depends on the
 dispatcher retaining the session. Commands are never replayed automatically.
 
+## When the neighbor cannot find the listener
+
+Check `reason` in the receiving computer's log. It describes local
+discovery, including [group pairs](mesh-group-lan.md) and
+[local access](offline-share.md). A `LAN discovery listener issue`
+with `partial=true` means another permitted link still has a listener.
+With `partial=false` no working listener is confirmed.
+
+| Log field | What to check |
+|---|---|
+| `inventory-unavailable` | The OS could not supply an interface list. Wait for the next check. This does not establish that the address disappeared. |
+| `no-matching-interface` | The list was read. Compare the exact name and subnet with `acpgw mesh interfaces --subnets`. Check for overlapping subnets. |
+| `no-current-pair` | No valid incoming pair. Check consent, expiry and keys. Do not pair again after withdrawal without both owners' agreement. |
+| `tcp-in-use`, `udp-in-use` | The port is busy for that protocol. Check for a second instance. Both TCP and UDP need the same port number. |
+| `tcp-denied`, `udp-denied` | The OS refused access. Check port restrictions and reservations without weakening host protections. |
+| `tcp-open-failed`, `udp-open-failed` | A socket could not open. Check the current interface address and local settings. |
+| `multicast-unavailable`, `multicast-partial` | The multicast join failed on all or some selected interfaces. Check multicast support on the intended link. |
+| `udp-read-failed` | An open listener could no longer read UDP. Check the adapter after sleep or reconnection. |
+
+`LAN discovery waiting` means the receiver is waiting for a link or
+a pair. Each reason and state is logged once per outage. After a fault,
+`LAN discovery listener restored` requires the same reader to be running
+at the next check on all currently selected links. This is a local check.
+Verify peer contact and dispatcher access separately. If local access
+failed to start, check whether the `share` command exited.
+
 ## Revoke or return to static routes
 
 On each PC use the **other** PC's ID. For instance, on `home` revoke the

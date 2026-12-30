@@ -116,6 +116,25 @@ def test_discovery_guide_validates_both_ends_and_offline_actions(suffix):
     assert receive.from_file.name == "lan-mini.key" and receive.computer_id == "home"
     assert check.probe is None and manual.probe == 1 and revoke.revoke
     assert "239.255.87.68" in source and "52" in source and "401" in source
+    for reason in (
+        "inventory-unavailable",
+        "no-matching-interface",
+        "no-current-pair",
+        "tcp-in-use",
+        "tcp-denied",
+        "tcp-open-failed",
+        "udp-in-use",
+        "udp-denied",
+        "udp-open-failed",
+        "multicast-unavailable",
+        "multicast-partial",
+        "udp-read-failed",
+    ):
+        assert f"`{reason}`" in source
+    for value in ("partial=true", "partial=false", "LAN discovery listener restored"):
+        assert f"`{value}`" in source
+    diagnostics = (GUIDES / f"diagnostics{suffix}.md").read_text(encoding="utf-8")
+    assert f"(mesh-lan{suffix}.md)" in diagnostics
     for target in re.findall(r"\]\(([^)]+)\)", source):
         assert (GUIDES / target).is_file()
 
