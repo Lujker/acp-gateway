@@ -1,6 +1,6 @@
 # Read a PC test report from Android while the dispatcher is offline
 
-[По-русски](android-lan.ru.md) · [Build and test](../../clients/android-lan/README.md) · [Two PCs](offline-share.md)
+[По-русски](android-lan.ru.md) · [Build and test](../../clients/android-lan/README.md) · [Two PCs](offline-share.md) · [Radio links](radio-study.md)
 
 Your PC finished testing while the internet was down. Open the report by ID
 from a phone on the same local network. In this example 47 tests passed,
@@ -15,8 +15,10 @@ the last verified state and shows how old it is.
 
 **Development branch `feature/dynamic-mesh`.** The previews use the app's
 views and synthetic data in Robolectric. The desktop protocol has been
-tested on Windows and Linux over loopback. Physical Android and Wi-Fi
-checks are pending. Use a disposable device and a separate test profile.
+tested on Windows and Linux over loopback. An Android 12 emulator verified
+system keys and reopening a saved report after a restart. Physical Android
+and Wi-Fi checks are pending. Use a disposable device and a separate test
+profile.
 
 ## What you need
 

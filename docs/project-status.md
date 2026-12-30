@@ -74,6 +74,13 @@ agent checks, execution and delivery. A local lookup by ID works without
 the dispatcher service. An explicit inbox request uses scoped metadata
 and never needs permission to read prompts or answers.
 
+The [Android controller](setup/android-lan.md) displays one report from an
+approved PC. A shared LAN is required for a fresh observation. Two desktop
+hosts exercised the UI with real loopback sockets and simulated network
+notifications. An [Android 12 emulator](../road-notes.md#p42313v) reopened
+the saved reports without network permissions. Neither exercise establishes
+physical range, power use or interoperability over Wi-Fi.
+
 ## Reliability branch · under review
 
 The [implementation and fault checks](../road-notes.md#p422) cover seven
@@ -186,10 +193,14 @@ keeps the identity of a local task across a partition and can reconcile
 its delivery after a missed confirmation. The network needs one stable
 dispatcher address.
 
-Next come membership, revocation and routing within an owner's approved group. The Android controller starts on a shared LAN. Direct
-radio links, carrying a result on a personal device, voluntary exchange
-between owners and cross-host recovery each have separate checks.
-[Planning evidence](../road-notes.md#p423-priority) covers simulations only.
+Group membership, revocation, adaptive routing and the Android controller
+now have local checks. The [radio study](setup/radio-study.md) compares
+Android with another phone, Windows and Linux. It separates documented
+support and local observations from measured contact, delivery and power
+on physical pairs. Direct radio transports, carrying a result on a personal
+device, voluntary exchange between owners and cross-host recovery each
+need separate implementation and checks. The original
+[planning evidence](../road-notes.md#p423-priority) covers simulations only.
 The stable release and existing mesh configuration are unchanged.
 
 All seven **P4.22** steps have local fault coverage. Owner acceptance,

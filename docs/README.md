@@ -22,6 +22,8 @@ Historical documents are not current installation instructions.
 | Pair a personal browser on the development branch | [WebView](setup/webview.md), [по-русски](setup/webview.ru.md) |
 | Connect through trusted neighbors on the development branch | [Connector mesh](setup/mesh.md), [по-русски](setup/mesh.ru.md), [0.5.0 notes](releases/0.5.0.md) |
 | Recover after an interruption on the reliability branch | [Verify the PC result](setup/result-recovery.md), [по-русски](setup/result-recovery.ru.md) |
+| Read a PC report on Android while the dispatcher is offline | [Android controller](setup/android-lan.md), [по-русски](setup/android-lan.ru.md) |
+| Check whether a phone and another device can use the same local link | [Radio comparison](setup/radio-study.md), [по-русски](setup/radio-study.ru.md) |
 | Agree on device roles and revoke membership offline on the dynamic mesh branch | [Device groups](setup/mesh-groups.md), [по-русски](setup/mesh-groups.ru.md) |
 | Approve a discovery key on two paired computers | [Pair consent](setup/mesh-links.md), [по-русски](setup/mesh-links.ru.md) |
 | Enable a confirmed group pair for one LAN hop | [Use your own relay](setup/mesh-group-lan.md), [по-русски](setup/mesh-group-lan.ru.md) |

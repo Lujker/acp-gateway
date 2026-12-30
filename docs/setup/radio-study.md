@@ -1,0 +1,132 @@
+# Check a link between an Android phone and another device
+
+[По-русски](radio-study.ru.md) · [Android controller](android-lan.md) · [Build checks](../../clients/android-lan/README.md)
+
+**If the internet is down but your router still works**, try the shared
+LAN first. The PC may use Ethernet. The phone needs Wi-Fi on the same
+private subnet. Client isolation on the access point can prevent a local
+exchange even when both devices have internet access. Reading the local
+report does not require the PC to have a public address.
+
+**If the router is gone**, the controller can still show the last verified
+copy and its age. A saved copy cannot start or cancel work. If the link
+dropped while sending an action, check the original ID on the PC first.
+
+```mermaid
+flowchart TD
+    Start{"Shared, approved subnet?"}
+    Start -->|Yes| Lan["Phone on Wi-Fi · PC on Ethernet or Wi-Fi"]
+    Lan --> Check{"Verified reply for this ID?"}
+    Check -->|Yes| Record["Show the confirmed state"]
+    Check -->|No| Saved["Saved copy with age or no data"]
+    Start -->|No| Saved
+    Saved --> Reopen["Reconnect and check the same ID"]
+    Start -. "Separate research" .-> Trial["Can these devices connect without a router?"]
+    Trial -.-> BLE["BLE · initial contact and small messages"]
+    Trial -.-> Wifi["Wi-Fi Direct or Aware · data path"]
+```
+
+The diagram is for explicitly approved devices you own. Dotted lines
+mark research questions. Radio discovery and OS pairing grant no access
+to a report. A QR code or NFC may help compare pairing information.
+It cannot demonstrate that a data path works.
+
+## What to compare
+
+The current controller reads a single PC report on a shared LAN.
+It has no BLE, Wi-Fi Direct or Wi-Fi Aware transport. These columns describe
+conditions to check based on the platform documentation. Matching feature
+names alone cannot establish that two devices can exchange application data.
+
+| Pair | Shared LAN | Bluetooth LE | Wi-Fi Direct | Wi-Fi Aware |
+| --- | --- | --- | --- | --- |
+| Android ↔ Android | This controller has no phone report server. Test a receiving endpoint separately. | Check scanning and a GATT client on one phone, advertising and a GATT server on the other. Swap roles. | Test group creation, joining and reversing roles. | Both devices need support. Test publish, subscribe and the data path separately. |
+| Android ↔ Windows | Android controller and Windows connector. Compare one request with recovery after an address change. | For a central-only PC, test the PC as initiator and GATT client. The phone needs advertising and a GATT server. Reverse only when supported. | Desktop Native Wi-Fi requires OS pairing. Exclude Direct when Mobile Hotspot is active. | We have no confirmed application interface for this Android pair. |
+| Android ↔ Linux | Android controller and Linux connector. Radio tests require Linux access to the actual adapter. | Check BlueZ roles, advertising availability and the ability to export a test GATT service. | Check Wi-Fi P2P client and group owner roles, driver support and coexistence with a running connection. | Kernel NAN operations alone do not establish a data path. Check the chosen driver and user space stack with Android. |
+
+### Conditions at each end
+
+- **Android** supports this controller from Android 10, API 29. For a build
+  targeting API 37 on Android 17 check [local network access](https://developer.android.com/privacy-and-security/local-network-permission)
+  on every request. On Android 12 and later request only the
+  [Bluetooth permissions](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) needed for the role, such as scanning,
+  advertising or connecting. On Android 10 and 11 check the location
+  requirement for scans. Use `neverForLocation` only if it matches the
+  app's behavior. It can filter some advertisements.
+- **Android peripheral role** requires a separate check. An unavailable
+  [advertiser](https://developer.android.com/reference/android/bluetooth/BluetoothAdapter) can mean that Bluetooth is off or advertising
+  is unsupported. Record the [advertising result](https://developer.android.com/reference/android/bluetooth/le/AdvertiseCallback),
+  [GATT server setup](https://developer.android.com/reference/android/bluetooth/BluetoothManager) and verified exchange separately.
+  A BLE feature flag establishes none of these.
+- **Direct Wi-Fi on Android** requires checking `NEARBY_WIFI_DEVICES` on
+  Android 13+ for apps targeting API 33 or higher. Check fine location
+  requirements on older systems. Certain [Wi-Fi Direct](https://developer.android.com/develop/connectivity/wifi/wifip2p)
+  calls also require Location Mode. [Wi-Fi Aware](https://developer.android.com/develop/connectivity/wifi/wifi-aware) was added
+  in API 26. Check support, current availability and opening the data path
+  separately. On some devices a hotspot, tethering or Direct can make
+  Aware unavailable. Leave settings on working machines untouched.
+- **Windows** 10 version 1703 and later, including Windows 11, expose
+  [BluetoothAdapter](https://learn.microsoft.com/en-us/uwp/api/windows.devices.bluetooth.bluetoothadapter?view=winrt-26100). Confirm that the intended application
+  can set up a [GATT server](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/gatt-server). A UWP package needs the
+  `bluetooth` capability. Test user refusal and system policy. Prior
+  pairing through the [Windows UI](https://learn.microsoft.com/en-us/windows/win32/nativewifi/using-the-wi-fi-direct-api) is a condition for the
+  desktop Native Wi-Fi functions. [Mobile Hotspot](https://learn.microsoft.com/en-us/uwp/api/windows.devices.wifidirect.wifidirectadvertisementpublisher?view=winrt-26100) takes
+  precedence over Wi-Fi Direct.
+- **Linux** tests should include the kernel, BlueZ and NetworkManager
+  versions. Check BlueZ [roles](https://github.com/bluez/bluez/blob/master/doc/org.bluez.Adapter.rst),
+  [available and active advertisements](https://github.com/bluez/bluez/blob/master/doc/org.bluez.LEAdvertisingManager.rst), [local GATT
+  applications](https://github.com/bluez/bluez/blob/master/doc/org.bluez.GattManager.rst) and D-Bus permissions. Record missing
+  properties as unknown. [Device.WifiP2P](https://networkmanager.dev/docs/api/latest/gdbus-org.freedesktop.NetworkManager.Device.WifiP2P.html) is available
+  from NetworkManager 1.16. Verify [P2P on the adapter](https://wireless.docs.kernel.org/en/latest/en/developers/p2p/overview.html)
+  and manager permissions. The [cfg80211 NAN operations](https://docs.kernel.org/driver-api/80211/cfg80211.html)
+  apply at the driver level. Check the application interface and actual
+  Android interoperability separately.
+
+### Power and interruption
+
+Distinguish screen off, battery saver, [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby), process death
+and [force-stop](https://developer.android.com/about/versions/15/behavior-changes-all) on Android. An [unfiltered BLE scan](https://developer.android.com/reference/android/bluetooth/le/BluetoothLeScanner)
+stops when the screen turns off. Account for [background restrictions](https://developer.android.com/develop/connectivity/bluetooth/ble/background).
+After force-stop check for no automatic controller restart, traffic or
+repeat execution. Resuming requires user action.
+
+Compare remaining energy on the same device. [Android BatteryManager](https://developer.android.com/reference/android/os/BatteryManager)
+reports nWh, [Windows BatteryReport](https://learn.microsoft.com/en-us/uwp/api/windows.devices.power.batteryreport?view=winrt-26100) uses mWh and
+[Linux power_supply](https://docs.kernel.org/power/power_supply_class.html) normally uses µWh. Leave an
+unavailable reading blank. Charge percentage, instant current and charge
+in µAh cannot substitute for energy. For a desktop without a battery, use
+an external meter of known precision and record the measurement point.
+
+## Run the comparison
+
+1. Use two dedicated devices with an approved test profile. Record the
+   versions, roles, shared network availability, screen and power state at
+   both ends. Exclude device names, addresses, SSIDs, keys and real IDs.
+   Label the source as documentation, model, emulator or hardware.
+2. Set the contact window, number of attempts, energy and traffic budgets
+   in advance. For each series measure idle time on the same pair for the
+   same duration with the same settings and radios enabled. Alternate idle
+   and trial order. If the network changes, charging begins or a counter
+   resets, record why the run stopped and start a new series.
+3. Use a single device's elapsed clock from the start of the window.
+   Record first contact, connection and a verified reply for the original task
+   separately. Report attempts, contacts, connections and replies. A missed window
+   has no latency. Zero attempts have no success percentage.
+4. Repeat with the screen off, in battery saver, after force-stop and
+   with permission denied. Expect no transfers in the last two cases.
+   Stop and investigate any application traffic. Keep interface traffic
+   separate from application bytes.
+5. Stop at a budget overrun. Record whether the previously approved LAN
+   remains available. Check the same ID there without repeating the
+   action. Stop on identity mismatch, revocation or expiry. Switching paths
+   cannot restore permission.
+
+### Interpret the result
+
+| Observation | Conclusion |
+| --- | --- |
+| BLE is present, the peer role is unknown | The pair still needs verification. |
+| Both devices can only initiate contact | This BLE arrangement lacks an advertiser. |
+| The phone sees an advertisement without a verified reply | Contact occurred. Transfer remains unconfirmed. |
+| WSL cannot see a radio | This describes the current environment. Results on Linux with a physical adapter are still missing. |
+| Emulator checks pass | Apply this to the tested app behavior. Range and battery use still require hardware. |
