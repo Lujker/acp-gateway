@@ -11,6 +11,7 @@ Build on the target OS and architecture with Python 3.12 and uv:
 uv sync --frozen --group build
 uv run --frozen --group build python scripts/build_binary.py
 uv run --frozen python scripts/smoke_frozen_shell.py dist/acpgw-linux-x86_64/acpgw
+uv run --frozen python scripts/smoke_frozen_mesh.py dist/acpgw-linux-x86_64/acpgw
 uv run --frozen python scripts/smoke_binary.py dist/acpgw-linux-x86_64/acpgw
 # With a working Linux Docker engine, repeat the full smoke without host Python:
 uv run --frozen python scripts/smoke_binary.py dist/acpgw-linux-x86_64/acpgw --container-image ubuntu:22.04
@@ -34,17 +35,27 @@ The last step exercises the packaged mesh commands with temporary identities and
 checks the installed wheel and rollback in an isolated tool directory.
 
 For a local Windows x86_64 build, run the first two commands in PowerShell,
-then check the executable with this command.
+then run both checks below.
 
 ```powershell
 uv run --frozen python scripts/smoke_frozen_shell.py dist/acpgw-windows-x86_64/acpgw.exe
+uv run --frozen python scripts/smoke_frozen_mesh.py dist/acpgw-windows-x86_64/acpgw.exe
 ```
 
-This short Linux/Windows check uses a temporary working directory and fixed
+The shell check uses a temporary working directory and fixed
 commands. It validates the binary version, filtered environment, Unicode, stderr,
 exit codes, cancellation and cleanup. It needs no running gateway or account.
 The source-side client starts the packaged workers directly. The longer
 `smoke_binary.py` scenario above targets Linux.
+
+On Linux and Windows, `smoke_frozen_mesh.py` prepares two temporary computer
+profiles and a local registry with the source checkout. It runs the packaged
+CLI with an empty tool search path. It checks both pins, group membership,
+role approval and link confirmation, including recovery of a lost ticket.
+A duplicate delivery, reuse after withdrawal and a route check with a withdrawn
+link must each fail for the expected reason. The check starts no service,
+contacts no dispatcher and uses no radio. It verifies local configuration only.
+Allow several minutes for the executable to unpack on each invocation.
 
 The output is a single `acpgw` executable with an embedded Python runtime,
 application dependencies and SQL migrations. Packaging checks every migration
