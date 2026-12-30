@@ -120,8 +120,9 @@ In the first example the phone sent two discovery requests. It found
 the PC at 203 ms, established a secure link at 212 ms and received a
 verified reply at 228 ms. All times start at the beginning of the read.
 Do not add them up. In the second example the phone established a link
-but could not confirm the reply. The 47, 1 and 2 below are from the saved
-copy. Refresh the same report to reconcile it. Do not repeat the action.
+but could not confirm the reply. **Last known result** marks a saved
+copy. The 47, 1 and 2 below are from the previous read. Refresh the
+same report to reconcile it. Do not repeat the action.
 
 The phone counts application bytes for this read, including discovery.
 It sent 153 B and received 183 B in the first example. In the second it
@@ -187,7 +188,7 @@ sequenceDiagram
 | [Local network access is off](images/android-lan/access-en.png) | Allow access if you want to connect. If there is no prompt, check the app's Android permissions. |
 | Waiting for Wi-Fi or multiple matches | Check the exact subnet. Only one Wi-Fi network may match. The app respects an active VPN. |
 | Matching Wi-Fi but no reply | Check ID, time, sharing window, port and client isolation. Discovery uses group 239.255.87.68. |
-| [Saved copy](images/android-lan/saved-en.png) | The age is time since the last reply. Refresh from the PC before acting. |
+| [Saved copy](images/android-lan/saved-en.png) | The age is time since the last reply. Reconnecting to Wi-Fi keeps the saved data. Tap **Refresh from PC** to check it. |
 | Outcome unknown | Tap **Check the same ID**. If access expired, share that ID for reading again. Avoid another run. If the PC itself shows `unknown`, inspect the original task there. |
 
 After an address change within the same subnet, the next explicit request

@@ -204,7 +204,7 @@ public final class ScreenCheck extends Instrumentation {
                         .equals(
                                 activity.getString(
                                         success
-                                                ? R.string.state_succeeded
+                                                ? R.string.state_previous
                                                 : R.string.state_prepared)));
         check(label(activity, R.id.freshness).equals(activity.getString(R.string.cached)));
         check(!activity.findViewById(R.id.refresh).isEnabled());

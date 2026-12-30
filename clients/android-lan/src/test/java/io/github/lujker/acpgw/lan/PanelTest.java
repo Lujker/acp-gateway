@@ -387,6 +387,7 @@ public final class PanelTest {
         panel.toggleTiming();
         assertTrue(visible(R.id.timing_steps));
         assertEquals(activity.getString(R.string.timing_bytes, 153, 183), text(R.id.timing_bytes));
+        assertEquals(activity.getString(R.string.state_succeeded), text(R.id.result_title));
         render("times-ok-" + language, 390, 1120);
         panel.toggleTiming();
         assertFalse(visible(R.id.timing_steps));
@@ -398,6 +399,8 @@ public final class PanelTest {
         assertEquals(activity.getString(R.string.cached), text(R.id.freshness));
         assertEquals(activity.getString(R.string.timing_missing), text(R.id.timing_reply));
         assertEquals(activity.getString(R.string.timing_bytes, 101, 68), text(R.id.timing_bytes));
+        assertNotEquals(activity.getString(R.string.state_succeeded), text(R.id.result_title));
+        assertEquals(activity.getString(R.string.state_previous), text(R.id.result_title));
         render("times-lost-" + language, 390, 1180);
         panel.connection(WifiLinks.State.PROTECTED);
         assertFalse(visible(R.id.read_times));
@@ -483,6 +486,7 @@ public final class PanelTest {
         assertEquals(ReportTest.ID, text(R.id.result_id));
         assertEquals(activity.getString(R.string.cached), text(R.id.freshness));
         assertEquals(activity.getString(R.string.age_minutes, 2), text(R.id.age));
+        assertEquals(activity.getString(R.string.state_previous), text(R.id.result_title));
         assertFalse(activity.findViewById(R.id.refresh).isEnabled());
         render("guide-saved-" + language, 390, 844);
     }

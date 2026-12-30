@@ -81,7 +81,7 @@
     <string name="uncertain">Check on the PC</string>
     <string name="unknown_note">Last reply from the PC was “%1$s”. The action might have arrived. Check this ID again. There is no automatic retry.</string>
     <string name="uncertain_read">Check the same ID</string>
-    <string name="copy_note">Last verified reply from the PC. Refresh before choosing an action.</string>
+    <string name="copy_note">From an earlier read. Refresh to check the current status on the PC.</string>
     <string name="legacy_note">This PC provides view-only access to the phone. To see actions, update the PC and share again.</string>
     <string name="read_only">View only. The PC controls access for each report.</string>
     <string name="ask_wait">Waiting for approval on the PC. Refresh to see the decision.</string>
@@ -90,6 +90,7 @@
     <string name="state_prepared">Ready</string>
     <string name="state_queued">Queued</string>
     <string name="state_succeeded">Report received</string>
+    <string name="state_previous">Last known result</string>
     <string name="state_failed">Read failed on PC</string>
     <string name="state_cancelled">Cancelled</string>
     <string name="state_expired">Task expired</string>

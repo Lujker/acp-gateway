@@ -244,10 +244,10 @@ public final class DesktopUi {
                         ? R.string.state_succeeded
                         : cancelled ? R.string.state_cancelled : R.string.state_prepared;
         boolean check = profile.needsCheck;
-        assertEquals(
-                screen.getString(check ? R.string.state_unknown : expected),
-                label(R.id.result_title));
         boolean fresh = label(R.id.freshness).equals(screen.getString(R.string.fresh));
+        int title = success && !fresh ? R.string.state_previous : expected;
+        assertEquals(
+                screen.getString(check ? R.string.state_unknown : title), label(R.id.result_title));
         if (!fresh) {
             assertEquals(
                     screen.getString(check ? R.string.uncertain : R.string.cached),

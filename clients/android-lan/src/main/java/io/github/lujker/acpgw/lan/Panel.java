@@ -395,7 +395,6 @@ final class Panel {
         display(R.layout.report, false, true);
         desktop(profile);
         ReportData data = profile.last;
-        title(R.id.result_title, profile.needsCheck ? R.string.state_unknown : state(data.state));
         if (host.getResources().getConfiguration().screenWidthDp < 350)
             this.<TextView>find(R.id.result_id).setTextSize(12);
         text(R.id.result_id, data.task);
@@ -419,6 +418,12 @@ final class Panel {
                                 ? R.string.uncertain
                                 : answer == null ? R.string.cached : R.string.fresh;
         title(R.id.freshness, status);
+        // tick() also runs when the existing screen loses its live answer.
+        int heading = state(profile.last.state);
+        if (need) heading = R.string.state_unknown;
+        else if (answer == null && profile.last.state == Report.State.SUCCEEDED)
+            heading = R.string.state_previous;
+        title(R.id.result_title, heading);
         tone(R.id.freshness, need ? R.color.amber : answer == null ? R.color.blue : R.color.mint);
         text(R.id.age, age(app.age()));
         visible(R.id.choose_other, !need && !waiting);

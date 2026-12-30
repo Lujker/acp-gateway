@@ -271,6 +271,43 @@ public final class MainActivityTest {
     }
 
     @Test
+    public void savedResultCannotLookLikeANewReplyAfterLossOrBeforeRefreshCompletes()
+            throws Exception {
+        app.pc.state = 2;
+        app.pc.flags = 1;
+        read();
+        String received = screen.getString(R.string.state_succeeded);
+        assertEquals(received, label(R.id.result_title));
+        lose();
+        String previous = label(R.id.result_title);
+        assertNotEquals(received, previous);
+        assertEquals(screen.getString(R.string.state_previous), previous);
+        assertEquals(screen.getString(R.string.cached), label(R.id.freshness));
+        assertEquals("47", label(R.id.count_passed));
+        connect();
+        assertEquals(previous, label(R.id.result_title));
+        sent(Report.Op.SHOW);
+        app.pc.lose = true;
+        tap(R.id.refresh);
+        assertEquals(previous, label(R.id.result_title));
+        drain();
+        assertEquals(previous, label(R.id.result_title));
+        assertFalse(visible(R.id.op_run));
+        assertEquals(ReportTest.ID, label(R.id.result_id));
+        app.pc.lose = false;
+        tap(R.id.refresh);
+        assertEquals(previous, label(R.id.result_title));
+        drain();
+        assertEquals(received, label(R.id.result_title));
+        assertEquals(screen.getString(R.string.fresh), label(R.id.freshness));
+        pauseAndResume();
+        assertEquals(previous, label(R.id.result_title));
+        assertEquals("47", label(R.id.count_passed));
+        assertFalse(visible(R.id.read_times));
+        sent(Report.Op.SHOW, Report.Op.SHOW, Report.Op.SHOW);
+    }
+
+    @Test
     public void timesOnlyDescribeAnExplicitReadAndNeverSendAnother() throws Exception {
         app.pc.timing = ReportChannel.Timing.of(1, 0, 7, 42, 101, 183);
         read();
@@ -565,6 +602,7 @@ public final class MainActivityTest {
         pauseAndResume();
         assertEquals(screen.getString(R.string.cached), label(R.id.freshness));
         assertTrue(label(R.id.age).contains("2 мин"));
+        assertEquals(screen.getString(R.string.state_previous), label(R.id.result_title));
         assertEquals(ReportTest.ID, label(R.id.result_id));
         assertEquals("47", label(R.id.count_passed));
         assertFalse(find(R.id.refresh).isEnabled());

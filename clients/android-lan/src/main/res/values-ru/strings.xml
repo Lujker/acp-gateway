@@ -81,7 +81,7 @@
     <string name="uncertain">Нужна сверка с ПК</string>
     <string name="unknown_note">Последний ответ ПК — «%1$s». Действие могло дойти до ПК. Сверьте тот же ID. Автоматического повтора не будет.</string>
     <string name="uncertain_read">Сверить тот же ID</string>
-    <string name="copy_note">Показан последний ответ ПК. Обновите отчёт, когда связь вернётся.</string>
+    <string name="copy_note">Данные с прошлого чтения. Обновите отчёт для сверки с ПК.</string>
     <string name="legacy_note">Этот ПК поддерживает на телефоне только просмотр. Для действий обновите ПК и откройте доступ заново.</string>
     <string name="read_only">Только просмотр. Доступ к каждому отчёту назначается на ПК.</string>
     <string name="ask_wait">Ожидаем решения владельца на ПК. Обновите отчёт, чтобы его увидеть.</string>
@@ -90,6 +90,7 @@
     <string name="state_prepared">Подготовлено</string>
     <string name="state_queued">В очереди</string>
     <string name="state_succeeded">Отчёт получен</string>
+    <string name="state_previous">Последний результат</string>
     <string name="state_failed">Ошибка чтения на ПК</string>
     <string name="state_cancelled">Отменено</string>
     <string name="state_expired">Время вышло</string>
