@@ -5,14 +5,25 @@ from collections import Counter
 from pathlib import Path
 from zipfile import ZipFile
 
-from check_apk import APP, NS, manifest, require
+from check_apk import APP, NS, manifest, require, verify_launcher
 
 TARGET = APP + ".keycheck"
 RUNNER = APP + ".KeyCheck"
+RADIO = "io.github.lujker.acpgw.radiostudy"
+METER = RADIO + ".VerifyMeter"
 
 
-def check(root, *, runner, screen=False):
-    target = APP + ".screencheck" if screen else TARGET
+def identity(screen, radio):
+    require(not (screen and radio), "Select one probe")
+    if radio:
+        return RADIO, METER
+    if screen:
+        return APP + ".screencheck", APP + ".ScreenCheck"
+    return TARGET, RUNNER
+
+
+def check(root, *, runner, screen=False, radio=False):
+    target, expected_runner = identity(screen, radio)
     name = target + ".test" if runner else target
     require(root.tag == "manifest" and root.get("package") == name, "Wrong probe package")
     require(root.get(NS + "sharedUserId") is None, "Unexpected shared UID")
@@ -25,7 +36,10 @@ def check(root, *, runner, screen=False):
     require(sdk.get(NS + "targetSdkVersion") == "37", "Unexpected target SDK")
     app = root.find("application")
     require(app.get(NS + "process") is None, "Unexpected probe process")
-    if screen and not runner:
+    if radio and not runner:
+        require(app.get(NS + "dataExtractionRules"), "Missing device transfer rules")
+        verify_launcher(app, RADIO + ".RadioActivity")
+    elif screen and not runner:
         require([node.tag for node in app] == ["activity"], "Expected one private screen")
         main = app[0]
         require(main.get(NS + "process") is None, "Unexpected activity process")
@@ -41,28 +55,41 @@ def check(root, *, runner, screen=False):
     if runner:
         test = root.find("instrumentation")
         require(test.get(NS + "targetPackage") == target, "Wrong instrumentation target")
-        require(
-            test.get(NS + "name") == (APP + ".ScreenCheck" if screen else RUNNER),
-            "Wrong runner class",
-        )
+        require(test.get(NS + "name") == expected_runner, "Wrong runner class")
         require(test.get(NS + "targetProcesses") is None, "Unexpected target processes")
     else:
-        require(app.get(NS + "name") == APP + ".GatewayApplication", "Wrong target class")
+        require(
+            app.get(NS + "name") == (RADIO + ".Study" if radio else APP + ".GatewayApplication"),
+            "Wrong target class",
+        )
 
 
-def inspect(path, *, runner, screen=False):
-    check(manifest(path), runner=runner, screen=screen)
+def inspect(path, *, runner, screen=False, radio=False):
+    check(manifest(path), runner=runner, screen=screen, radio=radio)
     with ZipFile(path) as archive:
         require(archive.testzip() is None, "Invalid APK entry")
         dex = [entry for entry in archive.namelist() if entry.endswith(".dex")]
         require(dex, "No bytecode")
-        names = {RUNNER, APP + ".ScreenCheck"}
+        names = {RUNNER, APP + ".ScreenCheck", METER}
         markers = {name: ("L" + name.replace(".", "/") + ";").encode("ascii") for name in names}
         present = set()
         for entry in dex:
             classes = archive.read(entry)
+            if radio:
+                for forbidden in (
+                    b"Lio/github/lujker/acpgw/lan/",
+                    b"Lorg/bouncycastle/",
+                    b"Lkotlin/",
+                    b"Lorg/robolectric/",
+                ):
+                    require(forbidden not in classes, "Unexpected dependency in the meter")
+            else:
+                require(
+                    b"Lio/github/lujker/acpgw/radiostudy/" not in classes,
+                    "Unexpected meter code",
+                )
             present.update(name for name, marker in markers.items() if marker in classes)
-        expected = {APP + ".ScreenCheck" if screen else RUNNER} if runner else set()
+        expected = {identity(screen, radio)[1]} if runner else set()
         require(present == expected, "Missing or misplaced probe code")
 
 
@@ -70,11 +97,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", type=Path)
     parser.add_argument("runner", type=Path)
-    parser.add_argument("--screen", action="store_true", help="Expect the private screen probe")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--screen", action="store_true", help="Expect the private screen probe")
+    mode.add_argument("--radio", action="store_true", help="Expect the local meter with launcher")
     args = parser.parse_args()
-    inspect(args.target.resolve(strict=True), runner=False, screen=args.screen)
-    inspect(args.runner.resolve(strict=True), runner=True, screen=args.screen)
+    for path, is_runner in ((args.target, False), (args.runner, True)):
+        inspect(
+            path.resolve(strict=True),
+            runner=is_runner,
+            screen=args.screen,
+            radio=args.radio,
+        )
     components = "one private activity" if args.screen else "no app components"
+    if args.radio:
+        components = "one study launcher"
     print(f"OK: 2 test-only packages, dedicated target, no permissions, {components}")
 
 

@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Column"
+    android:screenReaderFocusable="true">
+    <TextView android:id="@+id/caption" style="@style/Line" />
+    <TextView android:id="@+id/value" style="@style/Reading" />
+    <TextView android:id="@+id/condition" style="@style/Line" android:textSize="14sp"
+        android:layout_marginTop="0dp" />
+</LinearLayout>

@@ -1,0 +1,47 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/page" android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true" android:saveEnabled="false">
+
+    <LinearLayout android:id="@+id/body" style="@style/Column"
+        android:layout_gravity="center_horizontal" android:padding="20dp">
+
+        <TextView android:id="@+id/study" style="@style/Line" android:gravity="center_vertical"
+            android:drawableStart="@drawable/study_icon" android:drawablePadding="12dp"
+            android:textSize="13sp" android:fontFamily="sans-serif-medium"
+            android:letterSpacing="0.05" android:textColor="@color/sea" />
+        <TextView style="@style/Section" android:text="@string/title" android:textSize="29sp"
+            android:layout_marginTop="12dp" />
+        <TextView style="@style/Line" android:text="@string/intro" />
+
+        <LinearLayout style="@style/Column" android:layout_marginTop="15dp"
+            android:background="@drawable/box" android:paddingHorizontal="16dp"
+            android:paddingVertical="9dp">
+            <include android:id="@+id/wifi" layout="@layout/feature" />
+            <include android:id="@+id/le" layout="@layout/feature" />
+            <include android:id="@+id/direct" layout="@layout/feature" />
+            <include android:id="@+id/aware" layout="@layout/feature" />
+        </LinearLayout>
+
+        <TextView style="@style/Section" android:text="@string/measure" />
+        <TextView android:id="@+id/note" style="@style/Line" android:accessibilityLiveRegion="polite" />
+
+        <LinearLayout style="@style/Column" android:background="@drawable/box"
+            android:layout_marginTop="14dp" android:paddingHorizontal="16dp"
+            android:paddingTop="6dp" android:paddingBottom="14dp">
+            <include android:id="@+id/begin" layout="@layout/point" />
+            <include android:id="@+id/end" layout="@layout/point" />
+            <View android:id="@+id/rule" android:layout_width="match_parent"
+                android:layout_height="1dp" android:background="@color/rule" android:layout_marginTop="12dp" />
+            <include android:id="@+id/duration" layout="@layout/point" />
+            <include android:id="@+id/energy" layout="@layout/point" />
+        </LinearLayout>
+
+        <Button android:id="@+id/record" style="@style/Control"
+            android:background="@drawable/primary" android:textColor="@color/ground"
+            android:layout_marginTop="16dp" />
+        <Button android:id="@+id/units" style="@style/Control" />
+        <Button android:id="@+id/clear" style="@style/Control" android:textColor="@color/slate" />
+        <TextView style="@style/Line" android:text="@string/foot" android:textSize="13sp" />
+    </LinearLayout>
+</ScrollView>

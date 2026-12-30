@@ -153,3 +153,90 @@ def test_screen_observations_are_read_only_and_refer_to_one_local_result(tmp_pat
     assert first[33] == 0 and final[33] == 2
     assert first[-12:] == bytes(12)
     assert final[-12:] == b"".join(number.to_bytes(4, "big") for number in (47, 1, 2))
+
+
+def meter_manifest(probes, runner):
+    root = manifest(probes, False, runner)
+    ns = probes.NS
+    name = "io.github.lujker.acpgw.radiostudy"
+    root.set("package", name + (".test" if runner else ""))
+    if runner:
+        instrument = root.find("instrumentation")
+        instrument.set(ns + "targetPackage", name)
+        instrument.set(ns + "name", name + ".VerifyMeter")
+    else:
+        app = root.find("application")
+        app.set(ns + "name", name + ".Study")
+        app.set(ns + "dataExtractionRules", "@xml/no_copy")
+        activity = ET.SubElement(app, "activity")
+        activity.set(ns + "name", name + ".RadioActivity")
+        activity.set(ns + "exported", "true")
+        activity.set(ns + "launchMode", "singleTask")
+        intent = ET.SubElement(activity, "intent-filter")
+        ET.SubElement(intent, "action", {ns + "name": "android.intent.action.MAIN"})
+        ET.SubElement(intent, "category", {ns + "name": "android.intent.category.LAUNCHER"})
+    return root
+
+
+@pytest.mark.parametrize("runner", [False, True])
+def test_meter_cannot_acquire_a_permission_or_share_the_controller_uid(probes, runner):
+    root = meter_manifest(probes, runner)
+    ns = probes.NS
+    probes.check(root, runner=runner, radio=True)
+    for wrong in ({"screen": True}, {"radio": True, "screen": True}, {}):
+        with pytest.raises(ValueError):
+            probes.check(root, runner=runner, **wrong)
+    for tag in ("uses-permission", "uses-permission-sdk-23", "queries", "provider"):
+        node = ET.SubElement(root, tag, {ns + "name": "android.permission.BLUETOOTH_SCAN"})
+        with pytest.raises(ValueError):
+            probes.check(root, runner=runner, radio=True)
+        root.remove(node)
+    for key, value in (
+        ("sharedUserId", probes.APP),
+        ("process", ":other"),
+        ("testOnly", "false"),
+    ):
+        where = root if key == "sharedUserId" else root.find("application")
+        where.set(ns + key, value)
+        with pytest.raises(ValueError):
+            probes.check(root, runner=runner, radio=True)
+        del where.attrib[ns + key]
+
+
+def test_meter_has_only_the_manual_launcher(probes):
+    for tag in ("data", "action", "category"):
+        root = meter_manifest(probes, False)
+        ET.SubElement(root.find("application/activity/intent-filter"), tag)
+        with pytest.raises(ValueError):
+            probes.check(root, runner=False, radio=True)
+    for field in ("name", "targetPackage", "targetProcesses"):
+        root = meter_manifest(probes, True)
+        root.find("instrumentation").set(probes.NS + field, probes.APP)
+        with pytest.raises(ValueError):
+            probes.check(root, runner=True, radio=True)
+
+
+@pytest.mark.parametrize("runner", [False, True])
+def test_meter_rejects_controller_and_test_code_in_secondary_dex(
+    probes, monkeypatch, tmp_path, runner
+):
+    stub = tmp_path / "radio.apk"
+    root = meter_manifest(probes, runner)
+    monkeypatch.setattr(probes, "manifest", lambda path: root)
+    probe = b"Lio/github/lujker/acpgw/radiostudy/VerifyMeter;"
+    for marker in (
+        b"",
+        b"Lkotlin/",
+        b"Lorg/bouncycastle/",
+        b"Lorg/robolectric/",
+        b"Lio/github/lujker/acpgw/lan/",
+        probe if not runner else b"absent",
+    ):
+        with ZipFile(stub, "w") as archive:
+            archive.writestr("classes.dex", probe if runner and marker != b"absent" else b"fixture")
+            archive.writestr("classes2.dex", marker)
+        if marker:
+            with pytest.raises(ValueError):
+                probes.inspect(stub, runner=runner, radio=True)
+        else:
+            probes.inspect(stub, runner=runner, radio=True)

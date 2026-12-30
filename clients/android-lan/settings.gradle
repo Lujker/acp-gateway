@@ -15,3 +15,8 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = 'ACP-LAN'
+
+// A disposable, permission-free field instrument. Not part of the controller build.
+if (providers.gradleProperty('radioStudy').orNull == 'true') {
+    include ':radio-study'
+}

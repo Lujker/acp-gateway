@@ -114,6 +114,38 @@ If `truncated` is `true`, only some controllers were included.
 Keep device details private unless sharing is approved. The report
 excludes addresses, names and the ACP configuration.
 
+### Read features and energy on Android
+
+The separate [test app](../../clients/android-lan/README.md#check-local-features-and-battery-readings)
+runs on Android 10 or later. Use a dedicated test phone. The app has no
+permissions and performs no discovery. Its first four rows show the
+[features declared by Android](https://developer.android.com/reference/android/content/pm/PackageManager). A listed Bluetooth LE feature
+does not establish advertising availability, a connected peer or GATT
+readiness.
+
+<p align="center">
+  <img src="images/android-lan/meter-en.png" width="32%" alt="Example change in whole-device energy of 60 mWh over five minutes">
+</p>
+
+This example uses Robolectric data. A change from 20 Wh to 19.94 Wh
+in five minutes gives 60 mWh. To estimate additional energy, you still
+need a matched idle interval on the same phone.
+
+1. Unplug the phone. Check the power source and [battery saver](https://developer.android.com/reference/android/os/PowerManager).
+   Tap **Take first reading** just before the trial. A fresh reading
+   replaces the preview taken when you opened the screen.
+2. Return and tap **Take final reading**. [Elapsed time](https://developer.android.com/reference/android/os/SystemClock)
+   includes deep sleep. Only the endpoints are sampled. Set the record
+   aside if conditions changed during the interval.
+3. Tap **Show nWh and ms** and transcribe the raw readings. Resetting or
+   losing the process clears the in-memory readings. To measure a forced
+   stop of the meter itself use an independent instrument.
+
+The app withholds consumption if it sees [external power](https://developer.android.com/training/monitoring-device-state/battery-monitoring),
+changed saver settings, unavailable readings or an increase in remaining
+energy. Equal readings mean that a change could not be resolved. Do not
+record zero consumption.
+
 ### Power and interruption
 
 Distinguish screen off, battery saver, [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby), process death

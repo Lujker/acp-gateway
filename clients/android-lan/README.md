@@ -178,6 +178,46 @@ testing two PCs, complete both calls for the first sample before starting
 the other. This is a storage and screen check. It uses no Wi-Fi radio,
 multicast or live PC connection. Test those separately below.
 
+## Check local features and battery readings
+
+The optional [study tool](../../docs/setup/radio-study.md) ([по-русски](../../docs/setup/radio-study.ru.md))
+has an independent application ID, no permissions, a single launcher
+activity and no release variant. It reads device declarations and two
+user-selected battery readings. It cannot pair, scan, control a radio or
+open a controller profile. It has no telemetry. A new process starts
+without a pending sample.
+
+Build from `clients/android-lan` using the tools listed above. The module
+is included only when `-PradioStudy=true` is set. Use the same switch
+when listing available tasks.
+
+```console
+gradle -PradioStudy=true :radio-study:testDebugUnitTest :radio-study:lintDebug :radio-study:assembleDebug :radio-study:assembleDebugAndroidTest
+python check_key_apks.py --radio radio-study/build/outputs/apk/debug/radio-study-debug.apk radio-study/build/outputs/apk/androidTest/debug/radio-study-debug-androidTest.apk
+```
+
+Use a dedicated test device with neither package installed. Replace
+`SERIAL` with that device's serial. For manual observation install only
+the first APK and open **ACP · Link study**. For the optional UI smoke
+test install both. Finish any manual measurement first. Instrumentation
+starts a new process and uses disposable readings.
+
+```console
+adb -s SERIAL install -t --no-streaming radio-study/build/outputs/apk/debug/radio-study-debug.apk
+adb -s SERIAL install -t --no-streaming radio-study/build/outputs/apk/androidTest/debug/radio-study-debug-androidTest.apk
+adb -s SERIAL shell am instrument -w -r io.github.lujker.acpgw.radiostudy.test/io.github.lujker.acpgw.radiostudy.VerifyMeter
+```
+
+Require both `ACP_RADIOSTUDY PASS` and `INSTRUMENTATION_CODE: -1`. The
+check covers the four local rows, taking two readings and resetting the
+screen. It does not evaluate radio performance or the accuracy of the
+device's energy counter. Do not use a charging USB connection for power
+comparisons.
+
+To reproduce the guide images with fixed example data, run
+`gradle -PradioStudy=true -PrenderPanels=true :radio-study:testDebugUnitTest --tests "*RadioActivityTest.screens*"`.
+Find the PNG files under `radio-study/build/panel-previews/testDebugUnitTest/`.
+
 ## Device acceptance checklist
 
 Use a clean test profile and your locally built debug APK on a dedicated

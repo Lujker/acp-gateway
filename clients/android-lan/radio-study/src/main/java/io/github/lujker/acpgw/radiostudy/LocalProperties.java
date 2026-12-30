@@ -1,0 +1,70 @@
+package io.github.lujker.acpgw.radiostudy;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.BatteryManager;
+import android.os.PowerManager;
+import android.os.SystemClock;
+
+/** Read declarations and instantaneous device-wide readings. No subscriptions. */
+final class LocalProperties {
+    private final Context host;
+
+    LocalProperties(Context host) {
+        this.host = host;
+    }
+
+    Boolean feature(String key) {
+        try {
+            return host.getPackageManager().hasSystemFeature(key);
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    private Boolean saver() {
+        try {
+            PowerManager power = host.getSystemService(PowerManager.class);
+            return power == null ? null : power.isPowerSaveMode();
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    private long energy() {
+        try {
+            BatteryManager battery = host.getSystemService(BatteryManager.class);
+            if (battery != null)
+                return battery.getLongProperty(BatteryManager.BATTERY_PROPERTY_ENERGY_COUNTER);
+        } catch (RuntimeException unavailable) {
+            return Long.MIN_VALUE;
+        }
+        return Long.MIN_VALUE;
+    }
+
+    static Interval.Source source(Intent state) {
+        if (state == null || !Intent.ACTION_BATTERY_CHANGED.equals(state.getAction()))
+            return Interval.Source.UNKNOWN;
+        int connected = state.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1);
+        int status = state.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+        if (connected > 0) return Interval.Source.EXTERNAL;
+        if (connected == 0 && status == BatteryManager.BATTERY_STATUS_DISCHARGING)
+            return Interval.Source.BATTERY;
+        return Interval.Source.UNKNOWN;
+    }
+
+    private Interval.Source power() {
+        try {
+            // A null receiver only reads the last sticky system broadcast.
+            return source(
+                    host.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
+        } catch (RuntimeException unavailable) {
+            return Interval.Source.UNKNOWN;
+        }
+    }
+
+    Interval.Reading read() {
+        return new Interval.Reading(SystemClock.elapsedRealtime(), energy(), power(), saver());
+    }
+}

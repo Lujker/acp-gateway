@@ -1,0 +1,55 @@
+// Only included with -PradioStudy=true. Separate UID and no controller code.
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'io.github.lujker.acpgw.radiostudy'
+    compileSdk = 37
+    defaultConfig {
+        applicationId = 'io.github.lujker.acpgw.radiostudy'
+        minSdk = 29
+        targetSdk = 37
+        versionCode = 1
+        versionName = '0.1-lab'
+        testInstrumentationRunner = 'io.github.lujker.acpgw.radiostudy.VerifyMeter'
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType('release')) { variant ->
+        variant.enable = false
+    }
+}
+
+// Both device APKs are platform-only Java. Keep Robolectric's JVM classpath intact.
+configurations.configureEach {
+    if (name in ['debugRuntimeClasspath', 'debugAndroidTestRuntimeClasspath']) {
+        exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib'
+    }
+}
+
+dependencies {
+    constraints {
+        // Use the same provider as the LAN controller when running Robolectric.
+        testImplementation 'org.bouncycastle:bcprov-jdk18on:1.87'
+    }
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18'
+}
+
+// Export only explicitly requested synthetic UI fixtures.
+if (providers.gradleProperty('renderPanels').orNull == 'true') {
+    tasks.withType(Test).configureEach {
+        def panels = layout.buildDirectory.dir("panel-previews/$name")
+        outputs.dir(panels)
+        systemProperty 'acpgw.view.dir', panels.get().asFile.absolutePath
+    }
+}

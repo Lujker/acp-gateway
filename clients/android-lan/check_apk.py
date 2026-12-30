@@ -43,9 +43,14 @@ def verify_manifest(root, debug):
     for option in ("usesCleartextTraffic", "allowBackup", "fullBackupContent"):
         require(app.get(NS + option) == "false", f"{option} must be false")
     require(app.get(NS + "dataExtractionRules"), "Missing device transfer rules")
+    verify_launcher(app, APP + ".MainActivity")
+
+
+def verify_launcher(app, activity):
     require([node.tag for node in app] == ["activity"], "Expected one activity, no services")
     main = app[0]
-    require(main.get(NS + "name") == APP + ".MainActivity", "Unexpected activity")
+    require(main.get(NS + "name") == activity, "Unexpected activity")
+    require(main.get(NS + "process") is None, "Unexpected activity process")
     require(main.get(NS + "exported") == "true", "No launcher")
     require(main.get(NS + "launchMode") in {"2", "singleTask"}, "Wrong launch mode")
     require([n.tag for n in main] == ["intent-filter"], "Unexpected intent filter")
@@ -98,6 +103,8 @@ def inspect(apk, debug):
             for marker in (
                 b"ACP_KEYCHECK",
                 b"ACP_SCREENCHECK",
+                b"ACP_RADIOSTUDY",
+                b"Lio/github/lujker/acpgw/radiostudy/",
                 b"Lorg/robolectric/",
                 b"simulation.p12",
             ):

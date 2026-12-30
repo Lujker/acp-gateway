@@ -1,0 +1,9 @@
+<resources>
+    <color name="ground">#0B1725</color>
+    <color name="card">#14273A</color>
+    <color name="rule">#2A4157</color>
+    <color name="ink">#F1F6FC</color>
+    <color name="slate">#B7CADE</color>
+    <color name="sea">#76E1C5</color>
+    <color name="warm">#FFD298</color>
+</resources>

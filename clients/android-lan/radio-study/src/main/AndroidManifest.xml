@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:name=".Study"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/no_copy"
+        android:fullBackupContent="false"
+        android:icon="@drawable/study_icon"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:testOnly="true"
+        android:theme="@style/Field"
+        android:usesCleartextTraffic="false">
+        <activity
+            android:name=".RadioActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
