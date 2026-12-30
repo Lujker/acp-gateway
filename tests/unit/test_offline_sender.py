@@ -125,7 +125,10 @@ def test_binding_cannot_move_to_other_registration_url_pin_or_credential(ready):
     assert publisher.bind(*args) is not None
 
 
-async def test_drain_cancellation_waits_for_worker_and_fences_unsent_frames(ready, monkeypatch):
+@pytest.mark.parametrize("stops", [1, 3])
+async def test_drain_cancellation_waits_for_worker_and_fences_unsent_frames(
+    ready, monkeypatch, stops
+):
     from acp_gateway.connectors import offline_upload
 
     publisher, service, args = ready
@@ -148,13 +151,16 @@ async def test_drain_cancellation_waits_for_worker_and_fences_unsent_frames(read
         assert await asyncio.to_thread(started.wait, 5)
         with pytest.raises(ValueError, match="busy"):
             service.apply("prepare")
-        task.cancel()
-        await asyncio.sleep(0.01)
-        assert not task.done()
+        states = []
+        for _ in range(stops):
+            task.cancel()
+            await asyncio.sleep(0.01)
+            states.append((task.done(), service.status()["pending_requests"]))
     finally:
         release.set()
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert states == [(False, 1)] * stops
     assert service.status()["idle_observed"] and relay.outbox.empty()
 
 

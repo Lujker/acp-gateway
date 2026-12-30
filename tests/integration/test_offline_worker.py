@@ -104,7 +104,8 @@ async def test_fence_rotated_pairing_and_expired_queued_work(tmp_path, monkeypat
     assert execute(cfg, "show", task_id=revoke)["state"] == "cancelled"
 
 
-async def test_stop_waits_for_the_only_active_local_action(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stops", [1, 3])
+async def test_stop_waits_for_the_only_active_local_action(tmp_path, monkeypatch, stops):
     cfg = worker_setup(tmp_path)
     execute(cfg, "enable")
     job = new_task(cfg)
@@ -126,13 +127,16 @@ async def test_stop_waits_for_the_only_active_local_action(tmp_path, monkeypatch
         assert maintain.status()["pending_requests"] == 1
         with pytest.raises(ValueError, match="busy"):
             maintain.apply("prepare")
-        task.cancel()
-        await asyncio.sleep(0.02)
-        assert not task.done()
+        states = []
+        for _ in range(stops):
+            task.cancel()
+            await asyncio.sleep(0.01)
+            states.append((task.done(), maintain.status()["pending_requests"]))
     finally:
         release.set()
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert states == [(False, 1)] * stops
     assert maintain.status()["idle_observed"]
     assert execute(cfg, "run", task_id=job)["result"] == SAMPLE
 

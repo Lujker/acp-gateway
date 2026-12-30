@@ -7,6 +7,7 @@ from concurrent.futures import Future
 from dataclasses import replace
 from functools import partial
 
+from acp_gateway.adapters.runtime_inventory import wait_for_cleanup
 from acp_gateway.connectors import offline
 from acp_gateway.connectors.offline_publication import RETRY_SECONDS, acknowledge, claim
 from acp_gateway.connectors.offline_storage import persist_reset
@@ -60,7 +61,9 @@ async def _disk(stopping, operation, *args, **kwargs):
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         stopping.set()
-        await asyncio.gather(task, return_exceptions=True)
+        # Disconnect and shutdown can both cancel the poll. The disk
+        # operation must finish before the next session or maintenance.
+        await wait_for_cleanup(asyncio.gather(task, return_exceptions=True))
         raise
 
 

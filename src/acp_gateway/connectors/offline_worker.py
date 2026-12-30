@@ -4,6 +4,7 @@ import asyncio
 import threading
 import time
 
+from acp_gateway.adapters.runtime_inventory import wait_for_cleanup
 from acp_gateway.connectors.offline import drain_one, enrollment
 from acp_gateway.log import get_logger
 
@@ -41,8 +42,8 @@ class OfflineWorker:
         except asyncio.CancelledError:
             stopping.set()
             # A thread is not stopped by cancelling its awaiter. Keep the lease
-            # and activity record until any previously admitted action finishes.
-            await asyncio.gather(task, return_exceptions=True)
+            # and activity record across further stops until the action finishes.
+            await wait_for_cleanup(asyncio.gather(task, return_exceptions=True))
             raise
         except (ValueError, OSError):
             if not self._warned:
