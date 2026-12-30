@@ -154,7 +154,7 @@ class PeerContexts:
         raise ValueError("mesh peer identity not allowed")
 
 
-def _private(directory: Path, *files: Path, create=False):
+def _private(directory: Path, *files: Path, create=False, max_size=8192):
     if os.name == "nt":
         from acp_gateway.windows_acl import check_private_paths, ensure_private_directory
 
@@ -184,7 +184,7 @@ def _private(directory: Path, *files: Path, create=False):
             not proper_type(info.st_mode)
             or info.st_uid != os.getuid()
             or info.st_mode & 0o077
-            or (path != directory and (info.st_size > 8192 or info.st_nlink != 1))
+            or (path != directory and (info.st_size > max_size or info.st_nlink != 1))
         ):
             raise ValueError("mesh files and directory must be private and owned by this user")
 

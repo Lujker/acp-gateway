@@ -224,11 +224,13 @@ def _member(cfg, device, body):
     return member
 
 
-def decide(cfg, offer, comparison, *, approve, cap=3600):
+def decide(cfg, offer, comparison, *, approve, cap=3600, expected_roles=None):
     with open_groups(cfg.settings.resolved_data_dir()) as ledger:
         ledger.require_time()
         device, key = _local(cfg, ledger)
-        _member(cfg, device, offer.body)
+        member = _member(cfg, device, offer.body)
+        if expected_roles is not None and expected_roles != member.roles:
+            raise ValueError("accepted roles must match this computer's invitation exactly")
         vote = g.respond(offer, key, comparison, approve=approve, now=ledger.utc)
         ledger.replace("member", offer, "approved" if approve else "declined", vote, cap=cap)
         return vote
