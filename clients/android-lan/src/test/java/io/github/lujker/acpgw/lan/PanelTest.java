@@ -362,6 +362,66 @@ public final class PanelTest {
         render("settings-en", 320, 1080);
     }
 
+    @Test
+    @Config(sdk = 37, qualifiers = "en-rUS-w390dp-h844dp-mdpi")
+    public void guideRecoveryEnglish() throws Exception {
+        guide("en");
+    }
+
+    @Test
+    @Config(sdk = 37, qualifiers = "ru-rRU-w390dp-h844dp-mdpi")
+    public void guideRecoveryRussian() throws Exception {
+        guide("ru");
+    }
+
+    // Only the synthetic task is shown. Never capture identity or transfer screens for the guide.
+    private void guide(String language) throws Exception {
+        panel.welcome();
+        render("guide-welcome-" + language, 390, 844);
+        pair();
+        panel.choose(phone);
+        panel.connection(WifiLinks.State.PERMISSION);
+        assertFalse(activity.findViewById(R.id.open).isEnabled());
+        render("guide-access-" + language, 390, 844);
+        pc.flags = 3;
+        app.read(ReportTest.ID, path).execute();
+        panel.report(app);
+        panel.connection(WifiLinks.State.READY);
+        assertTrue(visible(R.id.op_run));
+        assertFalse(visible(R.id.op_cancel));
+        pc.lose = true;
+        assertThrows(
+                IOException.class, () -> app.action(Report.Op.RUN, app.live(), path).execute());
+        panel.report(app);
+        panel.connection(WifiLinks.State.READY);
+        assertEquals(ReportTest.ID, text(R.id.result_id));
+        assertEquals(activity.getString(R.string.state_unknown), text(R.id.result_title));
+        assertFalse(visible(R.id.op_run));
+        assertFalse(visible(R.id.choose_other));
+        render("guide-unknown-" + language, 390, 844);
+        pc.lose = false;
+        pc.state = 2;
+        pc.flags = 1;
+        app.read(ReportTest.ID, path).execute();
+        panel.report(app);
+        panel.connection(WifiLinks.State.READY);
+        assertEquals(ReportTest.ID, text(R.id.result_id));
+        assertEquals("47", text(R.id.count_passed));
+        assertEquals("1", text(R.id.count_failed));
+        assertEquals("2", text(R.id.count_skipped));
+        assertTrue(visible(R.id.choose_other));
+        render("guide-result-" + language, 390, 844);
+        app.pause();
+        elapsed.addAndGet(125_000);
+        panel.connection(WifiLinks.State.WAITING);
+        panel.tick(app);
+        assertEquals(ReportTest.ID, text(R.id.result_id));
+        assertEquals(activity.getString(R.string.cached), text(R.id.freshness));
+        assertEquals(activity.getString(R.string.age_minutes, 2), text(R.id.age));
+        assertFalse(activity.findViewById(R.id.refresh).isEnabled());
+        render("guide-saved-" + language, 390, 844);
+    }
+
     private static int labels(View v, int id) {
         if (v instanceof TextView && v.getLabelFor() == id && ((TextView) v).length() != 0)
             return 1;

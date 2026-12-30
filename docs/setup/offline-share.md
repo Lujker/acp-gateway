@@ -8,6 +8,7 @@ your other computer, `home`, on the same LAN. You can temporarily share
 one report that you prepared on `mini`. The session has no shell, model
 calls, access to other tasks or access to other files. Mesh membership
 alone grants no task permissions.
+If the second device is a phone, follow [the Android guide](android-lan.md).
 
 ```mermaid
 sequenceDiagram

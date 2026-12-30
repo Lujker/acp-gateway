@@ -1,0 +1,133 @@
+# ACP LAN · Android
+
+[Pair with your PC](../../docs/setup/android-lan.md) · [Инструкция на русском](../../docs/setup/android-lan.ru.md) · [Protocol checks](#check-the-desktop-protocol)
+
+An experimental foreground controller for **one test report on your own PC**.
+A fixed address and a live dispatcher are optional. The PC shares an ID
+for a limited time. The app can read it, request approval, run the counter
+read or cancel a prepared task, depending on the PC's current grant.
+
+<p align="center">
+  <img src="../../docs/setup/images/android-lan/welcome-en.png" width="30%" alt="Create a phone key">
+  <img src="../../docs/setup/images/android-lan/unknown-en.png" width="30%" alt="Recover the original ID">
+  <img src="../../docs/setup/images/android-lan/saved-en.png" width="30%" alt="Last verified counts and their age">
+</p>
+
+**Development branch `feature/dynamic-mesh`.** These are Robolectric renders
+with synthetic data. JVM tests and package checks do not establish device
+compatibility. No release APK is distributed here.
+
+## Build locally
+
+Run from `clients/android-lan`. This is a standalone Android project.
+Use JDK 21 on `PATH`, Gradle 9.5.0, [Android Gradle Plugin 9.3.1](https://developer.android.com/build/releases/agp-9-3-0-release-notes),
+[SDK Platform 37](https://developer.android.com/about/versions/17/setup-sdk),
+Build Tools 36.0.0 and SDK command-line tools. Set `ANDROID_HOME` to your
+SDK. Minimum Android API 29, target 37. Use the Gradle installation on your
+machine. The first run needs the build and Robolectric dependencies.
+
+```console
+gradle :testDebugUnitTest :lintDebug :assembleDebug
+gradle :assembleRelease
+python check_apk.py --debug build/outputs/apk/debug/ACP-LAN-debug.apk
+python check_apk.py build/outputs/apk/release/ACP-LAN-release-unsigned.apk
+```
+
+The Python checks need `apkanalyzer` on `PATH` or under
+`ANDROID_HOME/cmdline-tools/latest/bin`. They inspect the manifest and
+bytecode without installing the app. The debug APK is for a dedicated
+device only. The release build uses R8 and is unsigned. Both checks reject
+test code in the app. The release check also rejects the unused EST package.
+Lint reports the custom peer certificate check and a trust manager in that
+library. Neither warning is suppressed.
+
+To render the guide images from the real views, run the following command.
+The PNGs in `build/panel-previews/testDebugUnitTest/` use a synthetic report.
+Only the `guide-*.png` previews are intended for the guides.
+
+```console
+gradle -PrenderPanels=true :testDebugUnitTest --tests "*PanelTest.guideRecovery*"
+```
+
+## Check the desktop protocol
+
+Use the repository's Python 3.12 development environment, with the package
+and test dependencies installed from this checkout. `check_reports.py`
+compares the Python encoder and Java reader. The next two programs require
+a local directory `JARS` containing the three Gradle dependencies
+`bcpkix-jdk18on-1.87.jar`, `bcprov-jdk18on-1.87.jar` and
+`bcutil-jdk18on-1.87.jar`. The driver checks their SHA-256 digests.
+
+```console
+python check_reports.py
+python check_link.py --jars JARS
+python check_recovery.py --jars JARS
+```
+
+For the full activity test, replace `SDK_JAR_DIR` with the directory
+containing Robolectric's API 37 instrumented Android JAR. After a successful
+unit test, look for `android-all-instrumented-17-*.jar` in the matching
+version directory under `~/.m2/repository/org/robolectric/android-all-instrumented/`.
+Use the current local build's classpath. Regenerate it after changes or
+moving the checkout.
+
+```console
+gradle :writeDesktopClasspath
+python check_ui.py --robolectric-dir SDK_JAR_DIR
+```
+
+The last check runs two JVM processes. The first goes through the picker
+and confirmation UI, then loses the response to an accepted action.
+The second loads the encrypted copy at a different address, reconciles
+the original ID and loses access. The PC queues the original result, loses
+the storage receipt and verifies the retry. Expect one source read and one
+dispatcher record. UDP and TLS use loopback only. Wi-Fi events, the document
+provider and the Keystore are simulated. No live dispatcher, account or
+model is needed. The special drivers are excluded from the application.
+
+## Check Android Keystore on a disposable device
+
+This separate build has **no launcher or network permissions**. Both
+packages are test-only. It uses the actual app's key and file classes in
+a separate application ID. Building the APKs alone does not run the test.
+
+```console
+gradle -PkeyCheck=true :assembleKeyCheck :assembleKeyCheckAndroidTest :lintKeyCheck
+python check_key_apks.py build/outputs/apk/keyCheck/ACP-LAN-keyCheck.apk build/outputs/apk/androidTest/keyCheck/ACP-LAN-keyCheck-androidTest.apk
+```
+
+Only on an authorized, disposable device or emulator, replace `SERIAL`
+with its exact [ADB serial](https://developer.android.com/tools/adb). Check
+that neither test package is already installed. Use fresh packages and the
+same debug signing key for both. Do not point the runner at the normal app.
+
+```console
+adb -s SERIAL install -t build/outputs/apk/keyCheck/ACP-LAN-keyCheck.apk
+adb -s SERIAL install -t build/outputs/apk/androidTest/keyCheck/ACP-LAN-keyCheck-androidTest.apk
+adb -s SERIAL shell am instrument -w io.github.lujker.acpgw.lan.keycheck.test/io.github.lujker.acpgw.lan.KeyCheck
+```
+
+The [instrumentation](https://developer.android.com/studio/test/command-line)
+must report `ACP_KEYCHECK PASS`. Missing output, a failure stage, or success
+of the install command alone is insufficient. The probe checks package
+identity and empty storage before creating its test profile. It exercises
+non-exportable signing and storage keys, both TLS signing modes, the imported
+discovery key, an authenticated record, a modified in-memory copy, reopening
+and removal. This is separate from testing a TLS handshake over Wi-Fi.
+
+## Device acceptance checklist
+
+Use a clean test profile and your locally built debug APK on a dedicated
+phone. Do not replace an existing installation. Follow the [pairing guide](../../docs/setup/android-lan.md)
+with a Windows PC and again with Linux. Record the OS versions, outcome
+and stage without private keys or actual IDs. Report emulator and physical
+results separately.
+
+| Trial | Expected result |
+| --- | --- |
+| First pairing | Full fingerprints match both screens. A wrong suffix or another phone's pair file fails. |
+| API 37 consent | Denial keeps cached data. Granting access does not contact the PC. Revocation closes controls. |
+| Network change | A new address on the same subnet works on the next request. A different subnet needs explicit editing. No cellular fallback. |
+| Interrupted action | Stop the connection before and after acceptance. Reopen after process loss. Verify the same ID before attempting any further action. |
+| Expiry or withdrawal | No new action is possible from a saved copy. Reopening for reading does not renew run or cancel permission. |
+| Reconnection | Match all three counters and one ID on the phone and PC. Check publication and receipt separately on the PC. |

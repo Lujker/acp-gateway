@@ -44,6 +44,10 @@ the ID may be a GUID surrounded by braces. Quote it in YAML.
 acpgw mesh interfaces
 ```
 
+Use `acpgw mesh interfaces --subnets` to see the exact subnet in a second
+column. Host addresses stay out of the list. For the phone controller, see
+[Android pairing and recovery](android-lan.md).
+
 On `home`, generate a separate discovery secret for this pair only.
 
 ```console
