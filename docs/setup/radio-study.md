@@ -185,6 +185,10 @@ an external meter of known precision and record the measurement point.
    action. Stop on identity mismatch, revocation or expiry. Switching paths
    cannot restore permission.
 
+[Record and check a trial](radio-records.md) with the offline tool.
+The example separates eight observed windows into seven contacts, six
+connections and five verified replies. These are synthetic data.
+
 ### Interpret the result
 
 | Observation | Conclusion |

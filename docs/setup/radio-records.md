@@ -1,0 +1,124 @@
+# Record a link trial
+
+[По-русски](radio-records.ru.md) · [Choose devices and run the trial](radio-study.md) · [Analysis tool](../../scripts/study_radio.py)
+
+Use one file for **one device pair, phone role, link and OS state**.
+Start a new file if any of these change. The tool reads local JSON.
+It does not look for devices, enable radios or send jobs.
+
+## Try it without hardware
+
+Run Python 3.12 from the source directory. No dependencies are required.
+Choose unused filenames in a private folder outside the repository.
+Redirecting output replaces an existing file.
+
+```sh
+python scripts/study_radio.py --example > "$HOME/radio-demo.json"
+python scripts/study_radio.py "$HOME/radio-demo.json"
+python scripts/study_radio.py "$HOME/radio-demo.json" --json
+python scripts/study_radio.py --template > "$HOME/radio-plan.json"
+```
+
+In Windows PowerShell, select UTF-8 explicitly.
+
+```powershell
+python scripts/study_radio.py --example | Set-Content -Encoding utf8 -LiteralPath "$HOME/radio-demo.json"
+python scripts/study_radio.py "$HOME/radio-demo.json"
+python scripts/study_radio.py --template | Set-Content -Encoding utf8 -LiteralPath "$HOME/radio-plan.json"
+```
+
+**These are synthetic observations.** Two runs with four windows each
+yield seven contacts, six connections and five verified replies. These
+figures cannot predict the likelihood of success on the next attempt.
+
+| Stage | Out of 8 windows | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| Contact | 7 | 120 ms | 470 ms |
+| Connection | 6 | 260 ms | 1200 ms |
+| Verified reply | 5 | 480 ms | 1540 ms |
+
+The phone uses 50 mWh while idle and 60 mWh during the first trial,
+each over five minutes. Its average power rises from 600 to 720 mW.
+The differences are **+120 mW** on the phone and **+240 mW** on the PC.
+App traffic increases by **20 B/s** in the first run and **30 B/s**
+in the second. Both the readings and the limits are illustrative.
+
+## Prepare a record
+
+Start with `--template`. Use `--example` for the layout of a run.
+Schema 1 accepts up to 1 MiB of UTF-8. Use only the fields listed here
+and integers for numbers. Enter `null` for a missing reading. Leave out
+device and network names, addresses, keys and task IDs. Keep OS and
+driver versions, workload, meter resolution and test conditions in a
+separate private lab notebook.
+
+| Field | Allowed values |
+| --- | --- |
+| `schema`, `evidence` | `1` and the source declared by the observer — `synthetic`, `emulator` or `hardware`. |
+| `pair` | `android-android`, `android-windows` or `android-linux`. The first device is the phone. |
+| `link` and `role` | Use `client` for `lan`. For `ble` choose `central-client`, `peripheral-server`, `central-server` or `peripheral-client`. The first part is the BLE role, the second is the GATT role. Use `group-owner` or `group-client` for `direct` and `publisher` or `subscriber` for `aware`. |
+| `state` | `foreground`, `screen-off`, `saver`, `doze`, `process-loss`, `permission-denied` or `force-stopped`. |
+| `lan` | `shared`, `phone-hotspot`, `peer-hotspot` or `absent`. |
+| `meters.phone`, `meters.peer` | Battery level in `remaining-nWh`, `remaining-uWh`, `remaining-mWh` or cumulative energy use in `used-nWh`, `used-uWh`, `used-mWh`. Select `unknown` if unavailable. |
+| `meters.traffic` | `app`, `interface` or `unknown`. Count received and sent bytes at a single observation point. Avoid adding both ends of a transfer. |
+
+### Plan
+
+Set `plan` before the trial. Specify 1 to 128 paired runs in `runs`.
+Set `windows` to the number of non-overlapping windows per run.
+The whole series can contain up to 4096 windows. Set a positive
+`window_ms` and allow at most one day of windows per run. Use
+`slack_ms` for the permitted difference in milliseconds between
+idle and active durations.
+
+`phone_mw`, `peer_mw` and `bytes_per_second` limit the **increase
+over idle** in each run. A zero limit permits no increase. A missing
+limit of `null` makes the record incomplete. This tool checks a file
+after the fact. The observer must stop the trial if limits are exceeded.
+
+### One paired run in the `runs` array
+
+- Start `number` at 1. Alternate `order` between `idle-first` and
+  `trial-first`. Set `setup` to `matched` for comparable conditions.
+  Otherwise choose `changed`, `unknown`, `charging`, `clock-reset`
+  or `interrupted`.
+- For `idle` and `trial` specify `ms` from 1 to 86,400,000, readings
+  for `phone` and `peer` as `[start, end]` and `bytes` as the interval
+  total. Use `null` for an unavailable reading. Use `null` for the
+  entire object if the interval was lost. Independent window
+  observations can still be recorded.
+- Add an array to `events` for each observed window. An inner `[]`
+  means a whole window passed without contact. Record `[120]` for
+  contact, `[120, 340]` for a subsequent connection, or
+  `[120, 340, 500]` if a verified reply for the original ID also
+  arrived. All three are elapsed milliseconds since the window began,
+  on one clock. Its right endpoint is outside the window. Avoid padding
+  a partial run with empty rows.
+- Set `reason` to `none`, `manual` or `interrupted`. Mandatory stops
+  include `identity-mismatch`, `revoked`, `expired`, `budget` and
+  `unexpected-traffic`.
+- `recovery` records a separate status check over an approved LAN —
+  `not-tried`, `unavailable` or `same-id`. Do not repeat the action.
+  If the ID changed or work was repeated, enter `different-id` or
+  `replayed` and stop. Never switch links to recover from an identity
+  mismatch or an expired or revoked grant.
+
+## Read the result
+
+| Exit | Result | What to do |
+| ---: | --- | --- |
+| 0 | `recorded` | All fields are accounted for. Check the source and sample size. Printing the example or template also returns 0. |
+| 2 | Read or format error | Fix the indicated fields. Duplicate and extra keys are rejected. |
+| 3 | `stop` | Halt the trial. Review per-run `stop` reasons. Windows in subsequent runs count as `excluded` and do not enter the totals. |
+| 4 | `incomplete` | Look at `issues` for missing readings, changed conditions or a lack of replies. |
+
+`reply_percent` uses observed windows. For each stage, p50 and p95 use
+the nearest rank in that stage's sorted sample, rounding the position up.
+Without observations, the result is unknown. A denial or a forced stop
+requires evidence of silence. Measure app traffic in both intervals.
+Contact, a verified recovery or app traffic requires a stop.
+
+An increasing or zero battery level, a stationary counter or a decrease
+in cumulative use makes the power reading unknown. Unmatched intervals
+produce no difference. Limits apply before rounding, to each run
+separately. No result enables a transport or approves a device pair.
