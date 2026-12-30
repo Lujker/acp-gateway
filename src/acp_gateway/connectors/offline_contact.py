@@ -6,7 +6,7 @@ import ssl
 from dataclasses import dataclass, field
 
 from acp_gateway.agents.tls import fingerprint_of
-from acp_gateway.connectors import offline
+from acp_gateway.connectors import offline, offline_access
 from acp_gateway.connectors.mesh_config import LanInterface
 from acp_gateway.connectors.mesh_identity import MeshIdentity
 from acp_gateway.connectors.mesh_lan_keys import Pair, load_pairs
@@ -54,16 +54,21 @@ class Contact:
         node = mesh.local_node(computer) if mesh else computer
         contexts = store.contexts(node, incoming, outgoing)
         context = contexts.server if server else contexts.clients[peer]
-        context.set_alpn_protocols([_ALPN])
+        context.set_alpn_protocols([offline_access.ALPN, _ALPN] if server else [_ALPN])
         pair = load_pairs(store, {peer}, contexts).get(peer)
         if pair is None:
             raise ValueError("offline tasks need an existing pinned LAN pair")
         return cls(computer, peer, owner, contexts.fingerprints[peer], pair, context, server)
 
-    def identify(self, writer):
+    def protocol(self, writer) -> str:
         peer = writer.get_extra_info("ssl_object")
-        if peer is not None and peer.selected_alpn_protocol() == _ALPN:
+        selected = peer.selected_alpn_protocol() if peer else None
+        if selected == _ALPN or (self.server and selected == offline_access.ALPN):
             der = peer.getpeercert(binary_form=True)
             if der and fingerprint_of(der) == self.pin and self.pair.current():
-                return self.peer
+                return selected
         raise ValueError("offline device or protocol not authorized")
+
+    def identify(self, writer):
+        self.protocol(writer)
+        return self.peer

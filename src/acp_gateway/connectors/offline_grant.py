@@ -94,6 +94,7 @@ class Grant:
     expires: int
     started: float
     _window: offline_clock.Window
+    _task_end: int
     _marker: bytes
     _last: _Observation
     _closed: Event = field(default_factory=Event)
@@ -160,6 +161,7 @@ class Grant:
                 min(expires, t + ttl),
                 started,
                 budget,
+                row["until_tick"],
                 marker,
                 _Observation(t, 0.0, _stamp(cfg)),
             )
@@ -227,6 +229,31 @@ class Grant:
         """One local question, never a permission the other computer can redeem."""
         with self._lock:
             return self._last.pending
+
+    def remaining(self, now: int, deadline: int) -> tuple[int, int]:
+        """Whole seconds left, without disclosing boot time or journal generation."""
+        tick = offline_clock.tick()
+        if tick < self._window.observed:
+            self._window.reset.set()
+            self.close()
+            raise ValueError("elapsed clock moved backwards")
+        elapsed = monotonic() - self.started
+        share = min(
+            self.expires - now,
+            (self._window.end - tick) // offline_clock.NS,
+            int(self.expires - self.issued - elapsed),
+        )
+        task = min(deadline - now, (self._task_end - tick) // offline_clock.NS)
+        return max(0, share), max(0, task)
+
+    @property
+    def confirmation(self) -> str | None:
+        """A missing question may have expired or been answered. Never offer it twice."""
+        with self._lock:
+            if not self._last.requested:
+                return None
+            question = self._last.pending
+        return "pending" if self.decision_live(question) else "spent"
 
     def _request(self, command, verify, enqueue):
         agent = command == "agent-request"

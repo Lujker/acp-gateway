@@ -31,6 +31,17 @@ async def task_port():
 
 @pytest.fixture(scope="module")
 def pcs(tmp_path_factory):
+    from time import monotonic, time
+
+    # These profiles share a journal across link tests. Keep host wall-clock
+    # corrections out of that journal. Clock changes are injected separately.
+    epoch, start = time(), monotonic()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(offline, "now", lambda: int(epoch + (monotonic() - start)))
+        yield _paired_profiles(tmp_path_factory)
+
+
+def _paired_profiles(tmp_path_factory):
     from acp_gateway.connectors.offline_contact import Contact, interfaces
 
     root = tmp_path_factory.mktemp("owner-links")

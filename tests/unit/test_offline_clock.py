@@ -278,3 +278,35 @@ async def test_reset_in_an_idle_share_closes_the_underlying_permission(local, mo
         clock.utc = UTC + 1
     assert offline.execute(cfg, "run", task_id=job)["state"] == "cancelled"
     assert not offline.execute(cfg, "status")["enabled"]
+
+
+@pytest.mark.parametrize(
+    ("prepare_first", "advance_ns", "expected"),
+    [(False, 115 * NS, (5, 5)), (True, 55 * NS, (65, 5)), (True, 60 * NS - 1, (60, 0))],
+)
+def test_phone_does_not_infer_remaining_time_from_utc(
+    local, prepare_first, advance_ns, expected, monkeypatch
+):
+    import struct
+
+    from acp_gateway.connectors import offline_access, offline_wire
+
+    cfg, clock = local
+    offline.execute(cfg, "disable")
+    offline.execute(cfg, "enable", ttl=120)
+    if prepare_first:
+        job = report_id(cfg, ttl=60)
+    clock.tick += advance_ns
+    clock.utc += 15
+    if not prepare_first:
+        job = report_id(cfg, ttl=60)
+    # No time spent in the new process. Most of the budget may already be gone.
+    monkeypatch.setattr("acp_gateway.connectors.offline_grant.monotonic", lambda: 1.0)
+    grant = offer(cfg, job, ttl=180, allow_run=True)
+    state = offline.execute(cfg, "show", task_id=job)
+    packet = offline_wire.request(b"C" * 16, "show", job) + bytes(16)
+    frame = offline_access.response(packet, state, b"L" * 16, grant, now=clock.utc)
+    assert grant.expires - clock.utc == 105
+    assert len(frame) == 115
+    assert struct.unpack("!HH", frame[-4:]) == expected
+    assert frame[86] == (3 if min(expected) > 0 else 1)

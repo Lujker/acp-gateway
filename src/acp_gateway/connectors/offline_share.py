@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from functools import partial
 from time import monotonic
 
-from acp_gateway.connectors import offline_wire
+from acp_gateway.connectors import offline, offline_access, offline_wire
 from acp_gateway.connectors.mesh_lan import Discovery, Responder
 from acp_gateway.connectors.mesh_lan_protocol import Rate
 from acp_gateway.connectors.offline_contact import Contact, validate_port
@@ -125,9 +125,13 @@ async def _streams(conn, context):
     return reader, asyncio.StreamWriter(transport, protocol, reader, loop)
 
 
-def _enqueue(loop, grant, writer, packet, until, result):
+def _enqueue(loop, grant, writer, packet, until, result, *, label=None):
     """Worker owns the generation lease. Only the event loop touches the writer."""
-    frame = offline_wire.response(packet, result)
+    frame = (
+        offline_wire.response(packet, result)
+        if label is None
+        else offline_access.response(packet, result, label, grant, now=offline.now())
+    )
     sent = Future()
 
     def submit():
@@ -156,6 +160,7 @@ class _Listener:
     def __init__(self, grant: Grant, links, port):
         validate_port(port)
         self.grant = grant
+        self.label = secrets.token_bytes(offline_access.LABEL_SIZE)
         self.port = port
         self.current = None
         self.serial = asyncio.Lock()
@@ -221,17 +226,29 @@ class _Listener:
             ):
                 return
             reader, writer = await _streams(conn, self.grant.contact.context)
-            peer = self.grant.contact.identify(writer)
+            version = self.grant.contact.protocol(writer)
+            extended = version == offline_access.ALPN
+            size = offline_access.REQUEST_SIZE if extended else offline_wire.REQUEST_SIZE
             nonce = secrets.token_bytes(_CHALLENGE)
             until = monotonic() + _WINDOW
             async with asyncio.timeout(3):
                 writer.write(nonce)
                 await writer.drain()
-                packet = await reader.readexactly(offline_wire.REQUEST_SIZE)
-            command, task_id = offline_wire.parse(nonce, packet)
-            self.grant.contact.identify(writer)
+                packet = await reader.readexactly(size)
+            command, task_id = (
+                offline_access.parse(nonce, packet, self.label)
+                if extended
+                else offline_wire.parse(nonce, packet)
+            )
+            peer = self.grant.contact.identify(writer)
             enqueue = partial(
-                _enqueue, asyncio.get_running_loop(), self.grant, writer, packet, until
+                _enqueue,
+                asyncio.get_running_loop(),
+                self.grant,
+                writer,
+                packet,
+                until,
+                label=self.label if extended else None,
             )
             await self._work(
                 partial(self.grant.perform, peer, command, task_id, until=until, enqueue=enqueue)
