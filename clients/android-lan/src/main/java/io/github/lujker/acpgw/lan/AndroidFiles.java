@@ -15,12 +15,20 @@ import java.nio.file.StandardOpenOption;
 final class AndroidFiles implements PhoneStore.Journal {
     static final String NAME = "controller.v1";
     static final String NEXT = NAME + ".next";
-    private final Path record, staging;
 
-    AndroidFiles(File noBackupDir) {
+    @FunctionalInterface
+    interface Sync {
+        void flush(Path parent) throws IOException;
+    }
+
+    private final Path record, staging;
+    private final Sync directory;
+
+    AndroidFiles(File noBackupDir, Sync directory) {
         if (noBackupDir == null) throw new IllegalArgumentException("Application storage missing");
         record = noBackupDir.toPath().resolve(NAME);
         staging = record.resolveSibling(NEXT);
+        this.directory = java.util.Objects.requireNonNull(directory);
     }
 
     @Override
@@ -58,11 +66,15 @@ final class AndroidFiles implements PhoneStore.Journal {
                 record,
                 StandardCopyOption.ATOMIC_MOVE,
                 StandardCopyOption.REPLACE_EXISTING);
+        // File contents and the name that recovery will open are separate commits. The
+        // controller must not send an action if the directory update cannot be flushed.
+        directory.flush(record.getParent());
     }
 
     @Override
     public void delete() throws IOException {
         Files.deleteIfExists(staging);
         Files.deleteIfExists(record);
+        directory.flush(record.getParent());
     }
 }

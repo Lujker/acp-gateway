@@ -71,7 +71,7 @@ public final class KeyCheck extends Instrumentation {
                         == PackageManager.PERMISSION_DENIED);
         phase = "empty";
         AndroidKeys keys = new AndroidKeys();
-        AndroidFiles files = new AndroidFiles(target.getNoBackupFilesDir());
+        AndroidFiles files = AndroidDirectory.journal(target.getNoBackupFilesDir());
         check(keys.empty() && files.read() == null);
         try {
             phase = "create";
@@ -91,7 +91,8 @@ public final class KeyCheck extends Instrumentation {
             phase = "reopen";
             PhoneStore other =
                     new PhoneStore(
-                            new AndroidKeys(), new AndroidFiles(target.getNoBackupFilesDir()));
+                            new AndroidKeys(),
+                            AndroidDirectory.journal(target.getNoBackupFilesDir()));
             PhoneStore.Profile saved = other.open();
             check(saved.pc != null && saved.pc.name.equals("mini") && saved.pc.port == 8769);
             check(Arrays.equals(saved.self.pin(), paired.self.pin()));

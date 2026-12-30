@@ -38,7 +38,9 @@ public class GatewayApplication extends Application {
     // Worker only. Even locating the app directory may touch the disk.
     PhoneStore store() {
         if (vault == null)
-            vault = new PhoneStore(new AndroidKeys(), new AndroidFiles(getNoBackupFilesDir()));
+            vault =
+                    new PhoneStore(
+                            new AndroidKeys(), AndroidDirectory.journal(getNoBackupFilesDir()));
         return vault;
     }
 

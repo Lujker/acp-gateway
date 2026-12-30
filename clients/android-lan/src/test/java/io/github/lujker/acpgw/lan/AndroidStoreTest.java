@@ -19,7 +19,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.security.Security;
 import java.security.spec.ECGenParameterSpec;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
@@ -33,29 +36,145 @@ public final class AndroidStoreTest {
     }
 
     @Test
+    public void directoryCommitFollowsBothAtomicReplacementAndRemoval() throws Exception {
+        File dir = folder();
+        List<Integer> events = new ArrayList<>();
+        AndroidFiles journal =
+                new AndroidFiles(
+                        dir,
+                        parent -> {
+                            assertEquals(dir.toPath(), parent);
+                            assertFalse(Files.exists(parent.resolve(AndroidFiles.NEXT)));
+                            java.nio.file.Path record = parent.resolve(AndroidFiles.NAME);
+                            events.add(
+                                    Files.exists(record)
+                                            ? (int) Files.readAllBytes(record)[0]
+                                            : -1);
+                        });
+        journal.write(new byte[] {1});
+        journal.write(new byte[] {2});
+        assertThrows(IOException.class, () -> journal.write(new byte[0]));
+        journal.delete();
+        assertEquals(Arrays.asList(1, 2, -1), events);
+    }
+
+    @Test
+    public void failedDirectoryCommitAfterEraseIsReportedAndInvalidatesTheScreen()
+            throws Exception {
+        AtomicBoolean reject = new AtomicBoolean();
+        AndroidFiles journal =
+                new AndroidFiles(
+                        folder(),
+                        parent -> {
+                            if (reject.getAndSet(false))
+                                throw new IOException("Cannot flush directory");
+                        });
+        PhoneStoreTest.Memory disk = new PhoneStoreTest.Memory();
+        PhoneStore store = new PhoneStore(disk, journal);
+        PhoneStore.Profile phone = PhoneStoreTest.linked(store);
+        PhoneStore.Erase choice = store.requestErase(phone);
+        reject.set(true);
+        assertThrows(IOException.class, () -> store.forget(choice));
+        assertThrows(IOException.class, () -> store.check(phone));
+        assertThrows(IOException.class, () -> store.forget(choice));
+        assertTrue(disk.empty());
+        assertNull(store.open());
+    }
+
+    @Test
+    public void failedDirectoryCommitPreventsSendingAndRetainsIdForInspection() throws Exception {
+        directoryFault(false);
+    }
+
+    @Test
+    public void failedDirectoryCommitAfterReplyDoesNotPromoteOrReplayTheAction() throws Exception {
+        directoryFault(true);
+    }
+
+    private void directoryFault(boolean afterReply) throws Exception {
+        AtomicBoolean reject = new AtomicBoolean();
+        PhoneStoreTest.Memory disk = new PhoneStoreTest.Memory();
+        AndroidFiles journal =
+                new AndroidFiles(
+                        folder(),
+                        parent -> {
+                            if (reject.getAndSet(false))
+                                throw new IOException("Cannot flush directory");
+                            // Mirror only successfully committed bytes for the channel's pre-send
+                            // check.
+                            disk.file = Files.readAllBytes(parent.resolve(AndroidFiles.NAME));
+                        });
+        PhoneStore store = new PhoneStore(disk, journal);
+        PhoneStore.Profile phone = PhoneStoreTest.linked(store);
+        ReportControllerTest.Script pc = new ReportControllerTest.Script(disk);
+        ReportControllerTest.Path path = new ReportControllerTest.Path();
+        Report viewed;
+        try (ReportController app =
+                new ReportController(store, phone, () -> 100L, () -> PhoneStoreTest.RECEIVED, pc)) {
+            app.read(ReportTest.ID, path).execute();
+            viewed = app.live();
+            if (afterReply) {
+                pc.state = 2;
+                pc.flags = 1;
+                pc.afterReply = () -> reject.set(true);
+            } else {
+                reject.set(true);
+                pc.beforeWrite = () -> fail("action reached channel before sync");
+            }
+            ReportController.Job job = app.action(Report.Op.RUN, viewed, path);
+            assertThrows(IOException.class, job::execute);
+            assertTrue(app.reopenRequired());
+            assertNull(app.live());
+            assertThrows(IOException.class, job::execute);
+            assertThrows(IOException.class, () -> app.action(Report.Op.RUN, viewed, path));
+        }
+        assertEquals(pc.opened, pc.closed);
+        assertFalse(reject.get());
+        // After a failed sync the next process could see either the rename or its predecessor.
+        PhoneStore current = new PhoneStore(disk, journal);
+        PhoneStore previous = new PhoneStore(disk, disk);
+        for (PhoneStore vault : new PhoneStore[] {current, previous}) {
+            PhoneStore.Profile recovered = vault.open();
+            assertEquals(ReportTest.ID, recovered.last.task);
+            assertEquals(vault == current ? !afterReply : afterReply, recovered.needsCheck);
+            try (ReportController app =
+                    new ReportController(
+                            vault, recovered, () -> 101L, () -> PhoneStoreTest.RECEIVED, pc)) {
+                assertNull(app.live());
+                assertThrows(IOException.class, () -> app.action(Report.Op.RUN, viewed, path));
+            }
+        }
+        assertEquals(
+                afterReply
+                        ? Arrays.asList(Report.Op.SHOW, Report.Op.RUN)
+                        : Arrays.asList(Report.Op.SHOW),
+                pc.sent);
+    }
+
+    @Test
     public void actualAtomicRecordReopensWithNoOperationAndUnknownOutcome() throws Exception {
         File dir = folder();
         PhoneStoreTest.Memory simulatedKeys = new PhoneStoreTest.Memory();
-        PhoneStore vault = new PhoneStore(simulatedKeys, new AndroidFiles(dir));
+        PhoneStore vault = new PhoneStore(simulatedKeys, DesktopRecovery.files(dir.toPath()));
         PhoneStore.Profile paired = PhoneStoreTest.linked(vault);
         Report report = PhoneStoreTest.seen(0);
         PhoneStore.Profile seen = vault.observe(paired, report, PhoneStoreTest.RECEIVED);
         vault.mark(seen, report);
-        PhoneStore other = new PhoneStore(simulatedKeys, new AndroidFiles(dir));
+        PhoneStore other = new PhoneStore(simulatedKeys, DesktopRecovery.files(dir.toPath()));
         PhoneStore.Profile read = other.open();
         assertTrue(read.needsCheck);
         assertEquals(ReportTest.ID, read.last.task);
         assertEquals(ReportData.class, read.last.getClass());
         assertEquals(5, read.age(PhoneStoreTest.RECEIVED + 5_910));
         other.forget(other.requestErase(read));
-        assertNull(new AndroidFiles(dir).read());
+        assertNull(DesktopRecovery.files(dir.toPath()).read());
         assertTrue(simulatedKeys.empty());
     }
 
     @Test
     public void priorBytesSurviveFailedWriteAndOversizedDataIsNeverRead() throws Exception {
         File dir = folder();
-        AndroidFiles journal = new AndroidFiles(dir);
+        AndroidFiles journal = DesktopRecovery.files(dir.toPath());
         assertNull(journal.read());
         byte[] first = new byte[137];
         Arrays.fill(first, (byte) 47);
@@ -139,9 +258,10 @@ public final class AndroidStoreTest {
     @Test
     public void missingDeviceProviderIsNeverReplacedWithAnExportableKey() throws Exception {
         assertNull(Security.getProvider("AndroidKeyStore"));
-        PhoneStore vault = new PhoneStore(new AndroidKeys(), new AndroidFiles(folder()));
+        PhoneStore vault =
+                new PhoneStore(new AndroidKeys(), DesktopRecovery.files(folder().toPath()));
         assertThrows(IOException.class, vault::open);
         assertThrows(IOException.class, vault::create);
-        assertNull(new AndroidFiles(folder()).read());
+        assertNull(DesktopRecovery.files(folder().toPath()).read());
     }
 }

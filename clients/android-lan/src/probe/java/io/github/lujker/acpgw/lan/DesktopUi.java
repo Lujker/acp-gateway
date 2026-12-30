@@ -303,7 +303,7 @@ public final class DesktopUi {
         app.loop =
                 new DesktopLink.Loopback(
                         Integer.parseInt(local), Integer.getInteger("acp.test.remote"));
-        app.files = new AndroidFiles(dir.toFile());
+        app.files = DesktopRecovery.files(dir);
         app.vault = new PhoneStore(app.keys, app.files);
         provider.local = File.createTempFile("ui-", ".dat", app.getCacheDir());
         ProviderInfo info = new ProviderInfo();

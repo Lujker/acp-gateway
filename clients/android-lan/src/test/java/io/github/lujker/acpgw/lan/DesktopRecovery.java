@@ -19,6 +19,21 @@ import javax.crypto.SecretKey;
  * private test directory. Android never uses this provider or receives this code.
  */
 public final class DesktopRecovery {
+    static AndroidFiles files(Path dir) {
+        return new AndroidFiles(
+                dir.toFile(),
+                parent -> {
+                    // The Windows JDK cannot open a directory channel. This host fixture tests
+                    // recovery,
+                    // not the Android directory syscall or power loss.
+                    if (File.separatorChar == '\\') return;
+                    try (java.nio.channels.FileChannel folder =
+                            java.nio.channels.FileChannel.open(parent, StandardOpenOption.READ)) {
+                        folder.force(true);
+                    }
+                });
+    }
+
     static final class TestKeys implements PhoneStore.Keys {
         private KeyPair phone;
         private SecretKey data, key;
@@ -119,7 +134,7 @@ public final class DesktopRecovery {
         TestKeys keys = new TestKeys();
         char[] password = in.readLine().toCharArray();
         if (Files.exists(data)) keys.load(data, password);
-        PhoneStore vault = new PhoneStore(keys, new AndroidFiles(dir.toFile()));
+        PhoneStore vault = new PhoneStore(keys, files(dir));
         PhoneStore.Profile phone = vault.open();
         if (phone == null) {
             phone = vault.create();
