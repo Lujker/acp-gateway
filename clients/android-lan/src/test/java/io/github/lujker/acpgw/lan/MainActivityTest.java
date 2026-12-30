@@ -41,6 +41,7 @@ import java.nio.file.Files;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -566,6 +567,142 @@ public final class MainActivityTest {
         yes(cancel).performClick();
         drain();
         sent(Report.Op.SHOW, Report.Op.SHOW);
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void lateMoveDoesNotReopenObservationAfterPermissionLoss() throws Exception {
+        shadowOf(app).grantPermissions(LAN);
+        read();
+        tap(R.id.refresh);
+        host.setLinkProperties(wifi, WifiLinksTest.ip("192.168.10.82/24"));
+        app.jobs
+                .removeFirst()
+                .run(); // Worker has queued its rejection, UI still shows the old link.
+        shadowOf(app).denyPermissions(LAN);
+        drain();
+        assertTrue(visible(R.id.allow_wifi));
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        assertFalse(visible(R.id.op_run));
+        sent(Report.Op.SHOW);
+    }
+
+    @Test
+    public void lateMoveDoesNotReopenObservationInBackground() throws Exception {
+        read();
+        tap(R.id.refresh);
+        host.setLinkProperties(wifi, WifiLinksTest.ip("192.168.10.82/24"));
+        app.jobs.removeFirst().run();
+        lifecycle.pause();
+        drain();
+        assertTrue(host.getNetworkCallbacks().isEmpty());
+        lifecycle.resume();
+        drain();
+        connect();
+        assertFalse(visible(R.id.op_run));
+        sent(Report.Op.SHOW);
+    }
+
+    @Test
+    public void unconfirmedFirstNetworkCannotYieldToSecondAfterTheQueuedNotice() throws Exception {
+        read();
+        LinkProperties moved = WifiLinksTest.ip("192.168.10.44/24");
+        host.setLinkProperties(wifi, moved);
+        tap(R.id.refresh);
+        drain();
+        assertFalse(find(R.id.refresh).isEnabled());
+        Network other = ShadowNetwork.newInstance(71);
+        NetworkCapabilities caps = WifiLinksTest.wifi();
+        LinkProperties competing = WifiLinksTest.ip("192.168.10.77/24");
+        host.setNetworkCapabilities(other, caps);
+        host.setLinkProperties(other, competing);
+        for (ConnectivityManager.NetworkCallback cb : new HashSet<>(host.getNetworkCallbacks())) {
+            cb.onAvailable(other);
+            cb.onCapabilitiesChanged(other, caps);
+            cb.onLinkPropertiesChanged(other, competing);
+            cb.onBlockedStatusChanged(other, false);
+        }
+        drain();
+        assertFalse(find(R.id.refresh).isEnabled());
+        for (ConnectivityManager.NetworkCallback cb : new HashSet<>(host.getNetworkCallbacks())) {
+            cb.onLinkPropertiesChanged(wifi, moved);
+        }
+        drain();
+        assertEquals(screen.getString(R.string.wifi_ambiguous), label(R.id.connection));
+        assertFalse(find(R.id.refresh).isEnabled());
+        for (ConnectivityManager.NetworkCallback cb : new HashSet<>(host.getNetworkCallbacks())) {
+            cb.onLost(other);
+        }
+        drain();
+        assertTrue(find(R.id.refresh).isEnabled());
+        assertFalse(visible(R.id.op_run));
+        sent(Report.Op.SHOW);
+        tap(R.id.refresh);
+        drain();
+        sent(Report.Op.SHOW, Report.Op.SHOW);
+    }
+
+    @Test
+    public void movedBeforeActionWaitsForOriginalObservationWithoutResubmitting() throws Exception {
+        read();
+        Set<ConnectivityManager.NetworkCallback> original =
+                new HashSet<>(host.getNetworkCallbacks());
+        tap(R.id.op_run);
+        host.setLinkProperties(wifi, WifiLinksTest.ip("192.168.10.44/24"));
+        accept();
+        drain();
+        sent(Report.Op.SHOW);
+        assertFalse(phone().needsCheck);
+        assertFalse(visible(R.id.op_run));
+        assertEquals(screen.getString(R.string.wifi_wait), label(R.id.connection));
+        assertFalse(find(R.id.refresh).isEnabled());
+        assertEquals(2, host.getNetworkCallbacks().size());
+        assertEquals(original, new HashSet<>(host.getNetworkCallbacks()));
+        for (ConnectivityManager.NetworkCallback cb : original) {
+            cb.onCapabilitiesChanged(wifi, WifiLinksTest.wifi());
+            cb.onBlockedStatusChanged(wifi, false);
+        }
+        drain();
+        assertFalse(find(R.id.refresh).isEnabled());
+        for (ConnectivityManager.NetworkCallback cb : original) {
+            cb.onLinkPropertiesChanged(wifi, WifiLinksTest.ip("192.168.10.44/24"));
+        }
+        drain();
+        assertTrue(find(R.id.refresh).isEnabled());
+        assertFalse(visible(R.id.op_run));
+        sent(Report.Op.SHOW);
+        tap(R.id.refresh);
+        drain();
+        sent(Report.Op.SHOW, Report.Op.SHOW);
+        assertTrue(visible(R.id.op_run));
+    }
+
+    @Test
+    @Config(sdk = 37)
+    public void movedAfterWriteKeepsOnlyTheSameIdRecheck() throws Exception {
+        shadowOf(app).grantPermissions(LAN);
+        read();
+        LinkProperties moved = WifiLinksTest.ip("192.168.10.44/24");
+        app.pc.afterReply = () -> host.setLinkProperties(wifi, moved);
+        app.pc.flags = 1;
+        app.pc.state = 2;
+        tap(R.id.op_run);
+        accept();
+        drain();
+        sent(Report.Op.SHOW, Report.Op.RUN);
+        assertTrue(phone().needsCheck);
+        assertEquals(screen.getString(R.string.state_unknown), label(R.id.result_title));
+        assertFalse(find(R.id.refresh).isEnabled());
+        assertFalse(visible(R.id.choose_other));
+        assertFalse(visible(R.id.op_run));
+        app.pc.afterReply = null;
+        connect();
+        sent(Report.Op.SHOW, Report.Op.RUN);
+        assertEquals(ReportTest.ID, label(R.id.result_id));
+        tap(R.id.refresh);
+        drain();
+        assertEquals("47", label(R.id.count_passed));
+        sent(Report.Op.SHOW, Report.Op.RUN, Report.Op.SHOW);
     }
 
     @Test

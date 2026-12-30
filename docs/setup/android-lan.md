@@ -191,9 +191,15 @@ sequenceDiagram
 | [Saved copy](images/android-lan/saved-en.png) | The age is time since the last reply. Reconnecting to Wi-Fi keeps the saved data. Tap **Refresh from PC** to check it. |
 | Outcome unknown | Tap **Check the same ID**. If access expired, share that ID for reading again. Avoid another run. If the PC itself shows `unknown`, inspect the original task there. |
 
-After an address change within the same subnet, the next explicit request
-locates the pair again. For a different network, select the new adapter and
-subnet on the PC and save the new values in **Pair and network** on the phone.
+**If the phone changes address**, wait for **Matching Wi-Fi**. You may see
+**Waiting for Wi-Fi** while Android updates details for the original network.
+The app will not switch to a second network with the same subnet during this
+time. If the wait persists, check Wi-Fi, leave the app and reopen it.
+Reconnecting does not repeat a request.
+
+Within the same subnet your next manual request locates the pair again.
+If the subnet changed, select the adapter and subnet on the PC and save
+the new values in **Pair and network** on the phone.
 
 ## When the dispatcher returns
 

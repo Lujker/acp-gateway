@@ -18,6 +18,7 @@ import android.os.Looper;
 import java.io.Closeable;
 import java.io.IOException;
 import java.net.Inet4Address;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -49,7 +50,14 @@ final class WifiLinks implements Closeable {
         }
     }
 
+    private enum Detail {
+        CAPABILITIES,
+        ADDRESS,
+        BLOCKED
+    }
+
     private static final class Entry {
+        final EnumSet<Detail> awaiting = EnumSet.noneOf(Detail.class);
         boolean allowed;
         boolean blocked = true;
         Address address;
@@ -65,6 +73,7 @@ final class WifiLinks implements Closeable {
     private boolean defaultAllowed = true;
     private boolean registered;
     private boolean closed;
+    private long revision;
     private State state = State.WAITING;
     private WifiRoute selected;
 
@@ -142,8 +151,8 @@ final class WifiLinks implements Closeable {
             if (permitted) return selected;
             selected = null;
             state = State.PERMISSION;
+            notifyUi();
         }
-        notifyUi();
         throw unavailable();
     }
 
@@ -183,6 +192,12 @@ final class WifiLinks implements Closeable {
         State next = State.WAITING;
         for (Map.Entry<Network, Entry> pair : wifi.entrySet()) {
             Entry entry = pair.getValue();
+            // The previous selection may still match the subnet. Don't silently switch to a
+            // second Wi-Fi until the missing detail arrives for the first one, or it is lost.
+            if (!entry.awaiting.isEmpty()) {
+                next = State.WAITING;
+                break;
+            }
             if (!entry.allowed || entry.blocked || entry.address == null) continue;
             if (found != null) {
                 next = State.AMBIGUOUS;
@@ -206,15 +221,18 @@ final class WifiLinks implements Closeable {
             if (closed || !registered) return;
             edit.run();
             notify = choose();
+            if (notify) revision++;
         }
         if (notify) changed.run();
     }
 
-    private void update(Network network, Consumer<Entry> edit) {
+    private void update(Network network, Detail detail, Consumer<Entry> edit) {
         change(
                 () -> {
                     Entry row = wifi.get(network);
-                    if (row != null) edit.accept(row);
+                    if (row == null) return;
+                    edit.accept(row);
+                    row.awaiting.remove(detail);
                 });
     }
 
@@ -222,22 +240,29 @@ final class WifiLinks implements Closeable {
             new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
-                    change(() -> wifi.put(network, new Entry()));
+                    change(
+                            () -> {
+                                Entry row = new Entry();
+                                Entry previous = wifi.put(network, row);
+                                if (previous != null && !previous.awaiting.isEmpty()) {
+                                    row.awaiting.addAll(EnumSet.allOf(Detail.class));
+                                }
+                            });
                 }
 
                 @Override
                 public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
-                    update(network, row -> row.allowed = eligible(caps));
+                    update(network, Detail.CAPABILITIES, row -> row.allowed = eligible(caps));
                 }
 
                 @Override
                 public void onLinkPropertiesChanged(Network network, LinkProperties properties) {
-                    update(network, row -> row.address = address(properties));
+                    update(network, Detail.ADDRESS, row -> row.address = address(properties));
                 }
 
                 @Override
                 public void onBlockedStatusChanged(Network network, boolean blocked) {
-                    update(network, row -> row.blocked = blocked);
+                    update(network, Detail.BLOCKED, row -> row.blocked = blocked);
                 }
 
                 @Override
@@ -287,25 +312,31 @@ final class WifiLinks implements Closeable {
                 && caps.hasCapability(NET_CAPABILITY_NOT_VPN);
     }
 
-    private void revoke(WifiRoute route, Network unsafeDefault) {
-        synchronized (this) {
-            if (closed || selected != route) return;
-            if (unsafeDefault != null) {
-                defaultNetwork = unsafeDefault;
-                defaultAllowed = false;
-            }
-            selected = null;
-            state = State.WAITING;
-            choose(); // Even if the same address is eligible again it gets a new identity.
-        }
+    private synchronized void protect(WifiRoute route, Network active) {
+        if (closed || selected != route) return;
+        defaultNetwork = active;
+        defaultAllowed = false;
+        choose();
         notifyUi();
     }
 
+    private synchronized void invalidate(WifiRoute route, Network network, EnumSet<Detail> stale) {
+        if (closed || selected != route) return;
+        // A selected route has an entry until the next callback. Only callbacks can restore it.
+        Entry row = wifi.get(network);
+        if (row != null) row.awaiting.addAll(stale);
+        choose();
+        notifyUi();
+    }
+
+    // Under the same lock as the transition. A newer callback already notified the UI and
+    // may have allowed a fresh manual read by the time this message runs.
     private void notifyUi() {
+        long ticket = ++revision;
         ui.post(
                 () -> {
                     synchronized (this) {
-                        if (closed) return;
+                        if (closed || revision != ticket) return;
                     }
                     changed.run();
                 });
@@ -319,16 +350,19 @@ final class WifiLinks implements Closeable {
             if (active != null
                     && !active.equals(network)
                     && !regular(manager.getNetworkCapabilities(active))) {
-                revoke(route, active);
+                protect(route, active);
                 throw unavailable();
             }
-            if (!eligible(manager.getNetworkCapabilities(network))
-                    || !expected.same(address(manager.getLinkProperties(network)))) {
-                revoke(route, null);
+            if (!eligible(manager.getNetworkCapabilities(network))) {
+                invalidate(route, network, EnumSet.of(Detail.CAPABILITIES));
+                throw unavailable();
+            }
+            if (!expected.same(address(manager.getLinkProperties(network)))) {
+                invalidate(route, network, EnumSet.of(Detail.ADDRESS));
                 throw unavailable();
             }
         } catch (RuntimeException error) {
-            revoke(route, null);
+            invalidate(route, network, EnumSet.of(Detail.CAPABILITIES, Detail.ADDRESS));
             throw new IOException("Cannot verify Wi-Fi", error);
         }
         if (route() != route) throw unavailable();

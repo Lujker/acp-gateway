@@ -236,6 +236,124 @@ public final class WifiLinksTest {
     }
 
     @Test
+    public void observedAddressChangeHidesOldRouteUntilFreshProperties() throws Exception {
+        connect(first, wifi(), ip(HERE));
+        WifiRoute old = links.route();
+        LinkProperties next = ip("192.168.10.44/24");
+        host.setLinkProperties(first, next);
+        assertThrows(IOException.class, old::check);
+        assertEquals(WifiLinks.State.WAITING, links.state());
+        assertThrows(IOException.class, links::route);
+        callback.onCapabilitiesChanged(first, wifi());
+        callback.onBlockedStatusChanged(first, false);
+        assertThrows(IOException.class, links::route);
+        callback.onLinkPropertiesChanged(first, next);
+        assertNotSame(old, links.route());
+        links.route().check();
+        assertThrows(IOException.class, old::check);
+    }
+
+    @Test
+    public void observedSuspensionWaitsForCapabilitiesEvenIfAddressIsUnchanged() throws Exception {
+        connect(first, wifi(), ip(HERE));
+        WifiRoute old = links.route();
+        NetworkCapabilities suspended = wifi();
+        shadowOf(suspended).removeCapability(NET_CAPABILITY_NOT_SUSPENDED);
+        host.setNetworkCapabilities(first, suspended);
+        assertThrows(IOException.class, old::check);
+        assertThrows(IOException.class, links::route);
+        callback.onLinkPropertiesChanged(first, ip(HERE));
+        callback.onBlockedStatusChanged(first, false);
+        assertThrows(IOException.class, links::route);
+        NetworkCapabilities working = wifi();
+        host.setNetworkCapabilities(first, working);
+        callback.onCapabilitiesChanged(first, working);
+        WifiRoute next = links.route();
+        assertNotSame(old, next);
+        next.check();
+    }
+
+    @Test
+    public void workerNoticeCannotCancelNewerSelectionAfterAddressCallback() throws Exception {
+        connect(first, wifi(), ip(HERE));
+        WifiRoute old = links.route();
+        LinkProperties next = ip("192.168.10.74/24");
+        host.setLinkProperties(first, next);
+        assertThrows(IOException.class, old::check);
+        callback.onLinkPropertiesChanged(first, next);
+        WifiRoute moved = links.route();
+        assertNotSame(old, moved);
+        assertEquals(2, changes.get());
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals(2, changes.get());
+        assertSame(moved, links.route());
+        moved.check();
+    }
+
+    @Test
+    @Config(sdk = 29)
+    public void unconfirmedWifiDoesNotOverrideDefaultProtection() throws Exception {
+        connect(first, wifi(), ip(HERE));
+        WifiRoute old = links.route();
+        LinkProperties next = ip("192.168.10.77/24");
+        host.setLinkProperties(first, next);
+        assertThrows(IOException.class, old::check);
+        assertThrows(IOException.class, links::route);
+        defaults.onAvailable(second);
+        assertEquals(WifiLinks.State.PROTECTED, links.state());
+        assertThrows(IOException.class, links::route);
+        defaults.onLost(second);
+        assertEquals(WifiLinks.State.WAITING, links.state());
+        assertThrows(IOException.class, links::route);
+        callback.onLinkPropertiesChanged(first, next);
+        assertEquals(WifiLinks.State.READY, links.state());
+        links.route().check();
+        assertThrows(IOException.class, old::check);
+    }
+
+    @Test
+    public void unconfirmedFirstNetworkCannotYieldToSecondBeforeTheQueuedNotice() throws Exception {
+        connect(first, wifi(), ip(HERE));
+        WifiRoute old = links.route();
+        LinkProperties next = ip("192.168.10.44/24");
+        host.setLinkProperties(first, next);
+        assertThrows(IOException.class, old::check);
+        connect(second, wifi(), ip("192.168.10.77/24"));
+        assertThrows(IOException.class, () -> links.route().check());
+        callback.onCapabilitiesChanged(first, wifi());
+        callback.onBlockedStatusChanged(first, false);
+        assertThrows(IOException.class, links::route);
+        callback.onLinkPropertiesChanged(first, next);
+        assertEquals(WifiLinks.State.AMBIGUOUS, links.state());
+        assertThrows(IOException.class, links::route);
+        callback.onLost(second);
+        links.route().check();
+        assertThrows(IOException.class, old::check);
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals(3, changes.get());
+    }
+
+    @Test
+    public void unconfirmedCapabilitiesRequireOriginalProofOrLoss() throws Exception {
+        connect(first, wifi(), ip(HERE));
+        WifiRoute old = links.route();
+        NetworkCapabilities suspended = wifi();
+        shadowOf(suspended).removeCapability(NET_CAPABILITY_NOT_SUSPENDED);
+        host.setNetworkCapabilities(first, suspended);
+        assertThrows(IOException.class, old::check);
+        connect(second, wifi(), ip("192.168.10.77/24"));
+        callback.onLinkPropertiesChanged(first, ip(HERE));
+        assertThrows(IOException.class, links::route);
+        callback.onAvailable(first);
+        callback.onCapabilitiesChanged(first, wifi());
+        callback.onBlockedStatusChanged(first, false);
+        assertThrows(IOException.class, links::route);
+        callback.onLost(first);
+        links.route().check();
+        assertThrows(IOException.class, old::check);
+    }
+
+    @Test
     public void networkLossBlocksOldOperationsEvenAfterTheSameAddressReturns() throws Exception {
         connect(first, wifi(), ip(HERE));
         LocalExchange.Route v1 = links.route();
