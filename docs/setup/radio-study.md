@@ -146,6 +146,59 @@ changed saver settings, unavailable readings or an increase in remaining
 energy. Equal readings mean that a change could not be resolved. Do not
 record zero consumption.
 
+### Choose roles before a trial
+
+The [trial planner](../../scripts/plan_radio.py) compares properties for
+one pair. To check a PC on its own, pipe the output of the inventory
+command. All phone properties will remain unknown.
+
+```console
+python scripts/inspect_radio.py --json | python scripts/plan_radio.py --pc -
+```
+
+If you have the phone, pass the API number and four values in display order
+after `--phone`. In this example the first phone uses API 37 and declares
+Wi-Fi, Bluetooth LE and Direct. Aware is unknown.
+
+| On screen | Argument |
+| --- | --- |
+| Listed | `yes` |
+| Not listed | `no` |
+| Unknown | `unknown` |
+
+```console
+python scripts/plan_radio.py --pc pc.json --phone 37 yes yes yes unknown --lan shared
+python scripts/plan_radio.py --phone 37 yes yes yes unknown --other-phone 30 yes yes unknown yes --lan absent
+```
+
+In the first command, `pc.json` is saved output from `inspect_radio.py --json`.
+The second uses the same order of properties for the other phone.
+Substitute your actual readings. The planner uses saved values without
+contacting devices. Add `--json` for nine role combinations, prerequisites
+and key Android permissions to check for an app targeting API 37. Further
+requirements depend on API calls and system settings. Keep the
+`properties-only` output separate from measured trial data.
+
+| Result | Meaning |
+| --- | --- |
+| Candidate | The known properties allow a trial. Permissions, a working link and delivery still need verification. |
+| Unknown | A required property is missing. For example, a Wi-Fi adapter count cannot establish Direct support. |
+| Excluded | A prerequisite is absent in this configuration. WSL results cover only the guest. |
+| Observe only | Do not initiate traffic. Observe the app independently. |
+
+For a PC with `central=yes` and `peripheral=no`, start by checking the
+phone's advertising and GATT server capability. Test reversed GATT roles
+separately. Linux requires all relevant properties on the same powered
+controller. `SupportedInstances` already reports available advertising
+slots, so active instances are never subtracted again.
+
+The default assumes the controller is open. Expect silence with
+`--state force-stopped` or `--state permission-denied`. The current
+foreground app also needs independent observation in `screen-off`,
+`process-loss` and `doze`. Omitting `--lan` leaves LAN conditions
+unknown. Only the shared network between the controller and a PC supports
+report exchange in this branch.
+
 ### Power and interruption
 
 Distinguish screen off, battery saver, [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby), process death
