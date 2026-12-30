@@ -56,18 +56,27 @@ def dispatch(tmp, cfg, task, patch):
         store.computers.connection_opened("mini", first.epoch, ["test"])
         received = offline.now()
         require(
-            store.offline_reports.receive("mini", 1, first, now=received) == "stored", "Not stored"
+            store.offline_reports.receive("mini", 1, first, now=received) == "stored",
+            "Not stored",
         )
         store.computers.connection_closed("mini", first.epoch, "lost_contact")
     require(state() == "unconfirmed", "A lost ACK must not confirm delivery")
-    require(pub.claim(cfg, identity, uuid4(), threading.Event()) is None, "Immediate duplicate")
+    require(
+        pub.claim(cfg, identity, uuid4(), threading.Event()) is None,
+        "Immediate duplicate",
+    )
     now, elapsed = offline.now, offline_clock._elapsed_ns
     patch.setattr(offline, "now", lambda: now() + pub.RETRY_SECONDS)
     patch.setattr(
-        offline_clock, "_elapsed_ns", lambda: elapsed() + pub.RETRY_SECONDS * offline_clock.NS
+        offline_clock,
+        "_elapsed_ns",
+        lambda: elapsed() + pub.RETRY_SECONDS * offline_clock.NS,
     )
     second = claim()
-    require(first.report == second.report and first.request != second.request, "Inconsistent retry")
+    require(
+        first.report == second.report and first.request != second.request,
+        "Inconsistent retry",
+    )
     with closing(Store.open_in(data)) as store:
         store.computers.connection_opened("mini", second.epoch, ["test"])
         with pytest.raises(protocol.ProtocolError):
@@ -86,67 +95,102 @@ def dispatch(tmp, cfg, task, patch):
             "Unexpected agent record",
         )
     require(state() == "delivered", "Missing final receipt")
-    require(pub.claim(cfg, identity, uuid4(), threading.Event()) is None, "Retry after delivery")
+    require(
+        pub.claim(cfg, identity, uuid4(), threading.Event()) is None,
+        "Retry after delivery",
+    )
 
 
-async def recovery(tmp, command, patch):
-    from fakes.mesh import local_island
-    from fakes.offline import SAMPLE, enrolled, report
+class LocalPhone:
+    """One temporary enrollment and a private phone profile shared by the host probes."""
 
-    epoch, start = time(), monotonic()
-    patch.setattr(offline, "now", lambda: int(epoch + monotonic() - start))
-    island = local_island(patch)
-    cfg = enrolled(tmp, computer="mini")
-    settings = json.loads(cfg.config_path.read_text(encoding="utf-8"))
-    settings["connector"] = {"publish_offline_results": True}
-    cfg.config_path.write_text(json.dumps(settings), encoding="utf-8")
-    cfg = load_config(cfg.config_path, cfg.env_file)
-    identity = MeshIdentity(cfg.settings.resolved_data_dir())
-    desktop = identity.initialize("mini")
-    offline.execute(cfg, "enable")
-    report(tmp)
-    task = offline.execute(cfg, "prepare")["task_id"]
-    links = interfaces([("mini", "192.168.10.0/24")])
-    reads = []
-    read = offline.read_report
+    def __init__(self, tmp, command, patch, *, publish=False):
+        from fakes.mesh import local_island
+        from fakes.offline import enrolled, report
 
-    def once(directory):
-        reads.append(1)
-        return read(directory)
+        self.tmp, self.command = tmp, command
+        epoch, start = time(), monotonic()
+        patch.setattr(offline, "now", lambda: int(epoch + monotonic() - start))
+        self.island = local_island(patch)
+        cfg = enrolled(tmp, computer="mini")
+        if publish:
+            settings = json.loads(cfg.config_path.read_text(encoding="utf-8"))
+            settings["connector"] = {"publish_offline_results": True}
+            cfg.config_path.write_text(json.dumps(settings), encoding="utf-8")
+            cfg = load_config(cfg.config_path, cfg.env_file)
+        self.cfg = cfg
+        self.identity = MeshIdentity(cfg.settings.resolved_data_dir())
+        self.desktop = self.identity.initialize("mini")
+        offline.execute(cfg, "enable")
+        report(tmp)
+        self.links = interfaces([("mini", "192.168.10.0/24")])
+        self.reads = []
+        read = offline.read_report
 
-    patch.setattr(offline, "read_report", once)
+        def once(directory):
+            self.reads.append(1)
+            return read(directory)
 
-    with socket.socket() as reserve:
-        reserve.bind((island.responder, 0))
-        port = reserve.getsockname()[1]
-    phone = tmp / "phone"
-    phone.mkdir(mode=0o700)
-    password = secrets.token_hex(24)
+        patch.setattr(offline, "read_report", once)
 
-    def process():
+        with socket.socket() as reserve:
+            reserve.bind((self.island.responder, 0))
+            self.port = reserve.getsockname()[1]
+        self.phone = tmp / "phone"
+        self.phone.mkdir(mode=0o700)
+        self.password = secrets.token_hex(24)
+
+    def prepare(self):
+        return offline.execute(self.cfg, "prepare")["task_id"]
+
+    def process(self, *args):
         return device(
             (
-                *command,
-                str(phone),
-                island.client.split(".")[-1],
-                island.responder.split(".")[-1],
-                str(port),
+                *self.command,
+                str(self.phone),
+                self.island.client.split(".")[-1],
+                self.island.responder.split(".")[-1],
+                str(self.port),
+                *args,
             )
         )
 
+    async def pair(self, line):
+        self.name, self.pin, certificate = (await line(self.password)).split()
+        public = self.tmp / "phone.pem"
+        public.write_bytes(base64.b64decode(certificate, validate=True))
+        self.identity.trust(self.name, public, self.pin)
+        key = install(self.identity, self.name)
+        pair = base64.b64encode(key.read_bytes()).decode("ascii")
+        confirmed = await line(pair + " " + self.desktop.fingerprint)
+        require(confirmed == "paired", "Pair not confirmed")
+
+    def grant(self, task, *, legacy=False, **rights):
+        contact = Contact.open(self.cfg, self.name, server=True)
+        if legacy:
+            contact.context.set_alpn_protocols(["acpgw-offline-task/1"])
+        return Grant.issue(self.cfg, contact, task, fingerprint=self.pin, **rights)
+
+    def serve(self, grant):
+        return share(grant, self.links, self.port)
+
+    def closed(self):
+        require(
+            all(server.fileno() < 0 for server in self.island.servers),
+            "Listener still open",
+        )
+
+
+async def recovery(tmp, command, patch):
+    from fakes.offline import SAMPLE
+
+    pc = LocalPhone(tmp, command, patch, publish=True)
+    task = pc.prepare()
     pending = f"{task} PREPARED 0 0 0 verify cached"
     stored = f"{task} SUCCEEDED 47 1 2 settled"
-    async with process() as first:
-        name, pin, certificate = (await first(password)).split()
-        public = tmp / "phone.pem"
-        public.write_bytes(base64.b64decode(certificate, validate=True))
-        identity.trust(name, public, pin)
-        key = install(identity, name)
-        pair = base64.b64encode(key.read_bytes()).decode("ascii")
-        require(await first(pair + " " + desktop.fingerprint) == "paired", "Pair not confirmed")
-        contact = Contact.open(cfg, name, server=True)
-        grant = Grant.issue(cfg, contact, task, fingerprint=pin, allow_run=True)
-        async with share(grant, links, port):
+    async with pc.process() as first:
+        await pc.pair(first)
+        async with pc.serve(pc.grant(task, allow_run=True)):
             require(
                 await first("SHOW " + task) == f"{task} PREPARED 0 0 0 settled fresh",
                 "Unexpected first read",
@@ -163,24 +207,30 @@ async def recovery(tmp, command, patch):
 
             with patch.context() as loss:
                 loss.setattr(asyncio.StreamWriter, "write", drop)
-                require(await first("RUN") == "interrupted " + pending, "Missing uncertain state")
-            require(lost == [True] and reads == [1], "Expected one accepted action and lost reply")
+                require(
+                    await first("RUN") == "interrupted " + pending,
+                    "Missing uncertain state",
+                )
+            require(
+                lost == [True] and pc.reads == [1],
+                "Expected one accepted action and lost reply",
+            )
     # The first JVM has exited. Only encrypted files and the disposable test keystore remain.
-    island.client = "127.0.0.8"
-    async with process() as second:
-        require(await second(password) == pending, "Restart lost the original ID")
+    pc.island.client = "127.0.0.8"
+    async with pc.process() as second:
+        require(await second(pc.password) == pending, "Restart lost the original ID")
         require(await second("RUN") == "disabled", "Repeated an uncertain action")
         require(
-            await second("SHOW " + uuid4().hex) == "disabled", "Unrelated task cleared the marker"
+            await second("SHOW " + uuid4().hex) == "disabled",
+            "Unrelated task cleared the marker",
         )
-        grant = Grant.issue(cfg, contact, task, fingerprint=pin)
-        async with share(grant, links, port):
+        async with pc.serve(pc.grant(task)):
             require(
                 await second("SHOW " + task) == stored + " fresh",
                 "Recovery did not return the saved result",
             )
             require(await second("RUN") == "disabled", "Read-only access gained an action")
-            other = Grant.issue(cfg, contact, task, fingerprint=pin)
+            other = pc.grant(task)
             try:
                 require(
                     await second("SHOW " + task) == "interrupted " + stored + " cached",
@@ -188,11 +238,17 @@ async def recovery(tmp, command, patch):
                 )
             finally:
                 other.close()
-        require(await second("SNAPSHOT") == stored + " cached", "Cached state changed after exit")
-    require(offline.execute(cfg, "show", task_id=task)["result"] == SAMPLE, "Different PC counters")
-    require(all(server.fileno() < 0 for server in island.servers), "The listener did not close")
-    dispatch(tmp, cfg, task, patch)
-    require(reads == [1], "Local report executed more than once")
+        require(
+            await second("SNAPSHOT") == stored + " cached",
+            "Cached state changed after exit",
+        )
+    require(
+        offline.execute(pc.cfg, "show", task_id=task)["result"] == SAMPLE,
+        "Different PC counters",
+    )
+    pc.closed()
+    dispatch(tmp, pc.cfg, task, patch)
+    require(pc.reads == [1], "Local report executed more than once")
     print("OK: 2 JVMs, 1 ID, 1 file read, 1 dispatcher record, 2 lost replies, final ACK")
 
 

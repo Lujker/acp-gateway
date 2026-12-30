@@ -56,6 +56,7 @@ import java.util.concurrent.TimeUnit;
 public final class DesktopUi {
     public static final class Host extends GatewayApplication {
         final DesktopRecovery.TestKeys keys = new DesktopRecovery.TestKeys();
+        volatile long advance;
         AndroidFiles files;
         PhoneStore vault;
         DesktopLink.Loopback loop;
@@ -78,7 +79,7 @@ public final class DesktopUi {
             return new ReportController(
                     vault,
                     profile,
-                    () -> System.nanoTime() / 1_000_000,
+                    () -> System.nanoTime() / 1_000_000 + advance,
                     System::currentTimeMillis,
                     (p, wifi, call, clock) ->
                             new LocalExchange(
@@ -91,6 +92,8 @@ public final class DesktopUi {
     private final LocalDocumentTest.FilesForTest provider = new LocalDocumentTest.FilesForTest();
     private ActivityController<MainActivity> lifecycle;
     private MainActivity screen;
+    private AlertDialog choice;
+    private final boolean access = Boolean.getBoolean("acp.test.access");
     private Host app;
     private ShadowConnectivityManager host;
 
@@ -208,6 +211,15 @@ public final class DesktopUi {
         field(R.id.port).setText(port);
         tap(R.id.pin_matches);
         assertTrue(((CheckBox) field(R.id.pin_matches)).isChecked());
+        if (access) {
+            String suffix = hex.substring(hex.length() - 8);
+            field(R.id.suffix).setText((suffix.startsWith("0") ? "1" : "0") + suffix.substring(1));
+            tap(R.id.finish_pair);
+            assertNull(copy().pc);
+            assertTrue(host.getNetworkCallbacks().isEmpty());
+            assertFalse(visible(R.id.task_id));
+            field(R.id.suffix).setText(suffix);
+        }
         tap(R.id.finish_pair);
         assertTrue(visible(R.id.task_id));
         app.keys.save(store, password, copy().self.certificate);
@@ -225,8 +237,12 @@ public final class DesktopUi {
         assertFalse(label(R.id.age).isEmpty());
         assertNotEquals(screen.getString(R.string.age_unknown), label(R.id.age));
         boolean success = data.state == Report.State.SUCCEEDED;
-        assertTrue(success || data.state == Report.State.PREPARED);
-        int expected = success ? R.string.state_succeeded : R.string.state_prepared;
+        boolean cancelled = data.state == Report.State.CANCELLED;
+        assertTrue(success || cancelled || data.state == Report.State.PREPARED);
+        int expected =
+                success
+                        ? R.string.state_succeeded
+                        : cancelled ? R.string.state_cancelled : R.string.state_prepared;
         boolean check = profile.needsCheck;
         assertEquals(
                 screen.getString(check ? R.string.state_unknown : expected),
@@ -249,9 +265,11 @@ public final class DesktopUi {
             assertEquals(Integer.toString(data.failed), label(R.id.count_failed));
             assertEquals(Integer.toString(data.skipped), label(R.id.count_skipped));
         }
-        assertFalse(visible(R.id.op_ask));
-        assertFalse(visible(R.id.op_cancel));
-        assertEquals(fresh && !success, visible(R.id.op_run));
+        if (!access || !fresh || success || cancelled) {
+            assertFalse(visible(R.id.op_ask));
+            assertFalse(visible(R.id.op_cancel));
+            assertEquals(fresh && !success && !cancelled, visible(R.id.op_run));
+        }
         return String.join(
                 " ",
                 label(R.id.result_id),
@@ -263,18 +281,106 @@ public final class DesktopUi {
                 fresh ? "fresh" : "cached");
     }
 
+    private String rights() {
+        StringBuilder choices = new StringBuilder();
+        if (visible(R.id.op_run)) choices.append("RUN");
+        if (visible(R.id.op_ask)) choices.append("ASK");
+        if (visible(R.id.op_cancel)) choices.append("CANCEL");
+        assertEquals(choices.length() > 0, visible(R.id.countdown));
+        if (choices.length() > 0) {
+            assertFalse(visible(R.id.hint));
+            return choices.toString();
+        }
+        if (!visible(R.id.hint)) return "none";
+        String note = label(R.id.hint);
+        if (note.equals(screen.getString(R.string.read_only))) return "readonly";
+        if (note.equals(screen.getString(R.string.ask_wait))) return "pending";
+        if (note.equals(screen.getString(R.string.legacy_note))) return "legacy";
+        if (note.equals(screen.getString(R.string.expired_actions))) return "expired";
+        if (note.equals(screen.getString(R.string.copy_note))) return "copy";
+        assertEquals(screen.getString(R.string.uncertain), label(R.id.freshness));
+        return "uncertain";
+    }
+
+    private boolean open(String op) throws Exception {
+        int id, body, confirm;
+        switch (op) {
+            case "RUN":
+                id = R.id.op_run;
+                body = R.string.run_body;
+                confirm = R.string.confirm_run;
+                break;
+            case "CANCEL":
+                id = R.id.op_cancel;
+                body = R.string.cancel_body;
+                confirm = R.string.confirm_cancel;
+                break;
+            case "ASK":
+                id = R.id.op_ask;
+                body = R.string.ask_body;
+                confirm = R.string.confirm_ask;
+                break;
+            default:
+                throw new AssertionError();
+        }
+        if (!visible(id)) return false;
+        String task = label(R.id.result_id);
+        tap(id);
+        choice = ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(choice.isShowing());
+        TextView description = choice.findViewById(android.R.id.message);
+        assertTrue(description.getText().toString().contains(task));
+        assertTrue(description.getText().toString().contains(screen.getString(body)));
+        assertEquals(
+                screen.getString(confirm),
+                choice.getButton(DialogInterface.BUTTON_POSITIVE).getText().toString());
+        return true;
+    }
+
+    private void confirm(String decision) throws Exception {
+        assertTrue(choice.isShowing());
+        if (decision.equals("EXPIRE") || decision.equals("REVOKE")) {
+            if (decision.equals("EXPIRE")) app.advance += 601_000;
+            else shadowOf(app).denyPermissions("android.permission.ACCESS_LOCAL_NETWORK");
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
+            drain();
+            assertFalse(choice.isShowing());
+            if (decision.equals("REVOKE")) {
+                assertTrue(host.getNetworkCallbacks().isEmpty());
+                assertTrue(visible(R.id.allow_wifi));
+            }
+            // Even a delayed click on the previous dialog must have no effect.
+            choice.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        } else {
+            choice.getButton(
+                            decision.equals("NO")
+                                    ? DialogInterface.BUTTON_NEGATIVE
+                                    : DialogInterface.BUTTON_POSITIVE)
+                    .performClick();
+        }
+        drain();
+        assertFalse(choice.isShowing());
+        choice = null;
+    }
+
     private String step(String line) throws Exception {
         if (line.equals("SNAPSHOT")) return snapshot();
-        if (line.equals("RUN")) {
-            if (!visible(R.id.op_run)) return "disabled";
-            String id = label(R.id.result_id);
-            tap(R.id.op_run);
-            AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
-            assertTrue(dialog.isShowing());
-            TextView description = dialog.findViewById(android.R.id.message);
-            assertTrue(description.getText().toString().contains(id));
-            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
-            drain();
+        if (line.equals("RIGHTS")) return rights();
+        if (line.equals("OTHER")) {
+            tap(R.id.choose_other);
+            assertTrue(visible(R.id.task_id));
+            assertFalse(visible(R.id.result_id));
+            return "choose";
+        }
+        if (line.startsWith("OPEN ")) return open(line.substring(5)) ? "dialog" : "disabled";
+        if (line.equals("YES")
+                || line.equals("NO")
+                || line.equals("REVOKE")
+                || line.equals("EXPIRE")) {
+            confirm(line);
+        } else if (line.equals("RUN") || line.equals("CANCEL") || line.equals("ASK")) {
+            if (!open(line)) return "disabled";
+            confirm("YES");
         } else if (line.startsWith("SHOW ")) {
             String id = line.substring(5);
             if (visible(R.id.task_id)) {
@@ -332,6 +438,8 @@ public final class DesktopUi {
     }
 
     public static void main(String[] args) {
+        System.setProperty(
+                "acp.test.access", Boolean.toString(args.length == 5 && args[4].equals("access")));
         System.setProperty("acp.test.dir", args[0]);
         System.setProperty("acp.test.local", args[1]);
         System.setProperty("acp.test.remote", args[2]);

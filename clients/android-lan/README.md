@@ -76,14 +76,26 @@ gradle :writeDesktopClasspath
 python check_ui.py --robolectric-dir SDK_JAR_DIR
 ```
 
-The last check runs two JVM processes. The first goes through the picker
-and confirmation UI, then loses the response to an accepted action.
-The second loads the encrypted copy at a different address, reconciles
-the original ID and loses access. The PC queues the original result, loses
-the storage receipt and verifies the retry. Expect one source read and one
-dispatcher record. UDP and TLS use loopback only. Wi-Fi events, the document
-provider and the Keystore are simulated. No live dispatcher, account or
-model is needed. The special drivers are excluded from the application.
+The UI check runs two scenarios in separate temporary profiles. Pass
+`--scenario recovery` or `--scenario access` to select one.
+
+- **Recovery** runs two JVM processes. The first goes through the picker
+  and confirmation UI, then loses the response to an accepted action.
+  The second loads the encrypted copy at a different address, reconciles
+  the original ID and loses access. The PC queues the original result, loses
+  the storage receipt and verifies the retry. Expect one source read and one
+  dispatcher record.
+- **Access** checks the fingerprint before pairing, read-only screens for
+  legacy and current PCs, and the precise actions offered for each grant.
+  It advances the phone's clock past expiry with a dialog open, replaces a
+  grant for the same ID, declines a cancellation, accepts a second one,
+  and checks refusal and approval on the PC. Finally the phone loses LAN
+  permission with a dialog open. Expect three IDs, one cancellation, one
+  approved read and one unchanged task.
+
+UDP and TLS use loopback only. Wi-Fi events, the document provider and
+Keystore are simulated. No live dispatcher, account or model is needed.
+The special drivers are excluded from the application.
 
 ## Check Android Keystore on a disposable device
 
@@ -113,7 +125,10 @@ of the install command alone is insufficient. The probe checks package
 identity and empty storage before creating its test profile. It exercises
 non-exportable signing and storage keys, both TLS signing modes, the imported
 discovery key, an authenticated record, a modified in-memory copy, reopening
-and removal. This is separate from testing a TLS handshake over Wi-Fi.
+and removal. The same journal implementation flushes its parent directory
+after replacement and deletion. This check passed on an isolated Android 12
+AOSP test device (API 31 emulator). It does not simulate power loss or a
+TLS handshake over Wi-Fi.
 
 ## Device acceptance checklist
 
