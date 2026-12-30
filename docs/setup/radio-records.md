@@ -240,6 +240,19 @@ python scripts/matrix_radio.py --example --lang en
 python scripts/matrix_radio.py --lang en "$HOME/open.json" "$HOME/screen-off.json"
 ```
 
+For a phone or a printout, add `--out` and an unused filename to your
+command. This example creates a standalone HTML file without hardware.
+
+```console
+python scripts/matrix_radio.py --example --lang en --out "$HOME/channel-index.html"
+```
+
+[![Twelve pair and link combinations with one synthetic example and no field records.](images/radio-matrix-en.png)](images/radio-matrix-en.png)
+
+Choose a count to see the conditions and results. The warning links to
+the first stopped record. The page omits filenames and has no external
+resources. The command keeps any existing file intact.
+
 - File numbers follow input order. Identical content counts once even if
   the key order differs. The index lists both numbers. If two independent
   trials happen to match, keep both originals for manual review.

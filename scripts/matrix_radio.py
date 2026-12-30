@@ -204,7 +204,9 @@ def main():
     parser.add_argument("files", type=Path, nargs="*", help="Original study JSON files, in order")
     parser.add_argument("--example", action="store_true", help="Use a synthetic example")
     parser.add_argument("--lang", choices=("ru", "en"), default="en")
-    parser.add_argument("--json", action="store_true")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    output.add_argument("--out", type=Path, help="New static HTML file (never overwritten)")
     args = parser.parse_args()
     if args.example and args.files:
         parser.error("Choose either --example or input files")
@@ -214,7 +216,16 @@ def main():
         result = collect([lab.example()] if args.example else _read(args.files))
     except lab.InvalidStudy as error:
         parser.error(str(error))
-    if args.json:
+    if args.out:
+        import radio_index
+
+        try:
+            radio_index.write(result, PAIRS, args.out, args.lang)
+        except FileExistsError:
+            parser.error("Choose a new output file")
+        except OSError:
+            parser.error("Cannot write the index")
+    elif args.json:
         print(json.dumps(result, sort_keys=True, allow_nan=False))
     else:
         describe(result, args.lang)

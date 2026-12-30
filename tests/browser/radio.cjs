@@ -27,6 +27,12 @@ async function open(name, width, ...actions) {
   const lang = width < 600 ? "en" : "ru";
   const target = file(name + ".html");
   run("record_radio", ["--lang", lang, ...actions, "--out", target]);
+  const page = await preview(target, width, lang);
+  assert.equal(await page.locator("#save").count(), 1);
+  return page;
+}
+
+async function preview(target, width, lang) {
   const page = await browser.newPage({
     offline: true,
     serviceWorkers: "block",
@@ -49,8 +55,55 @@ async function open(name, width, ...actions) {
   });
   await page.goto(url);
   assert.equal(await page.locator("html").getAttribute("lang"), lang);
-  assert.equal(await page.locator("#save").count(), 1);
   return page;
+}
+
+async function channelMatrix() {
+  for (const lang of ["en", "ru"]) {
+    const target = file("matrix-" + lang + ".html");
+    run("matrix_radio", ["--example", "--lang", lang, "--out", target]);
+    const page = await preview(target, 1072, lang);
+    const table = page.getByRole("table");
+    assert.equal(await table.getByRole("cell").count(), 12);
+    assert.equal(await table.getByRole("rowheader").count(), 3);
+    assert.equal(await table.getByRole("columnheader").count(), 5);
+    assert.equal(await page.locator("article").count(), 1);
+    assert.equal(await page.locator("script").count(), 0);
+    if (process.env.ACPGW_SCREENSHOTS) {
+      await page.screenshot({
+        path: path.join(process.env.ACPGW_SCREENSHOTS, "radio-matrix-" + lang + ".png"),
+        fullPage: true,
+      });
+    }
+    await page.keyboard.press("Tab");
+    assert.equal(await page.locator(":focus").getAttribute("href"), "#android-windows-ble");
+    await page.keyboard.press("Enter");
+    await page.locator("#android-windows-ble:focus").waitFor();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await page.locator("#grid:focus").waitFor();
+    await page.setViewportSize({ width: 320, height: 760 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.evaluate(() => (document.documentElement.style.fontSize = "160%"));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    assert.equal(await table.getByRole("cell").count(), 12);
+    await page.close();
+  }
+  const trial = JSON.parse(run("study_radio", ["--example"]));
+  trial.runs[0].reason = "revoked";
+  const sample = file("stopped.json");
+  fs.writeFileSync(sample, JSON.stringify(trial));
+  const result = file("stopped.html");
+  run("matrix_radio", [sample, sample, "--out", result], 3);
+  const stopped = await preview(result, 390, "en");
+  assert.equal(await stopped.locator("article").count(), 1);
+  assert.match(await stopped.locator(".repeat").innerText(), /#2 = #1/);
+  const banner = stopped.locator(".banner.stop");
+  assert.match(await banner.innerText(), /Permission revoked/);
+  await banner.getByRole("link").click();
+  await stopped.locator("#file-1:focus").waitFor();
+  await stopped.close();
+  console.log("OK channel matrix, two languages, narrow layout, keyboard, stop and duplicate");
 }
 
 async function layout(page, name) {
@@ -677,13 +730,16 @@ async function pcImport() {
         "--renderer-process-limit=1",
       ],
     });
-    if (process.argv.includes("--pc-only")) {
+    if (process.argv.includes("--matrix-only")) {
+      await channelMatrix();
+    } else if (process.argv.includes("--pc-only")) {
       await pcImport();
     } else if (process.argv.includes("--budget-only")) {
       await budget();
     } else if (process.argv.includes("--stop-only")) {
       await interrupted();
     } else {
+      await channelMatrix();
       await manual();
       await pcImport();
       await budget();

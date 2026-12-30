@@ -241,3 +241,97 @@ def test_roles_and_link_stay_on_both_ends(link, role, peer):
     assert len(group["missing"]) == 4
     (item,) = result["records"]
     assert item["role"] == role and item["peer_role"] == matrix.plan_radio.PARTNER[role]
+
+
+@pytest.mark.parametrize("lang", ["ru", "en"])
+def test_new_page_only_contains_internal_links_and_identifies_sources(tmp_path, monkeypatch, lang):
+    from html.parser import HTMLParser
+
+    from radio_index import Index
+
+    class Outline(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.tags = []
+
+        def handle_starttag(self, tag, attrs):
+            self.tags.append((tag, dict(attrs)))
+
+    target = tmp_path / "private-filename.html"
+    args = ["matrix_radio.py", "--out", str(target), "--lang", lang, "--example"]
+    monkeypatch.setattr(sys, "argv", args)
+    assert matrix.main() == 0
+    body = target.read_text(encoding="utf-8")
+    demo = matrix.collect([lab.example()])
+    assert body == Index(demo, matrix.PAIRS, lang).html()
+    assert "private-filename" not in body
+    assert "url(" not in body and "@import" not in body
+    assert "default-src 'none'" in body and "form-action 'none'" in body
+    doc = Outline()
+    doc.feed(body)
+    doc.close()
+    assert ("html", {"lang": lang}) in doc.tags
+    assert not any(t in {"script", "iframe", "img", "link", "form", "base"} for t, _ in doc.tags)
+    assert all(not k.startswith("on") for _, attrs in doc.tags for k in attrs)
+    ids = [d["id"] for _, d in doc.tags if "id" in d]
+    assert len(set(ids)) == len(ids)
+    links = [a["href"] for t, a in doc.tags if t == "a"]
+    assert links == ["#android-windows-ble", "#grid"]
+    assert all(href[1:] in ids for href in links)
+    assert sum(t == "td" for t, _ in doc.tags) == 12
+    assert sum(t == "th" and d.get("scope") == "row" for t, d in doc.tags) == 3
+    assert sum(t == "th" and d.get("scope") == "col" for t, d in doc.tags) == 5
+    assert matrix.report_radio.LABELS["synthetic"][lang == "en"] in body
+    assert "5/8" in body and "1540" in body
+    with pytest.raises(SystemExit) as failure:
+        matrix.main()
+    assert failure.value.code == 2
+    assert target.read_text(encoding="utf-8") == body
+
+
+def test_bad_input_does_not_create_output_or_overwrite_sources(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "private.json"
+    target = tmp_path / "private.html"
+    source.write_text(
+        json.dumps(study(role='</a><script>alert("secret")</script>')), encoding="utf-8"
+    )
+    for args in ([str(source), "--out", str(target)], ["--out", str(target), "--json"]):
+        monkeypatch.setattr(sys, "argv", ["matrix_radio.py", *args])
+        with pytest.raises(SystemExit) as failure:
+            matrix.main()
+        assert failure.value.code == 2
+        out, err = capsys.readouterr()
+        assert not out and "secret" not in err and "private" not in err
+        assert not target.exists()
+        assert "secret" in source.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("lang", ["ru", "en"])
+def test_stopped_trial_is_visible_above_the_grid_with_deduplicated_navigation(tmp_path, lang):
+    import radio_index
+
+    bad = study("permission-denied")
+    bad["runs"][0]["trial"]["bytes"] = 1
+    data = [study(), bad, deepcopy(bad), study("saver"), lab.template()]
+    result = matrix.collect(data)
+    filename = tmp_path / "report.html"
+    radio_index.write(result, matrix.PAIRS, filename, lang)
+    html = filename.read_text(encoding="utf-8")
+    reason = matrix.report_radio.reason_text("activity-while-blocked", lang)
+    assert html.index(reason) < html.index("<table>")
+    assert html.count('id="file-2"') == 1 and "#3 = #2" in html
+    assert 'id="file-3"' not in html and 'href="#file-3"' not in html
+    assert 'href="#file-2"' in html
+    assert html.count("<article ") == 4 and html.count('class="field"') == 1
+    assert ("Тишина" if lang == "ru" else "Silence") in html
+    assert "None" not in html and "0/0" not in html
+    assert "0/8" in html  # Empty template, planned windows stay visible.
+
+
+def test_empty_index_retains_empty_cells_with_no_interactions(tmp_path, monkeypatch):
+    target = tmp_path / "empty.html"
+    monkeypatch.setattr(sys, "argv", ["matrix_radio.py", "--out", str(target)])
+    assert matrix.main() == 4
+    body = target.read_text(encoding="utf-8")
+    assert body.count('class="blank"') == 12
+    assert "href=" not in body and "<article " not in body
