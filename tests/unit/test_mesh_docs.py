@@ -117,3 +117,56 @@ def test_discovery_guide_validates_both_ends_and_offline_actions(suffix):
     assert "239.255.87.68" in source and "52" in source and "401" in source
     for target in re.findall(r"\]\(([^)]+)\)", source):
         assert (GUIDES / target).is_file()
+
+
+def test_both_group_guides_use_the_same_files_roles_and_deadlines():
+    parser = _build_parser()
+    examples = []
+    for suffix in ("", ".ru"):
+        guide = (GUIDES / f"mesh-groups{suffix}.md").read_text(encoding="utf-8")
+        assert "sequenceDiagram" in guide and "ACP-GROUP-V1:" in guide
+        for target in re.findall(r"\]\(([^)]+)\)", guide):
+            assert (GUIDES / target).is_file()
+        lines = re.findall(r"^acpgw (.+)$", guide, re.M)
+        commands = [parser.parse_args(shlex.split(line)) for line in lines]
+        assert all(c.command == "mesh" and c.mesh_action == "group" for c in commands)
+        examples.append([vars(c) | {"lang": None} for c in commands])
+    assert examples[0] == examples[1]
+    actions = [c.group_action for c in commands]
+    assert actions == [
+        "identity",
+        "identity",
+        "invite",
+        "inspect",
+        "inspect",
+        "accept",
+        "accept",
+        "decline",
+        "finish",
+        "apply",
+        "status",
+        "check",
+        "check",
+        "check",
+        "export",
+        "export",
+        "leave",
+        "retire",
+        "apply",
+    ]
+    first, second, proposal, plain, qr, a, b, no, final, apply, status = commands[:11]
+    assert proposal.member == [[first.out.as_posix(), a.roles], [second.out.as_posix(), b.roles]]
+    assert proposal.out == plain.offer == qr.offer == a.offer == b.offer == no.offer
+    assert qr.qr and not qr.json and not plain.qr
+    assert a.compare == b.compare == no.compare == "CODE"
+    assert a.ttl == proposal.ttl == 3600 and b.ttl == 1800
+    assert final.vote == [a.out, b.out] and no.out not in final.vote
+    assert final.out == apply.document
+    assert all(c.name == status.name for c in commands if hasattr(c, "name"))
+    request, view, incoming, member, issuer, _, retire, stop = commands[11:]
+    assert (request.operation, view.operation) == ("request", "view")
+    assert request.peer == view.peer and incoming.peer != view.peer and incoming.incoming
+    assert not member.issuer and issuer.issuer
+    assert retire.out == stop.document
+    outputs = [c.out for c in commands if hasattr(c, "out")]
+    assert len(set(outputs)) == len(outputs) and all(f.parent == Path("exchange") for f in outputs)

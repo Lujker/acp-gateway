@@ -145,6 +145,11 @@ You can also [send one test report](docs/setup/offline-delivery.md) or
 connection returns. Each type needs separate permission on both machines.
 While disconnected the connector can [retry sooner after a network change](docs/setup/mesh.md#when-a-connection-returns).
 A working session stays on its current route.
+
+On the same branch you can [agree on members and roles for your own PCs](docs/setup/mesh-groups.md).
+Both computers confirm the roster. Role checks work offline and leave
+network and task permissions unchanged.
+
 If you tried an earlier build of this branch, read the
 [local journal v2 upgrade notes](docs/setup/offline.md) before updating.
 The first access closes old grants and stops pending work.

@@ -1,6 +1,6 @@
 # Reach a computer through trusted connectors
 
-[Русский](mesh.ru.md) · [Pairing](connector-pairing.md) · [WebView](webview.md) · [Documentation](../README.md)
+[Русский](mesh.ru.md) · [Device groups](mesh-groups.md) · [Pairing](connector-pairing.md) · [WebView](webview.md) · [Documentation](../README.md)
 
 > Mesh first appeared in 0.5.0 development. Dedicated relays, health reports
 > and route quality require the reliability branch. The published 0.3.0

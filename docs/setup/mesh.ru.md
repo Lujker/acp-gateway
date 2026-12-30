@@ -1,6 +1,6 @@
 # Как подключить компьютер через соседние коннекторы
 
-[English](mesh.md) · [Привязка ПК](connector-pairing.md) · [WebView](webview.ru.md) · [Документация](../README.md)
+[English](mesh.md) · [Группы устройств](mesh-groups.ru.md) · [Привязка ПК](connector-pairing.md) · [WebView](webview.ru.md) · [Документация](../README.md)
 
 > Mesh появилась в разработке 0.5.0. Выделенные посредники, отчёты и выбор
 > по качеству требуют ветки улучшений надёжности. В опубликованной 0.3.0
