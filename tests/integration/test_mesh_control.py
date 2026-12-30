@@ -32,12 +32,17 @@ def hello(node):
 
 
 @pytest.fixture
-async def fleet(tmp_path, monkeypatch, identities):
+def mesh_registry_path():
+    return ":memory:"
+
+
+@pytest.fixture
+async def fleet(tmp_path, monkeypatch, identities, mesh_registry_path):
     nodes = sorted(identities.stores)
     cert, key = make_cert(tmp_path, ca=True, hostname="desk.example.org")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert, key)
-    store = Store.open(":memory:")
+    store = Store.open(mesh_registry_path)
     credentials = {}
     for node in nodes:
         path = tmp_path / f"{node}.key"
