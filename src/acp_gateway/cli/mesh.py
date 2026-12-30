@@ -129,8 +129,15 @@ def run(cfg, args):
     print_line(f"[0] Direct WSS {mesh.url}")
     if config.route_selection == "quality":
         print_line("Fallbacks use recent local checks at reconnect. Probe numbers stay fixed.")
+    if config.route_selection == "adaptive":
+        print_line("Adaptive order after direct WSS fails. Probe numbers stay fixed.")
+        if not config.probe_interval_seconds:
+            print_line("Passive only. No background checks.")
     for number, path in enumerate(mesh.routes, 1):
-        print_line(f"[{number}] Fallback " + " -> ".join(path))
+        line = f"[{number}] Fallback " + " -> ".join(path)
+        if config.route_selection == "adaptive":
+            line += f" · cost {config.fallback_costs.get(path[1], 0)}"
+        print_line(line)
     for path in config.paths:
         if path[0] != node:
             print_line("Relay " + " -> ".join(path))

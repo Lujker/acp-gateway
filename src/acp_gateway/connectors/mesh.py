@@ -181,7 +181,7 @@ class MeshNetwork:
                 settings, identity, node, self.contexts, group_source=group_source
             )
         self.maintenance = maintenance
-        self.history = ProbeHistory()
+        self.history = ProbeHistory(adaptive=settings.route_selection == "adaptive")
         self._active: set[asyncio.Task] = set()
         self._probe: asyncio.Task | None = None
         self._admitting = False

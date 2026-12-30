@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from time import monotonic
 
 from acp_gateway.agents.errors import AgentUnavailable
+from acp_gateway.connectors.mesh_adaptive import NetworkOrder
 from acp_gateway.connectors.mesh_config import SAMPLE_LIFETIME
 from acp_gateway.connectors.mesh_probes import measure_route
 from acp_gateway.connectors.mesh_selection import Measurement, RouteOrder, choose
@@ -26,7 +27,8 @@ def _age(now, when):
 class ProbeHistory:
     """Lives on a single configured MeshNetwork and survives control reconnects."""
 
-    def __init__(self):
+    def __init__(self, *, adaptive=False):
+        self.adaptive = NetworkOrder() if adaptive else None
         self._next = 0
         self._last = None
         self._observations: dict[tuple[str, ...], tuple[Measurement, ...]] = {}
@@ -45,7 +47,7 @@ class ProbeHistory:
     def next_delay(self, mesh) -> float:
         # A check has its own start deadline. Rounding every 75 s interval up
         # to three 30 s reports would age out the first sample on six routes.
-        if self._last is not None and mesh.settings.route_selection == "quality":
+        if self._last is not None and mesh.settings.route_selection in ("quality", "adaptive"):
             remaining = mesh.settings.probe_interval_seconds - (monotonic() - self._last)
             if remaining > 0:
                 return min(REPORT_PERIOD, max(0.01, remaining))
@@ -73,10 +75,15 @@ class ProbeHistory:
         self._next = (index + 1) % size
         self._last = now
         path = mesh.routes[index - 1] if index else (mesh.node,)
+        if self.adaptive and index:
+            await self.adaptive.refresh()
+            now = monotonic()
         _, reason, hop = await measure_route(mesh, index, fingerprint)
         finished = monotonic()
         elapsed = min(60000, max(1, round((finished - now) * 1000)))
         self.record(path, finished, reason, elapsed, hop)
+        if self.adaptive and index:
+            self.adaptive.observe(path, reason, elapsed, hop)
         return True
 
     def samples(self, mesh):

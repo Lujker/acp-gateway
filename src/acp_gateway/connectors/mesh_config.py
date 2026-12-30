@@ -118,7 +118,10 @@ class MeshSettings(BaseModel):
     relay_only: bool = Field(default=False, strict=True)
     report_health: bool = Field(default=False, strict=True)
     probe_interval_seconds: int = Field(default=0, strict=True, ge=0, le=3600)
-    route_selection: Literal["configured", "quality"] = "configured"
+    route_selection: Literal["configured", "quality", "adaptive"] = "configured"
+    fallback_costs: dict[Node, Annotated[int, Field(strict=True, ge=0, le=100)]] = Field(
+        default_factory=dict, max_length=MAX_ROUTES
+    )
     paths: tuple[Route, ...] = Field(min_length=1, max_length=32)
     peers: dict[Node, Neighbor | LanPeer] = Field(default_factory=dict, max_length=32)
     listen: Listener | LanListener | None = None
@@ -137,6 +140,8 @@ class MeshSettings(BaseModel):
             raise ValueError("use zero or at least 60 seconds between mesh checks")
         if self.route_selection == "quality" and not self.probe_interval_seconds:
             raise ValueError("quality selection requires explicit mesh checks")
+        if self.fallback_costs and self.route_selection != "adaptive":
+            raise ValueError("fallback_costs require adaptive route selection")
         if self.relay_only and not self.listen:
             raise ValueError("relay_only requires an explicit mesh listener")
         if len(set(self.paths)) != len(self.paths):
@@ -197,6 +202,11 @@ class MeshSettings(BaseModel):
         routes = [path for path in self.paths if path[0] == node]
         if len(routes) > MAX_ROUTES:
             raise ValueError(f"at most {MAX_ROUTES} fallback routes per computer")
+        if self.route_selection == "adaptive":
+            if len(routes) < 2:
+                raise ValueError("adaptive selection needs two or more local fallback routes")
+            if self.fallback_costs.keys() - {route[1] for route in routes}:
+                raise ValueError("fallback costs must name local first hops")
         if self.route_selection == "quality":
             if len(routes) < 2:
                 raise ValueError("quality selection needs two or more local fallback routes")

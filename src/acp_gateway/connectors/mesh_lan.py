@@ -81,6 +81,7 @@ def _listen(active, port):
 
 async def _discover(link: Link, pair: Pair, port: int) -> Candidate | None:
     loop = asyncio.get_running_loop()
+    sent = False
     try:
         with _sender(link) as sock:
             for _ in range(2):
@@ -91,6 +92,7 @@ async def _discover(link: Link, pair: Pair, port: int) -> Candidate | None:
                 try:
                     async with asyncio.timeout(_WINDOW):
                         await loop.sock_sendto(sock, packet, _destination(port))
+                        sent = True
                         for _ in range(16):
                             response, source = await loop.sock_recvfrom(sock, 65535)
                             if link.allows(source[0]) and verified(pair, packet, response, source):
@@ -100,7 +102,10 @@ async def _discover(link: Link, pair: Pair, port: int) -> Candidate | None:
                 except TimeoutError:
                     continue
     except OSError:
-        pass
+        if not sent:
+            raise
+    if not sent:
+        raise OSError("no local discovery query sent")
     return None
 
 
@@ -125,6 +130,9 @@ class Discovery:
         self.pairs = pairs
         self.incoming = {name: pairs[name] for name in incoming if name in pairs}
         self._budget = Rate(8)
+        # No packet budget or no usable local interface tells us nothing
+        # about a particular peer. The local ordering policy can detect this.
+        self.skipped = 0
 
     @classmethod
     def from_settings(cls, settings, identity, node, contexts, *, group_source=None):
@@ -150,14 +158,24 @@ class Discovery:
             raise ValueError("LAN discovery permission missing, expired or changed")
         return pair
 
+    async def _candidate(self, link, pair, port):
+        try:
+            return await _discover(link, pair, port)
+        except OSError:
+            # The local interface never sent a query. Preserve other adapters.
+            self.skipped += 1
+            return None
+
     async def connect(self, peer, port):
         pair = self.require(peer)
         if not self._budget.take(monotonic()):
+            self.skipped += 1
             raise OSError("LAN discovery busy")
         local = await asyncio.to_thread(links, self.interfaces)
         if not local:
+            self.skipped += 1
             raise OSError("no confirmed LAN interface")
-        candidates = await asyncio.gather(*(_discover(item, pair, port) for item in local))
+        candidates = await asyncio.gather(*(self._candidate(item, pair, port) for item in local))
         self.require(peer)
         ranked = sorted(
             (c for c in candidates if c is not None), key=lambda c: (c.link.cost, c.latency)
@@ -170,10 +188,14 @@ class Discovery:
                 choice.link not in (current or ())
                 or not 0 <= monotonic() - choice.observed < _MAX_AGE
             ):
+                self.skipped += 1
                 continue
             self.require(peer)
             try:
                 sock = await _tcp(choice, port)
+            except PermissionError:
+                self.skipped += 1
+                continue
             except OSError:
                 continue
             try:
@@ -183,6 +205,7 @@ class Discovery:
                     choice.link not in (current or ())
                     or not 0 <= monotonic() - choice.observed < _MAX_AGE
                 ):
+                    self.skipped += 1
                     sock.close()
                     continue
                 return sock

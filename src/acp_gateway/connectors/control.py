@@ -976,6 +976,8 @@ async def run_connector(
                 )
                 reason = await retry.wait(delay, started)
                 if reason:
+                    if mesh and mesh.history.adaptive:
+                        mesh.history.adaptive.reset()
                     get_logger(__name__).info("dispatcher retry after local change", reason=reason)
     finally:
         retry.close()
@@ -999,7 +1001,11 @@ async def _run_connection(url, *, mesh=None, **options):
     # One immutable attempt order, never changed while a stream is active.
     # Count actual failures. Configured path numbers are still used by probes.
     order = mesh.history.order(mesh)
-    for index, path in enumerate(((mesh.node,), *order.routes)):
+    adaptive = mesh.history.adaptive
+    for index in range(len(order.routes) + 1):
+        if index == 1 and adaptive:
+            order = await adaptive.prepare(mesh)
+        path = order.routes[index - 1] if index else (mesh.node,)
         if index == 1 and order.reason:
             get_logger(__name__).info(
                 "selecting dispatcher fallback paths",
@@ -1014,9 +1020,17 @@ async def _run_connection(url, *, mesh=None, **options):
                     if index
                     else None
                 )
+                trial = adaptive.attempt(path, mesh.discovery) if index and adaptive else None
+                attempt = options
+                if trial:
+                    attempt = options | {
+                        "on_registered": trial.registered(options.get("on_registered"))
+                    }
                 try:
-                    return await _serve_connection(url, mesh=mesh, dial=dial, **options)
+                    return await _serve_connection(url, mesh=mesh, dial=dial, **attempt)
                 except _EndpointUnreachable:
+                    if trial:
+                        trial.finish("unavailable")
                     if index == len(order.routes):
                         raise ConnectorUnavailable(
                             "all configured dispatcher paths unavailable"
@@ -1026,6 +1040,8 @@ async def _run_connection(url, *, mesh=None, **options):
             if index:
                 mesh.check_groups(path)
         except LocalGroupInactive:
+            if adaptive:
+                adaptive.reset()
             raise ConnectorUnavailable(
                 "local discovery disabled, waiting for the dispatcher"
             ) from None

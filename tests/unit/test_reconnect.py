@@ -293,7 +293,7 @@ async def test_real_registration_stops_observing_before_the_session(sim, monkeyp
             settings=SimpleNamespace(
                 relay_only=True, report_health=False, probe_interval_seconds=0
             ),
-            history=SimpleNamespace(order=lambda _: SimpleNamespace(routes=())),
+            history=SimpleNamespace(order=lambda _: SimpleNamespace(routes=()), adaptive=None),
             forwarding=nullcontext,
         )
     sim.events = [20, 32, 54]
