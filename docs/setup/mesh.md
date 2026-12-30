@@ -363,6 +363,9 @@ To restore the original order, remove `route_selection` or set it to
 
 ## 7. See how a task travels
 
+Use [connection diagnostics](diagnostics.md) to compare the age of the last
+report, route evidence and delivery without issuing a probe.
+
 On the dispatcher, run
 
 ```console

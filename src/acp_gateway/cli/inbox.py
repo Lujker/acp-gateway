@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 from contextlib import contextmanager
+from datetime import UTC, datetime
 
 import httpx
 
@@ -137,7 +138,7 @@ def _devices(owner, gateway, args, view):
 @contextmanager
 def _temporary_reader(owner, url, args):
     permissions = []
-    if (args.job_id and not args.timeline) or args.interactive:
+    if (args.job_id and not args.timeline and not args.explain) or args.interactive:
         permissions.append("results")
     if args.nodes or args.interactive or args.timeline:
         permissions.append("nodes")
@@ -153,10 +154,19 @@ def _temporary_reader(owner, url, args):
         with _connect(url, issued["token"]) as client:
             yield client
     finally:
-        _revoke(owner, issued["device"]["id"], cleanup=True)
+        try:
+            _revoke(owner, issued["device"]["id"], cleanup=True)
+        except (ValueError, httpx.HTTPError):
+            if not args.explain:
+                raise
+            raise ValueError(
+                "could not confirm closing the temporary inbox session. Check acpgw devices list."
+            ) from None
 
 
 def _validate(args):
+    if args.explain and (args.timeline or args.watch or args.interactive):
+        raise ValueError("--explain needs a single snapshot without --timeline, --watch or -i")
     if args.timeline and not args.job_id:
         raise ValueError("--timeline requires a job ID")
     if args.watch and (args.interactive or args.nodes or args.job_id or args.before is not None):
@@ -207,14 +217,37 @@ def _watch(client, options, view):
     raise ValueError("task stream ended or session expired, reopen the inbox")
 
 
+def _explain(client, args, view, filters):
+    from acp_gateway import diagnostics
+
+    if args.job_id:
+        row = _call(client, "GET", f"{_ROUTES}/tasks/{args.job_id}")
+        if row.get("id") != args.job_id:
+            raise ValueError("unexpected task metadata")
+        view.explain([diagnostics.task(row, datetime.now(UTC))])
+        return
+    resource = "nodes" if args.nodes else "tasks"
+    data = _call(client, "GET", f"{_ROUTES}/{resource}", params=filters)
+    rows = data.get(resource)
+    if not isinstance(rows, list) or not all(isinstance(item, dict) for item in rows):
+        raise ValueError("invalid diagnostic snapshot")
+    project = diagnostics.node if args.nodes else diagnostics.task
+    now = datetime.now(UTC)
+    view.explain(
+        [project(item, now) for item in rows], None if args.nodes else data.get("next_before")
+    )
+
+
 def _inbox(client, args, view):
+    options = {k: getattr(args, k) for k in _FILTERS if getattr(args, k) is not None}
+    if args.explain:
+        return _explain(client, args, view, options)
     if args.nodes:
         view.nodes(_call(client, "GET", _ROUTES + "/nodes"))
         return
     if args.job_id:
         _detail(client, args.job_id, view, timeline=args.timeline)
         return
-    options = {k: getattr(args, k) for k in _FILTERS if getattr(args, k) is not None}
     if args.watch:
         return _watch(client, options, view)
     if not args.interactive:

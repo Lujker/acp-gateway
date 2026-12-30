@@ -127,9 +127,10 @@ def _check(cfg, db, row, stopping=None, *, agent=False):
         raise ValueError("publishing requires a wss:// dispatcher")
 
 
-def delivery(cfg, command, task_id, *, ttl=None, agent=False):
+def delivery(cfg, command, task_id, *, ttl=None, agent=False, explain=False):
     if (
-        command not in {"publish", "delivery", "stop-delivery"}
+        (explain and command != "delivery")
+        or command not in {"publish", "delivery", "stop-delivery"}
         or not isinstance(task_id, str)
         or not re.fullmatch("[a-f0-9]{32}", task_id)
     ):
@@ -153,6 +154,15 @@ def delivery(cfg, command, task_id, *, ttl=None, agent=False):
                 _retire_checks(db, owner, cfg.settings.connector)
         else:
             row = offline._load(db, owner, task_id)
+        if explain:
+            # One transaction and enrollment. Never export test counts or agent aliases.
+            info.update(
+                action="agent-check" if agent else "test-report",
+                state=row["state"],
+                updated_at=row["changed"],
+            )
+            if agent and row["endpoint"] is not None:
+                info["result"] = {"endpoint": row["endpoint"]}
         if command == "publish":
             if expires <= t or row["state"] in {"prepared", "queued"}:
                 raise ValueError("select a terminal task during an active local grant")

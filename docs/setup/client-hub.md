@@ -31,6 +31,7 @@ terminal. Use `--lang en` or `--lang ru` and set `NO_COLOR` to suppress color.
 | What happened on one computer? | `acpgw inbox --computer home` |
 | What ran on one agent? | `acpgw inbox --agent home/codex` |
 | Which computers and agents are available? | `acpgw inbox --nodes` |
+| [Did the task finish before delivery failed?](diagnostics.md) | `acpgw inbox JOB_ID --explain` |
 | Can I watch for changes? | `acpgw inbox --watch --limit 10` |
 | How can another program consume updates? | `acpgw inbox --attention --watch --json` |
 

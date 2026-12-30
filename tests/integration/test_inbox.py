@@ -78,7 +78,11 @@ async def terminal(tmp_path, monkeypatch):
             return await asyncio.to_thread(main, [*prefix, *params])
 
         yield SimpleNamespace(
-            run=run, sessions=app.state.client_devices, calls=calls, file=str(tmp_path / "app.json")
+            run=run,
+            sessions=app.state.client_devices,
+            calls=calls,
+            file=str(tmp_path / "app.json"),
+            app=app,
         )
     store.close()
 
@@ -261,3 +265,118 @@ async def test_timeline_works_with_status_only_and_does_not_read_output(
     out = capsys.readouterr().out
     assert "История задания" in out and "Ответ сохранён" in out
     assert all(not path.endswith("/result") for _, path in t.calls)
+
+
+async def test_explain_uses_one_metadata_request_no_result_and_no_grant_expansion(
+    terminal, monkeypatch, capsys
+):
+    t = terminal
+    assert await t.run("inbox", "job_1", "--explain", "--json") == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["version"] == 1
+    assert data["observations"][0]["execution"] == "completed"
+    assert "Saved" not in repr(data) and "codex" not in repr(data)
+    assert t.calls[1] == ("GET", "/api/v1/tasks/job_1") and len(t.calls) == 3
+    assert not t.sessions.list_active()
+    assert await t.run("devices", "issue", "Reader", "--computer", "home", "--out", t.file) == 0
+    capsys.readouterr()
+    monkeypatch.setattr("acp_gateway.config.load_config", lambda *_: pytest.fail("owner config"))
+    args = ("inbox", "--device-file", t.file, "--explain")
+    t.calls.clear()
+    assert await t.run(*args, "job_1", "--lang", "ru") == 0
+    text = capsys.readouterr().out
+    assert "Выполнение" in text and "job_1" in text and "Saved" not in text
+    assert await t.run(*args, "--channel", "cli", "--json") == 0
+    page = json.loads(capsys.readouterr().out)
+    assert [item["task_id"] for item in page["observations"]] == ["job_1"]
+    assert await t.run(*args, "job_3") == 1 and "404" in capsys.readouterr().err
+    assert await t.run(*args, "--nodes") == 1 and "403" in capsys.readouterr().err
+    assert t.calls == [
+        ("GET", "/api/v1/tasks/job_1"),
+        ("GET", "/api/v1/tasks"),
+        ("GET", "/api/v1/tasks/job_3"),
+        ("GET", "/api/v1/nodes"),
+    ]
+
+
+async def test_explain_page_and_empty_inventory_are_bounded(terminal, capsys):
+    t = terminal
+    assert await t.run("inbox", "--explain", "--limit", "1", "--json") == 0
+    page = json.loads(capsys.readouterr().out)
+    assert page["next_before"] == "job_3" and len(page["observations"]) == 1
+    assert await t.run("inbox", "--nodes", "--explain", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["observations"] == []
+    assert not t.sessions.list_active()
+    t.calls.clear()
+    for flags in (["--watch"], ["-i"], ["job_1", "--timeline"]):
+        assert await t.run("inbox", "--explain", *flags) == 1
+        assert "--explain" in capsys.readouterr().err
+    assert not t.calls
+
+
+async def test_explain_preserves_node_scope_and_masks_foreign_path(terminal, capsys):
+    t = terminal
+    home = dict(
+        computer_id="home",
+        display_name="Private name",
+        enabled=True,
+        connected=True,
+        advertised_agents=["other_agent"],
+        route=dict(via=["hidden"], unavailable=0, order_reason="faster"),
+    )
+    t.app.state.dispatcher = SimpleNamespace(
+        status=lambda: [home, {**home, "computer_id": "hidden", "route": None}]
+    )
+    assert (
+        await t.run("devices", "issue", "Reader", "--computer", "home", "--nodes", "--out", t.file)
+        == 0
+    )
+    capsys.readouterr()
+    t.calls.clear()
+    assert await t.run("inbox", "--nodes", "--explain", "--device-file", t.file, "--json") == 0
+    raw = capsys.readouterr().out
+    assert t.calls == [("GET", "/api/v1/nodes")]
+    for field in ("hidden", "Private name", "other_agent", "faster"):
+        assert field not in raw
+    (item,) = json.loads(raw)["observations"]
+    assert item["computer"] == "home" and item["path"]["kind"] == "relay"
+
+
+async def test_explain_transport_failure_has_no_diagnosis_or_local_fallback(
+    terminal, monkeypatch, capsys
+):
+    t = terminal
+    assert await t.run("devices", "issue", "Reader", "--out", t.file) == 0
+    capsys.readouterr()
+
+    def lost(*a, **k):
+        raise httpx.ConnectError("private address")
+
+    monkeypatch.setattr("acp_gateway.cli.inbox._connect", lost)
+    assert await t.run("inbox", "--explain", "--device-file", t.file) == 1
+    streams = capsys.readouterr()
+    assert not streams.out and "Cause unknown" in streams.err and "private" not in streams.err
+
+
+async def test_review_cleanup_failure_keeps_snapshot_and_warns_about_session(
+    terminal, monkeypatch, capsys
+):
+    from acp_gateway.cli import inbox
+
+    t = terminal
+    request = inbox._call
+
+    def broken_delete(client, method, path, **kwargs):
+        if method == "POST":
+            assert kwargs["json"]["permissions"] == [] and kwargs["json"]["ttl_minutes"] == 1
+        if method == "DELETE":
+            raise httpx.ConnectError("private address")
+        return request(client, method, path, **kwargs)
+
+    monkeypatch.setattr(inbox, "_call", broken_delete)
+    assert await t.run("inbox", "job_1", "--explain", "--json") == 1
+    streams = capsys.readouterr()
+    assert json.loads(streams.out)["observations"][0]["task_id"] == "job_1"
+    assert len(t.sessions.list_active()) == 1
+    assert "temporary" in streams.err and "acpgw devices list" in streams.err
+    assert "no snapshot" not in streams.err and "private" not in streams.err

@@ -55,6 +55,11 @@ spread over time. An absent signal leaves the timer in place. The
 measures when attempts begin. The physical Wi-Fi handover and suspend
 cycle still need a device check.
 
+[Connection diagnostics](setup/diagnostics.md) separate visible route samples,
+agent checks, execution and delivery. A local lookup by ID works without
+the dispatcher service. An explicit inbox request uses scoped metadata
+and never needs permission to read prompts or answers.
+
 ## Reliability branch · under review
 
 The [implementation and fault checks](../road-notes.md#p422) cover seven
@@ -162,13 +167,12 @@ No new deployed model/drop/resume scenarios were run during this documentation u
 
 ## Next development
 
-[Dynamic mesh, P4.23](../road-map.md#p423) is the priority. The current
-milestone is a local task that keeps its identity across a partition.
-A connector should be able to reconcile its result with the dispatcher
-after a missed confirmation. The network needs one stable dispatcher address.
+[Dynamic mesh, P4.23](../road-map.md#p423) is the priority. The branch
+keeps the identity of a local task across a partition and can reconcile
+its delivery after a missed confirmation. The network needs one stable
+dispatcher address.
 
-Next come reconnect timing, diagnostics and routing within an owner's
-approved group. The Android controller starts on a shared LAN. Direct
+Next come membership, revocation and routing within an owner's approved group. The Android controller starts on a shared LAN. Direct
 radio links, carrying a result on a personal device, voluntary exchange
 between owners and cross-host recovery each have separate checks.
 [Planning evidence](../road-notes.md#p423-priority) covers simulations only.

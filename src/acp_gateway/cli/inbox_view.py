@@ -12,6 +12,8 @@ import unicodedata
 from datetime import datetime
 
 from acp_gateway.cli.console import print_line
+from acp_gateway.cli.diagnostic_view import ORDER_HINTS, PROBE_HINTS
+from acp_gateway.cli.diagnostic_view import lines as diagnostic_lines
 from acp_gateway.log import redact_text, redact_value
 
 _WORDS = {
@@ -65,97 +67,6 @@ _WORDS = {
         "Нет подтверждения. Проверьте acpgw devices list и при необходимости отзовите доступ.",
     ),
     "expired": ("List changed. Returning to newest.", "Список изменился. Открываю свежие задачи."),
-}
-
-
-_ORDER_HINTS = {
-    "faster": ("Lower latency in both checks", "Меньшая задержка в обеих проверках"),
-    "available": ("Reachable paths first", "Доступные пути проверены первыми"),
-    "mixed": ("Availability and latency", "Учтены доступность и задержка"),
-    "configured": ("Configured order kept", "Сохранён настроенный порядок"),
-    "pending": (
-        "Configured order while collecting samples",
-        "Пока мало замеров, сохранён настроенный порядок",
-    ),
-    "expired": (
-        "Configured order after samples expired",
-        "Замеры устарели, сохранён настроенный порядок",
-    ),
-    "unstable": (
-        "Configured order after inconsistent checks",
-        "Связь нестабильна, сохранён настроенный порядок",
-    ),
-    "unverified": (
-        "Configured order after an inconclusive trust or protocol check",
-        "Проверка доверия или протокола не дала ответа, сохранён настроенный порядок",
-    ),
-}
-
-_PROBE_HINTS = {
-    "probe-unsupported": (
-        "This relay only supports work traffic.",
-        "Посредник не поддерживает проверку.",
-    ),
-    "auth-required": (
-        "WSS responded · no login attempted",
-        "Вход WSS доступен · проверка без входа",
-    ),
-    "relay-busy": (
-        "Relay busy. Wait or check maintenance.",
-        "Посредник занят. Подождите или проверьте обслуживание.",
-    ),
-    "relay-denied": (
-        "Trust or route refused. Verify both pins and the full path.",
-        "Отказ доверия или маршрута. Сверьте сертификаты и всю цепочку.",
-    ),
-    "exit-down": (
-        "Exit offline. Check access from the last relay to the dispatcher.",
-        "Выход недоступен. Проверьте путь от последнего узла до диспетчера.",
-    ),
-    "peer-down": (
-        "Neighbor down. Check its address and listener.",
-        "Сосед недоступен. Проверьте адрес и порт.",
-    ),
-    "relay-down": (
-        "Relay unavailable. Check each hop for the cause.",
-        "Посредник недоступен. Причина неизвестна, проверьте каждый участок.",
-    ),
-    "wrong-path": (
-        "Check the dispatcher path and reverse proxy.",
-        "Проверьте путь к диспетчеру и настройки прокси.",
-    ),
-    "unavailable": (
-        "Check the dispatcher and its proxy.",
-        "Проверьте диспетчер и прокси.",
-    ),
-    "wrong-response": (
-        "Unexpected response. Check the URL and proxy.",
-        "Неожиданный ответ. Проверьте URL и прокси.",
-    ),
-    "unexpected-accept": (
-        "Anonymous connection accepted. Check access controls.",
-        "Вход без ключа принят. Проверьте ограничения доступа.",
-    ),
-    "certificate": (
-        "Check the TLS certificate and clock.",
-        "Сверьте сертификат TLS и время.",
-    ),
-    "tls": (
-        "Check the TLS settings and port.",
-        "Проверьте TLS и порт.",
-    ),
-    "dns": (
-        "Check the DNS record.",
-        "Проверьте запись DNS.",
-    ),
-    "timeout": (
-        "Timed out. Check connectivity and proxy timeouts.",
-        "Нет ответа. Проверьте соединение и тайм-ауты прокси.",
-    ),
-    "unreachable": (
-        "Check the network and listener.",
-        "Проверьте сеть и доступность порта.",
-    ),
 }
 
 
@@ -233,6 +144,23 @@ class InboxView:
 
     def _title(self, title):
         print_line(self._style(f"ACP  /  {title}"))
+
+    def explain(self, rows, next_before=None):
+        from acp_gateway.diagnostics import page
+
+        if self._json(page(rows, next_before)):
+            return
+        if not rows:
+            print_line(self._t("No visible records.", "Нет видимых записей."))
+        for index, row in enumerate(rows):
+            if index:
+                print_line("")
+            title, *details = diagnostic_lines(row, ru=self.ru, fallback=self._word)
+            print_line(self._style(title))
+            for line in details:
+                print_line(line)
+        if next_before:
+            print_line(self._t("Next page", "Следующая страница") + f"  --before {next_before}")
 
     def snapshot(self, data):
         if self.as_json:
@@ -435,7 +363,7 @@ class InboxView:
 
     def _health(self, link):
         t = self._t
-        if reason := _ORDER_HINTS.get(link.get("order_reason")):
+        if reason := ORDER_HINTS.get(link.get("order_reason")):
             title = t("Last fallback order", "Порядок путей при подключении")
             print_line("    " + title + " · " + t(*reason))
         if at := link.get("last_overflow_at"):
@@ -485,7 +413,7 @@ class InboxView:
             if check["stale"] or health["stale"]:
                 values.append(stale)
             print_line("      " + " · ".join(values))
-            hint = _PROBE_HINTS.get(check["result"], ("Unknown", "Нет данных"))
+            hint = PROBE_HINTS.get(check["result"], ("Unknown", "Нет данных"))
             print_line("        " + t(*hint))
 
     def pair(self, url, grant, *, link):

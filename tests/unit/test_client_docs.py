@@ -408,3 +408,42 @@ def test_one_time_local_decision_examples_match_the_roles(suffix):
         assert f"({path.name})" in (folder / f"offline-{name}{suffix}.md").read_text(
             encoding="utf-8"
         )
+
+
+@pytest.mark.parametrize(("suffix", "lang"), [("", "en"), (".ru", "ru")])
+def test_diagnostic_commands_and_examples_match_both_live_renderers(
+    suffix, lang, capsys, monkeypatch
+):
+    from acp_gateway import diagnostics
+    from acp_gateway.cli.inbox_view import InboxView
+    from unit.test_diagnostics import NOW, at, route, sample
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    path = ROOT / "docs" / "setup" / f"diagnostics{suffix}.md"
+    guide = path.read_text(encoding="utf-8")
+    commands = re.findall(r"^acpgw (.+)$", guide, re.M)
+    parser = _build_parser()
+    examples = [parser.parse_args(shlex.split(line)) for line in commands]
+    assert [cmd.command for cmd in examples] == ["inbox"] * 3 + ["offline"] * 2 + ["computers"] * 2
+    assert all(cmd.explain and cmd.lang == lang for cmd in examples)
+    assert (
+        examples[0].nodes and examples[1].channel == "telegram" and examples[2].job_id == "JOB_ID"
+    )
+    assert [getattr(cmd, "agent_action", cmd.offline_action) for cmd in examples[3:5]] == [
+        "delivery"
+    ] * 2
+    assert [cmd.task_id for cmd in examples[3:5]] == [cmd.task_id for cmd in examples[5:]]
+    checks = route([sample("timeout"), sample("auth-required", via=["mini"])])
+    task = diagnostics.task(
+        {
+            "id": "job_1",
+            "status": "completed",
+            "delivery": "failed",
+            "channel": "telegram",
+            "finished_at": at(12),
+        },
+        NOW,
+    )
+    InboxView(lang, False).explain([checks, task])
+    (screen,) = re.findall(r"`{3}text\n(.*?)`{3}", guide, re.S)
+    assert capsys.readouterr().out == screen

@@ -375,6 +375,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     checks.add_argument("computer_id")
     checks.add_argument("--task-id")
+    for copies in (reports, checks):
+        copies.add_argument(
+            "--explain", action="store_true", help="explain the selected copy by --task-id"
+        )
+        copies.add_argument("--lang", choices=("en", "ru"), help="language for --explain")
+        copies.add_argument("--json", action="store_true", help="print machine-readable JSON")
     computer_sub.add_parser("status", help="live computer and route diagnostics from owner API")
     for action in ("enroll", "rotate", "revoke"):
         cmd = computer_sub.add_parser(action, help=f"{action} a computer credential locally")
@@ -901,5 +907,8 @@ def _run_configured(args) -> int:
         _print_error(exc)
         return 78 if args.command == "connector" else 1
     except httpx.HTTPError:
+        if args.command == "inbox" and args.explain:
+            print("error: no snapshot from the dispatcher. Cause unknown.", file=sys.stderr)
+            return 1
         print("error: the gateway API is unavailable; start acpgw serve", file=sys.stderr)
         return 1

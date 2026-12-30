@@ -342,3 +342,17 @@ async def test_busy_during_handoff_restores_previous_state_and_retry_budget(
     assert delivery(cfg, "delivery", key)["delivery"] == previous
     clock[0] += 1
     assert take(cfg) is not None
+
+
+def test_explain_delivery_distinguishes_cancel_before_admission_from_an_attempt(local, capsys):
+    cfg, _ = local
+    key = offline.execute(cfg, "prepare")["task_id"]
+    opts = ["--config", str(cfg.config_path), "offline", "delivery", key, "--explain", "--json"]
+    offline.execute(cfg, "cancel", task_id=key)
+    assert main(opts) == 0
+    item = json.loads(capsys.readouterr().out)["observations"][0]
+    assert item["execution"] == "cancelled" and item["delivery"] == "not_published"
+    opts[4] = finished(cfg)
+    assert main(opts) == 0
+    row = json.loads(capsys.readouterr().out)["observations"][0]
+    assert row["execution"] == "succeeded" and "passed" not in repr(row)

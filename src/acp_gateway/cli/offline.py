@@ -31,6 +31,8 @@ def add_commands(commands):
         opt = sub.add_parser(name, help=description, description=description)
         if name in {"run", "show", "cancel", "queue", "publish", "delivery", "stop-delivery"}:
             opt.add_argument("task_id", help="ID printed by offline prepare")
+        if name == "delivery":
+            _add_delivery_view(opt)
         if name == "publish":
             opt.add_argument("--ttl", type=int, help="lifetime in seconds, 1-86400 (default 900)")
         if name in {"enable", "prepare"}:
@@ -58,10 +60,19 @@ def add_commands(commands):
             opt.add_argument("task_id", help="ID printed by offline agent prepare")
         if action == "show":
             _add_explain(opt)
+        if action == "delivery":
+            _add_delivery_view(opt)
         if action == "publish":
             opt.add_argument("--ttl", type=int, help="lifetime in seconds, 1-86400 (default 900)")
         opt.add_argument("--json", action="store_true", help="print machine-readable JSON")
     _add_contact(checks, agent=True)
+
+
+def _add_delivery_view(parser):
+    parser.add_argument(
+        "--explain", action="store_true", help="compare local outcome and delivery without sending"
+    )
+    parser.add_argument("--lang", choices=("en", "ru"), help="language for --explain")
 
 
 def _add_explain(parser):
@@ -269,8 +280,17 @@ def run(cfg, args):
     if command in {"publish", "delivery", "stop-delivery"}:
         from acp_gateway.connectors.offline_publication import delivery
 
-        result = delivery(cfg, command, args.task_id, ttl=getattr(args, "ttl", None), agent=agent)
-        if args.json:
+        explain = getattr(args, "explain", False)
+        result = delivery(
+            cfg, command, args.task_id, ttl=getattr(args, "ttl", None), agent=agent, explain=explain
+        )
+        if explain:
+            from acp_gateway import diagnostics
+            from acp_gateway.cli.inbox_view import InboxView
+
+            obs = diagnostics.offline(result, datetime.now(UTC))
+            InboxView(args.lang, args.json).explain([obs])
+        elif args.json:
             print_line(json.dumps(result, sort_keys=True))
         else:
             state = result["delivery"]

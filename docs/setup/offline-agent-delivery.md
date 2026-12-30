@@ -1,6 +1,6 @@
 # Send one saved agent check to the dispatcher
 
-[По-русски](offline-agent-delivery.ru.md) · [Check an agent](offline-agent.md) · [Test reports](offline-delivery.md)
+[По-русски](offline-agent-delivery.ru.md) · [Check an agent](offline-agent.md) · [Test reports](offline-delivery.md) · [Check a receipt](diagnostics.md)
 
 **Dynamic mesh development branch.** The PC named `home` checked its local
 agent while disconnected. You can select one observation for delivery when

@@ -188,3 +188,64 @@ async def test_separate_epoch_and_direction_for_agent_receipts():
     assert recorded == [msg] and len(sent) == 1
     assert isinstance(sent[0], p.OfflineAgentAck) and sent[0].task_id == JOB
     assert p.decode_frame(p.encode_frame(sent[0])) == sent[0]
+
+
+def test_explain_receipt_distinguishes_the_copy_from_an_ack_or_live_path(
+    registered, monkeypatch, capsys
+):
+    import socket
+
+    store, epoch, now, cfg = registered
+    args = ["--config", str(cfg), "computers", "agent-checks", "home", "--explain"]
+    monkeypatch.setattr(socket.socket, "connect", lambda *_: pytest.fail("connection"))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_: pytest.fail("DNS"))
+    assert main(args) == 1
+    assert "--task-id" in capsys.readouterr().err
+    args.extend(["--task-id", JOB])
+
+    def state():
+        assert main([*args, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)["observations"][0]
+
+    assert state()["delivery"] == "unknown"
+    item = envelope(epoch, now, endpoint="auth-required")
+    assert store.offline_reports.receive("home", 1, item, now=now) == "stored"
+    store.computers.connection_closed("home", epoch, "lost_contact")
+    copy = state()
+    assert copy["execution"] == "failed" and copy["endpoint"] == "auth-required"
+    assert copy["delivery"] == "stored" and copy["device"]["status"] == "unknown"
+    assert copy["execution_age_s"] - copy["receipt_age_s"] == 5
+    assert copy["model_availability"] == "unverified"
+    assert main([*args, "--lang", "en"]) == 0
+    text = capsys.readouterr().out
+    assert "Receipt" in text and "authentication" in text and "unverified" in text
+    assert main([*args, "--json", "--lang", "ru"]) == 0
+    capsys.readouterr()
+    args[3] = "reports"
+    assert state()["delivery"] == "unknown"
+    args[3] = "agent-checks"
+    store.computers.issue("home", cfg.parent / "rotated.key")
+    assert state()["delivery"] == "unknown"
+    store.computers.revoke("home")
+    assert main([*args, "--json"]) == 1
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("agent", [True, False])
+def test_review_receipt_clock_skew_never_puts_work_after_arrival(registered, agent):
+    from datetime import UTC, datetime
+
+    from acp_gateway import diagnostics
+
+    store, epoch, now, _ = registered
+    frame = (
+        envelope(epoch, now, updated_at=now + 30)
+        if agent
+        else counts(now, epoch, updated_at=now + 30)
+    )
+    assert store.offline_reports.receive("home", 1, frame, now=now) == "stored"
+    (row,) = store.offline_reports.recent("home", agent=agent, now=now)
+    obs = diagnostics.offline(row, datetime.fromtimestamp(now + 40, UTC), receipt=True)
+    assert obs["receipt_age_s"] == 40
+    assert obs["execution_age_s"] is None
+    assert obs["execution"] == "succeeded" and obs["delivery"] == "stored"

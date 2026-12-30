@@ -1,6 +1,6 @@
 # Передать один результат проверки агента диспетчеру
 
-[English](offline-agent-delivery.md) · [Проверить агента](offline-agent.ru.md) · [Отчёты о тестах](offline-delivery.ru.md)
+[English](offline-agent-delivery.md) · [Проверить агента](offline-agent.ru.md) · [Отчёты о тестах](offline-delivery.ru.md) · [Сверить квитанцию](diagnostics.ru.md)
 
 **Ветка разработки динамической сети.** Компьютер `home` проверил своего
 агента, пока связи с диспетчером не было. Выберите на этом ПК один итог.

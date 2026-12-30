@@ -12,13 +12,25 @@ def run_computers(cfg, args) -> int:
         if args.computer_command in {"reports", "agent-checks"}:
             from acp_gateway.storage.offline_reports import read_reports
 
+            if args.explain and not args.task_id:
+                raise ValueError("--explain requires --task-id")
             rows = read_reports(
                 cfg.settings.resolved_data_dir(),
                 args.computer_id,
                 args.task_id,
                 agent=args.computer_command == "agent-checks",
             )
-            print(json.dumps(rows, ensure_ascii=True, indent=2))
+            if args.explain:
+                from datetime import UTC, datetime
+
+                from acp_gateway import diagnostics
+                from acp_gateway.cli.inbox_view import InboxView
+
+                row = rows[0] if rows else {"computer": args.computer_id, "task_id": args.task_id}
+                obs = diagnostics.offline(row, datetime.now(UTC), receipt=True)
+                InboxView(args.lang, args.json).explain([obs])
+            else:
+                print(json.dumps(rows, ensure_ascii=True, indent=2))
             return 0
         store = Store.open_in(cfg.settings.resolved_data_dir())
         registry = store.computers

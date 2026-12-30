@@ -374,3 +374,53 @@ def test_reconcile_without_prior_queue_does_not_upgrade_old_local_journal(tmp_pa
         assert db.execute(
             "SELECT count(*) FROM offline_agent_checks WHERE state='prepared'"
         ).fetchone() == (1,)
+
+
+def test_explain_delivery_reads_one_local_observation_without_contact(local, monkeypatch, capsys):
+    import socket
+
+    from acp_gateway.cli.main import main
+
+    cfg, _ = local
+    key = complete(cfg)
+    args = [
+        "--config",
+        str(cfg.config_path),
+        "--env-file",
+        str(cfg.env_file),
+        "offline",
+        "agent",
+        "delivery",
+        key,
+        "--explain",
+    ]
+
+    def stop(*_a, **_kw):
+        pytest.fail("diagnosis cannot contact peers or run a check")
+
+    monkeypatch.setattr(offline_target, "check", stop)
+    monkeypatch.setattr(socket.socket, "connect", stop)
+    monkeypatch.setattr(socket.socket, "sendto", stop)
+    monkeypatch.setattr(socket, "getaddrinfo", stop)
+
+    def state():
+        assert main([*args, "--json"]) == 0
+        text = capsys.readouterr().out
+        for word in (TOKEN, PIN, BACKEND, f'"{ALIAS}"', "wss://"):
+            assert word not in text
+        return json.loads(text)["observations"][0]
+
+    check = state()
+    assert check["delivery"] == "not_published" and take(cfg) is None
+    assert check["execution"] == "succeeded" and check["endpoint"] == "reachable"
+    assert check["model_access"] == "disabled" and check["model_availability"] == "unverified"
+    assert check["device"]["status"] == "unknown"
+    pub.delivery(cfg, "publish", key, agent=True)
+    assert state()["delivery"] == "queued"
+    assert take(cfg)
+    assert state()["delivery"] == "unconfirmed"
+    pub.delivery(cfg, "stop-delivery", key, agent=True)
+    assert state()["delivery"] == "stopped_unconfirmed"
+    assert main([*args, "--lang", "ru"]) == 0
+    out = capsys.readouterr().out
+    assert "тот же ID" in out and "Доставка" in out and "не проверялась" in out

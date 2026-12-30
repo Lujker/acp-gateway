@@ -1,7 +1,6 @@
 """Terminal output remains readable and inert across widths, locales and encodings."""
 
 import json
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -84,20 +83,7 @@ def test_changed_page_resets_cursor_and_denied_result_is_not_replayed(capsys, mo
             return httpx.Response(403)
         return httpx.Response(200, json={"tasks": [ROW], "next_before": ROW["id"]})
 
-    args = SimpleNamespace(
-        nodes=False,
-        watch=False,
-        delivery=None,
-        attention=None,
-        interactive=True,
-        channel="cli",
-        agent=None,
-        computer=None,
-        status=None,
-        job_id=None,
-        limit=1,
-        before=None,
-    )
+    args = _build_parser().parse_args(["inbox", "-i", "--channel", "cli", "--limit", "1"])
     with httpx.Client(transport=httpx.MockTransport(remote), base_url="http://127.0.0.1") as c:
         _inbox(c, args, InboxView("en", False))
     output = capsys.readouterr().out

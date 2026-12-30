@@ -49,6 +49,7 @@ ACP  /  Задачи  ·  стр. 1
 | Только выполняющиеся задания | `acpgw inbox --status running` |
 | Один компьютер или его агент | `acpgw inbox --computer home` или `acpgw inbox --agent home/codex` |
 | Доступные компьютеры, их имена и агенты на связи | `acpgw inbox --nodes` |
+| [Успело ли завершиться задание до сбоя доставки?](diagnostics.ru.md) | `acpgw inbox JOB_ID --explain` |
 | Последние изменения на первой странице | `acpgw inbox --watch --limit 10` |
 | Поток снимков для скрипта | `acpgw inbox --attention --watch --json` |
 | Следующая страница с теми же фильтрами | `acpgw inbox --channel cli --limit 10 --before 2b34ac56d7e8` |
