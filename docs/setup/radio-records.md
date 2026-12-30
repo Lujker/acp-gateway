@@ -43,6 +43,49 @@ The differences are **+120 mW** on the phone and **+240 mW** on the PC.
 App traffic increases by **20 B/s** in the first run and **30 B/s**
 in the second. Both the readings and the limits are illustrative.
 
+## Enter observations without editing JSON
+
+Create the [form](../../scripts/record_radio.py) on a PC. To use it on
+your phone, transfer the single HTML file. Open it in a browser with
+JavaScript. No server or network is required. Keep this file private
+because it contains your trial inputs.
+
+```console
+python scripts/record_radio.py --lang en --out "$HOME/radio-form.html"
+python scripts/record_radio.py --lang en --example --out "$HOME/radio-training.html"
+```
+
+The first command creates a blank form. The second creates a practice
+form with synthetic observations. The example's data source is locked.
+
+![Local form with device conditions, meters, number of windows and limits over idle](images/radio-form-en.png)
+
+1. Choose the source, devices, role, meters and limits. Click **Add run**
+   to lock these settings for the series.
+2. Enter the contact time. Add the connection and verified reply times
+   if they occurred. Choose **Record window**. Choose **No contact**
+   only after observing a full window without contact. Skip unobserved
+   windows.
+3. Enter idle and trial readings. Leave unknown values blank. Check
+   the order and whether conditions matched. Select the stop reason
+   and halt the trial if required. The form does not monitor devices
+   or calculate consumption.
+4. Choose **Save JSON** after each run. Check the browser's downloads.
+   If a download was blocked, copy the trial input from the text box
+   into a UTF-8 file. Closing the page does not save your edits.
+
+Transfer the saved record to your computer. Replace `radio-input.json`
+with the actual filename. Generate a new form to continue. Use the
+analysis or report tool to calculate results.
+
+```console
+python scripts/record_radio.py --resume "$HOME/radio-input.json" --lang en --out "$HOME/radio-next.html"
+python scripts/study_radio.py "$HOME/radio-input.json"
+```
+
+When the form opens a schema 1 record, each meter inherits the shared
+duration. Form exports always use schema 2. The original file is unchanged.
+
 ## View a report in your browser
 
 The [report tool](../../scripts/report_radio.py) creates one local HTML file
