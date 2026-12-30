@@ -68,7 +68,7 @@ def read(path):
 def _header(data):
     _fields(data, "schema evidence pair link role state lan meters plan runs", "study header")
     _number(data["schema"], 1, 2, "schema")
-    _choice(data["evidence"], {"synthetic", "emulator", "hardware"}, "evidence")
+    _choice(data["evidence"], {"synthetic", "emulator", "hardware", "jvm-loopback"}, "evidence")
     _choice(data["pair"], {"android-android", "android-windows", "android-linux"}, "pair")
     link = _choice(data["link"], ROLES, "link")
     _choice(data["role"], ROLES[link], "phone role")
@@ -83,6 +83,16 @@ def _header(data):
     for end in ("phone", "peer"):
         _choice(meters[end], METERS | {"unknown"}, end)
     _choice(meters["traffic"], {"app", "interface", "unknown"}, "traffic source")
+    if data["evidence"] == "jvm-loopback":
+        _check(
+            data["schema"] == 2
+            and link == "lan"
+            and data["pair"] != "android-android"
+            and data["lan"] == "shared"
+            and data["state"] == "foreground"
+            and meters == {"phone": "unknown", "peer": "unknown", "traffic": "app"},
+            "JVM loopback conditions",
+        )
     plan = data["plan"]
     _fields(plan, "runs windows window_ms slack_ms phone_mw peer_mw bytes_per_second", "plan")
     _number(plan["runs"], 1, 128, "planned runs")

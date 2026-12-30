@@ -64,6 +64,16 @@ python check_link.py --jars JARS
 python check_recovery.py --jars JARS
 ```
 
+To time the read-only path with the same dependencies, choose a new JSON
+file in a private directory. The [loopback study](../../docs/setup/radio-records.md#time-the-local-exchange)
+runs a JVM client and a temporary PC profile on the same host. It includes
+discovery loss, an interrupted connection and a dropped reply. It never
+runs a task. Allow about a minute with default settings.
+
+```console
+python study_lan.py --jars JARS --out "$HOME/lan-trial.json"
+```
+
 For the full activity test, replace `SDK_JAR_DIR` with the directory
 containing Robolectric's API 37 instrumented Android JAR. After a successful
 unit test, look for `android-all-instrumented-17-*.jar` in the matching

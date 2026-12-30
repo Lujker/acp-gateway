@@ -43,6 +43,45 @@ The differences are **+120 mW** on the phone and **+240 mW** on the PC.
 App traffic increases by **20 B/s** in the first run and **30 B/s**
 in the second. Both the readings and the limits are illustrative.
 
+## Time the local exchange
+
+The [driver](../../clients/android-lan/study_lan.py) runs the portable
+Android client on a JVM and a temporary PC profile on the same host. Use
+a JDK and the [desktop test dependencies](../../clients/android-lan/README.md#check-the-desktop-protocol).
+From the repository root, replace `JARS` with the directory holding all
+three JAR files.
+
+```console
+python clients/android-lan/study_lan.py --jars JARS --out "$HOME/lan-trial.json"
+python scripts/report_radio.py "$HOME/lan-trial.json" --lang en --out "$HOME/lan-report.html"
+```
+
+Two runs of six windows reverse the order of idle and active periods.
+The client has only `SHOW` access to one prepared record. The first
+read succeeds. The next two windows drop the first discovery request
+and both requests respectively. The fourth closes the connection before
+TLS and the fifth drops the answer. The last window reads the same ID
+again. Interrupted reads must show the saved state.
+
+The PC times TCP admission after discovery, the challenge write after
+TLS and the JVM client's confirmation of a fresh reply from the start
+of each window. Timing includes communication with the JVM process.
+The end of the window is exclusive. Byte counts cover discovery packets
+sent and received and stream application data at the PC. They exclude
+TLS and TCP overhead, TCP retransmission and the JVM process pipe.
+
+| Sample with 2 s windows | Contacts | Connections | Replies | Reply p50 / p95 | Bytes per 6 windows |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| JVM and PC in Linux (WSL) | 10/12 | 8/12 | 6/12 | 113 / 321 ms | 1281 |
+| JVM and PC in Windows | 10/12 | 8/12 | 6/12 | 499 / 752 ms | 1281 |
+
+Each row shows one sample with request processing profiled.
+Injected failures set the reply fraction. Percentiles use only the six
+successful replies. Host load affects these timings. The notebook keeps
+the `jvm-loopback` label when reopening these records. Energy is unknown,
+so the report is written with exit code 4 (`incomplete`). Radio performance
+requires a separate trial on physical devices.
+
 ## Enter observations without editing JSON
 
 Create the [form](../../scripts/record_radio.py) on a PC. To use it on

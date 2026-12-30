@@ -9,6 +9,7 @@ STYLE = Path(__file__).with_name("radio_report.css")
 
 LABELS = {
     "synthetic": ("Синтетический пример", "Synthetic example"),
+    "jvm-loopback": ("Локальный стенд JVM · заданные отказы", "JVM loopback · injected failures"),
     "emulator": ("Данные эмулятора", "Emulator data"),
     "hardware": ("Оборудование по записи наблюдателя", "Hardware as reported by observer"),
     "recorded": ("Запись заполнена", "Record complete"),
@@ -151,6 +152,9 @@ class Report:
             "android-windows": "Windows",
             "android-linux": "Linux",
         }[d["pair"]]
+        client = (
+            self.t("Клиент JVM", "JVM client") if d["evidence"] == "jvm-loopback" else "Android"
+        )
         context = "  ·  ".join(self.label(d[k]) for k in ("link", "role", "state", "lan"))
         message = self.t(
             "Пригодность канала оценивают отдельно.", "Assess link suitability separately."
@@ -165,7 +169,7 @@ class Report:
 <header>
 <div class="line"><div class="brand"><i aria-hidden="true"></i>ACP Gateway</div>
 <strong class="source">{self.label(d["evidence"])}</strong></div>
-<h1>Android <span>↔</span> {peer}</h1>
+<h1>{client} <span>↔</span> {peer}</h1>
 <p>{context}</p>
 <div class="banner {d["status"]}"><strong>{self.label(d["status"])}</strong>
 <span>{message}</span></div>

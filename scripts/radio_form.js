@@ -149,7 +149,7 @@
     identity,
     "evidence",
     t("Источник данных", "Evidence"),
-    ["synthetic", "emulator", "hardware"],
+    study.evidence === "jvm-loopback" ? [study.evidence] : ["synthetic", "emulator", "hardware"],
     study.evidence,
   );
   source.disabled = config.imported;
@@ -590,7 +590,7 @@
   }
   function draw() {
     active = null;
-    fields.disabled = index >= 0;
+    fields.disabled = index >= 0 || study.evidence === "jvm-loopback";
     planTitle.textContent =
       index < 0
         ? t("План серии", "Series plan")
