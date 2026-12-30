@@ -450,6 +450,33 @@ public final class PanelTest {
     }
 
     @Test
+    @Config(sdk = 35, qualifiers = "en-rUS-w390dp-h844dp-mdpi")
+    public void subnetHelpEnglish() throws Exception {
+        subnetHelp("Run ");
+    }
+
+    @Test
+    @Config(sdk = 35, qualifiers = "ru-rRU-w390dp-h844dp-mdpi")
+    public void subnetHelpRussian() throws Exception {
+        subnetHelp("Выполните на ПК ");
+    }
+
+    private void subnetHelp(String prefix) throws Exception {
+        String help;
+        try (PairOffer file = PhoneStoreTest.offer(phone)) {
+            panel.verify(file);
+            help = text(R.id.network_help);
+            assertTrue(help.startsWith(prefix));
+            assertTrue(help.contains("acpgw mesh interfaces --subnets"));
+            assertTrue(help.contains("192.168.10.0/24"));
+            assertFalse(help.contains("%1$s"));
+        }
+        pair();
+        panel.network(phone);
+        assertEquals(help, text(R.id.network_help));
+    }
+
+    @Test
     public void visibleFieldLabelsRemainAfterTypingWithoutAutofillOrSavedValues() throws Exception {
         try (PairOffer file = PhoneStoreTest.offer(phone)) {
             panel.verify(file);

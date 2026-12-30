@@ -35,7 +35,7 @@
     <string name="name_field">PC mesh ID, e.g. mini</string>
     <string name="network_label">Wi-Fi subnet</string>
     <string name="port_label">Sharing port</string>
-    <string name="network_help">Run acpgw mesh interfaces --subnets on the PC. Enter the subnet from the second column, e.g. 192.168.10.0/24.</string>
+    <string name="network_help">Run %1$s on the PC. Enter the subnet from the second column, e.g. 192.168.10.0/24.</string>
     <string name="finish_pair">Pair with this PC</string>
     <string name="pick_again">Choose another file</string>
     <string name="network_heading">Pair and network</string>

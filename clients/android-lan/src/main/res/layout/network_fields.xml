@@ -10,7 +10,7 @@
         android:id="@+id/subnet"
         style="@style/Field" />
 
-    <TextView style="@style/Caption" android:text="@string/network_help" />
+    <TextView android:id="@+id/network_help" style="@style/Caption" />
 
     <TextView
         style="@style/FieldLabel"

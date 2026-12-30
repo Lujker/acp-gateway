@@ -18,6 +18,7 @@ import android.widget.TextView;
 
 /** Native, read-only rendering. Navigation and work reservations belong to the activity. */
 final class Panel {
+    private static final String SUBNETS = "acpgw mesh interfaces --subnets";
     private final Activity host;
     private final View.OnClickListener tap;
     private final FrameLayout stage;
@@ -185,7 +186,8 @@ final class Panel {
                         + ClientIdentity.display(profile.self.pin())
                         + "\n\nacpgw mesh lan-key "
                         + name
-                        + "\n\nacpgw mesh interfaces --subnets");
+                        + "\n\n"
+                        + SUBNETS);
     }
 
     void commands() {
@@ -196,12 +198,14 @@ final class Panel {
 
     void verify(PairOffer file) {
         display(R.layout.verify, true, false);
+        text(R.id.network_help, string(R.string.network_help, SUBNETS));
         text(R.id.pc_fingerprint, rows(file.fingerprint()));
         text(R.id.port, "8769");
     }
 
     void network(PhoneStore.Profile profile) {
         display(R.layout.network, true, false);
+        text(R.id.network_help, string(R.string.network_help, SUBNETS));
         text(R.id.computer_id, profile.pc.name);
         text(R.id.pc_fingerprint, fingerprint(profile.pc.pair.peer()));
         text(R.id.phone_name, profile.self.name);
@@ -223,9 +227,10 @@ final class Panel {
         title(R.id.command_tail, R.string.task_share_note);
         text(
                 R.id.commands,
-                "acpgw mesh interfaces --subnets\n\n"
-                    + "acpgw offline prepare --json\n\n"
-                    + "acpgw offline share TASK_ID --with "
+                SUBNETS
+                        + "\n\n"
+                        + "acpgw offline prepare --json\n\n"
+                        + "acpgw offline share TASK_ID --with "
                         + profile.self.name
                         + " --fingerprint "
                         + ClientIdentity.display(profile.self.pin())
