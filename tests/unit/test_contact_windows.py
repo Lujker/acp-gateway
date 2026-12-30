@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 import study_contacts as study
-from acp_gateway.connectors import control
+from acp_gateway.connectors import control, reconnect
 
 
 @pytest.mark.parametrize("duration", [0, 2])
@@ -31,9 +31,16 @@ async def test_attempt_model_matches_connector_with_no_network(monkeypatch, dura
     # Only replace the transport and timer. Run the existing retry decision.
     monkeypatch.setattr(control, "_run_connection", dial)
     monkeypatch.setattr(control, "get_logger", Mock())
-    monkeypatch.setattr(control, "asyncio", SimpleNamespace(sleep=pause))
+    monkeypatch.setattr(reconnect, "listen", lambda: None)
+    monkeypatch.setattr(reconnect, "monotonic", lambda: clock)
+    monkeypatch.setattr(reconnect, "uptime", lambda: clock)
+    monkeypatch.setattr(reconnect, "sleep", pause)
     with pytest.raises(control.ConnectorAccessError, match="end simulation"):
-        await control.run_connector("wss://example.invalid", credential="fixture", hello=None)
+        await control.run_connector(
+            "wss://example.invalid",
+            credential="fixture",
+            hello=SimpleNamespace(computer_id="home", role=None),
+        )
     assert seen == study.rounds("timer", duration, 180)[0]
     assert seen[:6] == ([0, 1, 3, 8, 18, 48] if not duration else [0, 3, 7, 14, 26, 58])
 
@@ -101,7 +108,11 @@ async def test_real_sleeping_task_is_cancellable_without_a_connection(monkeypatc
     monkeypatch.setattr(control, "_run_connection", unavailable)
     monkeypatch.setattr(control, "get_logger", Mock())
     connector = asyncio.create_task(
-        control.run_connector("wss://example.invalid", credential="fixture", hello=None)
+        control.run_connector(
+            "wss://example.invalid",
+            credential="fixture",
+            hello=SimpleNamespace(computer_id="home", role=None),
+        )
     )
     try:
         await asyncio.wait_for(attempted.wait(), 2)

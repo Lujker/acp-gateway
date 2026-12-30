@@ -143,6 +143,8 @@ from your other PC without starting a conversation or calling a model.
 You can also [send one test report](docs/setup/offline-delivery.md) or
 [send one agent check](docs/setup/offline-agent-delivery.md) when the secure
 connection returns. Each type needs separate permission on both machines.
+While disconnected the connector can [retry sooner after a network change](docs/setup/mesh.md#when-a-connection-returns).
+A working session stays on its current route.
 If you tried an earlier build of this branch, read the
 [local journal v2 upgrade notes](docs/setup/offline.md) before updating.
 The first access closes old grants and stops pending work.

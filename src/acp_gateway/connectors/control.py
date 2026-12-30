@@ -26,6 +26,7 @@ from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidSta
 from acp_gateway.agents.errors import AgentError, AgentUnavailable, TLSFingerprintMismatch
 from acp_gateway.agents.tls import pin_certificate
 from acp_gateway.agents.transport import _NoRedirectConnect, pinned_client
+from acp_gateway.connectors import reconnect
 from acp_gateway.connectors.addresses import mesh_endpoint
 from acp_gateway.connectors.mesh import MeshNetwork, MeshRefused
 from acp_gateway.connectors.mesh_health import ReceivedHealth, monitor
@@ -935,18 +936,25 @@ async def run_connector(
     receipt_journal=None,
     offline_publisher=None,
 ):
-    delays = (1, 2, 5, 10, 30)
-    attempt = 0
+    retry = reconnect.Reconnect()
+    identity = None
     # Local agent streams survive a dropped connection until the dispatcher reclaims them.
     parking = StreamParking(RESUME_GRACE)
     try:
         while True:
+            current = hello() if callable(hello) else hello
+            key = current.computer_id, current.role
+            if identity is not None and key != identity:
+                raise ConnectorAccessError("connector identity changed during reconnect")
+            identity = key
+            started = reconnect.monotonic()
             try:
                 await _run_connection(
                     url,
                     mesh=mesh,
                     credential=credential,
-                    hello=hello() if callable(hello) else hello,
+                    hello=current,
+                    on_registered=retry.registered,
                     fingerprint=fingerprint,
                     local_factory=local_factory,
                     installation_report=installation_report,
@@ -959,19 +967,18 @@ async def run_connector(
                     parking=parking,
                 )
             except ConnectorUnavailable as exc:
-                if exc.established:
-                    # A working connection dropped: reconnect quickly, parked work is waiting.
-                    attempt = 0
-                delay = delays[min(attempt, len(delays) - 1)]
+                delay = retry.delay(exc.established)
                 get_logger(__name__).warning(
                     "dispatcher connection interrupted; retrying",
                     retry_seconds=delay,
                     error=str(exc),
                     parked_streams=len(parking),
                 )
-                await asyncio.sleep(delay)
-                attempt += 1
+                reason = await retry.wait(delay, started)
+                if reason:
+                    get_logger(__name__).info("dispatcher retry after local change", reason=reason)
     finally:
+        retry.close()
         parking.close_all()
 
 
@@ -1033,6 +1040,7 @@ async def _serve_connection(
     shell_handler=None,
     runtime_handler=None,
     parking: StreamParking | None = None,
+    on_registered=None,
     receipt_journal=None,
     offline_publisher=None,
 ):
@@ -1065,6 +1073,8 @@ async def _serve_connection(
         else:
             parking.close_all()
     try:
+        if on_registered is not None:
+            on_registered()
         get_logger(__name__).info(
             "computer connected",
             computer_id=hello.computer_id,

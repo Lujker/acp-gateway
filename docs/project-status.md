@@ -48,6 +48,13 @@ lets an address change without publishing a stable computer name in the
 query. A two-hop WSS recovery test used loopback in place of multicast
 delivery. Physical router and radio acceptance are still open.
 
+During an outage the [reconnect timer](setup/mesh.md#when-a-connection-returns)
+can act on a local address change or a long pause. A single early attempt is
+spread over time. An absent signal leaves the timer in place. The
+[contact window study](development.md#reproduce-the-contact-window-experiment)
+measures when attempts begin. The physical Wi-Fi handover and suspend
+cycle still need a device check.
+
 ## Reliability branch · under review
 
 The [implementation and fault checks](../road-notes.md#p422) cover seven

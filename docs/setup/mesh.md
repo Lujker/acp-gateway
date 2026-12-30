@@ -45,6 +45,36 @@ the **entire** allowed path on each participant. Use one to three relays
 without repeats. Each computer may originate up to six fallback paths.
 One configuration may contain up to 32 paths in total.
 
+### When a connection returns
+
+A network failure starts a new round after 1, 2, 5, 10 and then 30 seconds.
+The delay starts **after** the previous round finishes. A round can try the
+direct connection and several approved paths. It never repeats a task.
+
+Starting with the five-second wait, the connector can hear local address
+changes on [Windows](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-notifyunicastipaddresschange) or local link and address changes on
+[Linux](https://github.com/torvalds/linux/blob/master/include/uapi/linux/rtnetlink.h).
+It also checks for an interruption of the running timer, such as a resume
+from sleep. This step sends no probes. The connector keeps a timestamp,
+without storing addresses. If the OS cannot provide events the timer still
+works. A reachable dispatcher on an unchanged network may give no signal.
+
+For example, fast failures at 0, 1, 3, 8 and 18 seconds would normally
+leave a gap until second 48. A change at second 20 can bring the next
+attempt into a short contact before second 27. The connector checks the
+signal at most one second apart while waiting and spreads retries over
+0.25–3.75 seconds. It allows one early attempt per 15 seconds. Changes
+during a dial can only affect the next wait and expire after four seconds.
+A timer already overdue after a long pause gets a single staggered retry.
+A round already in progress, a late signal or the connection handshake
+can still outlast the contact.
+
+The connector stops listening after registration. It leaves an active
+session in place. A refusal, a changed identity or a certificate error
+requires attention. Check the ID, permissions and certificate before
+restarting. If a reply was lost, [check the original result](result-recovery.md)
+before starting another task.
+
 ## 1. Prepare the computers
 
 Start with two PCs. Both use the same full dispatcher address, such as
