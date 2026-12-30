@@ -1,0 +1,165 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Column">
+    <include layout="@layout/network_summary" />
+
+    <LinearLayout style="@style/Card">
+        <TextView android:id="@+id/freshness" style="@style/Label" />
+
+        <TextView android:id="@+id/result_title" style="@style/Heading" />
+
+        <TextView
+            android:id="@+id/age"
+            style="@style/Caption"
+            android:layout_marginTop="5dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:id="@+id/counts"
+            android:layout_marginTop="16dp"
+            android:visibility="gone">
+            <LinearLayout
+                style="@style/Column"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:id="@+id/cell_passed"
+                android:paddingVertical="5dp">
+                <TextView
+                    android:id="@+id/count_passed"
+                    style="@style/Heading"
+                    android:layout_marginTop="0dp"
+                    android:accessibilityHeading="false"
+                    android:textSize="26sp"
+                    android:textColor="@color/mint"
+                    android:gravity="center"
+                    android:fontFamily="sans-serif-medium" />
+
+                <TextView
+                    style="@style/Caption"
+                    android:text="@string/passed"
+                    android:layout_marginTop="2dp"
+                    android:textSize="12sp"
+                    android:gravity="center" />
+            </LinearLayout>
+
+            <LinearLayout
+                style="@style/Column"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:id="@+id/cell_failed"
+                android:paddingVertical="5dp">
+                <TextView
+                    android:id="@+id/count_failed"
+                    style="@style/Heading"
+                    android:layout_marginTop="0dp"
+                    android:accessibilityHeading="false"
+                    android:textSize="26sp"
+                    android:textColor="@color/pink"
+                    android:gravity="center"
+                    android:fontFamily="sans-serif-medium" />
+
+                <TextView
+                    style="@style/Caption"
+                    android:text="@string/failed"
+                    android:layout_marginTop="2dp"
+                    android:textSize="12sp"
+                    android:gravity="center" />
+            </LinearLayout>
+
+            <LinearLayout
+                style="@style/Column"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:id="@+id/cell_skipped"
+                android:paddingVertical="5dp">
+                <TextView
+                    android:id="@+id/count_skipped"
+                    style="@style/Heading"
+                    android:layout_marginTop="0dp"
+                    android:accessibilityHeading="false"
+                    android:textSize="26sp"
+                    android:textColor="@color/blue"
+                    android:gravity="center"
+                    android:fontFamily="sans-serif-medium" />
+
+                <TextView
+                    style="@style/Caption"
+                    android:text="@string/skipped"
+                    android:layout_marginTop="2dp"
+                    android:textSize="12sp"
+                    android:gravity="center" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <io.github.lujker.acpgw.lan.CountBar
+            android:id="@+id/bars"
+            android:layout_width="match_parent"
+            android:layout_height="7dp"
+            android:layout_marginTop="10dp"
+            android:importantForAccessibility="no"
+            android:visibility="gone" />
+
+        <View style="@style/Divider" />
+
+        <TextView
+            style="@style/Caption"
+            android:text="@string/report_id"
+            android:layout_marginTop="14dp" />
+
+        <TextView
+            android:id="@+id/result_id"
+            style="@style/Value"
+            android:textSize="13sp"
+            android:textIsSelectable="true" />
+
+        <TextView
+            android:id="@+id/hint"
+            style="@style/Copy"
+            android:layout_marginTop="13dp"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/countdown"
+            style="@style/Caption"
+            android:textColor="@color/mint"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/op_ask"
+            style="@style/Primary"
+            android:text="@string/op_ask"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/op_run"
+            style="@style/Primary"
+            android:text="@string/op_run"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/op_cancel"
+            style="@style/Danger"
+            android:text="@string/op_cancel"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/refresh"
+        style="@style/Action"
+        android:text="@string/refresh"
+        android:layout_marginTop="17dp" />
+
+    <Button
+        android:id="@+id/choose_other"
+        style="@style/Subtle"
+        android:text="@string/choose_other" />
+
+    <TextView
+        android:id="@+id/delivery"
+        style="@style/Caption"
+        android:text="@string/sent_note"
+        android:gravity="center"
+        android:visibility="gone" />
+</LinearLayout>

@@ -1,0 +1,26 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Column">
+    <TextView
+        style="@style/FieldLabel"
+        android:text="@string/network_label"
+        android:labelFor="@+id/subnet" />
+
+    <EditText
+        android:id="@+id/subnet"
+        style="@style/Field"
+        android:hint="@string/network_hint" />
+
+    <TextView style="@style/Caption" android:text="@string/network_help" />
+
+    <TextView
+        style="@style/FieldLabel"
+        android:text="@string/port_label"
+        android:labelFor="@+id/port" />
+
+    <EditText
+        android:id="@+id/port"
+        style="@style/Field"
+        android:inputType="number"
+        android:imeOptions="flagNoPersonalizedLearning|actionDone"
+        android:maxLength="8" />
+</LinearLayout>

@@ -1,0 +1,49 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Column">
+    <TextView style="@style/Label" android:text="@string/wifi_heading" />
+
+    <TextView style="@style/Heading" android:text="@string/network_heading" />
+
+    <LinearLayout style="@style/Card">
+        <TextView
+            style="@style/Caption"
+            android:text="@string/pc_label"
+            android:layout_marginTop="0dp" />
+
+        <TextView android:id="@+id/computer_id" style="@style/Value" />
+
+        <TextView style="@style/Caption" android:text="@string/pc_pin" />
+
+        <TextView android:id="@+id/pc_fingerprint" style="@style/Fingerprint" />
+
+        <View style="@style/Divider" />
+
+        <TextView style="@style/Caption" android:text="@string/phone_id" />
+
+        <TextView android:id="@+id/phone_name" style="@style/Value" />
+
+        <TextView style="@style/Caption" android:text="@string/phone_pin" />
+
+        <TextView android:id="@+id/phone_fingerprint" style="@style/Fingerprint" />
+    </LinearLayout>
+
+    <include layout="@layout/network_fields" />
+
+    <Button
+        android:id="@+id/network_change"
+        style="@style/Primary"
+        android:text="@string/network_change"
+        android:layout_marginTop="22dp" />
+
+    <View style="@style/Divider" />
+
+    <TextView
+        style="@style/Caption"
+        android:text="@string/reset_note"
+        android:layout_marginTop="17dp" />
+
+    <Button
+        android:id="@+id/clear_phone"
+        style="@style/Danger"
+        android:text="@string/clear_phone" />
+</LinearLayout>

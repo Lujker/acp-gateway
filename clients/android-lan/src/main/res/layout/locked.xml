@@ -1,0 +1,31 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Column">
+    <ImageView
+        android:layout_width="42dp"
+        android:layout_height="42dp"
+        android:src="@drawable/lock"
+        android:importantForAccessibility="no"
+        android:layout_marginBottom="22dp" />
+
+    <TextView style="@style/Heading" android:text="@string/locked_title" />
+
+    <TextView style="@style/Copy" android:text="@string/locked_body" />
+
+    <Button
+        android:id="@+id/reopen"
+        style="@style/Primary"
+        android:text="@string/reopen"
+        android:layout_marginTop="21dp" />
+
+    <View style="@style/Divider" />
+
+    <TextView
+        style="@style/Caption"
+        android:text="@string/reset_note"
+        android:layout_marginTop="16dp" />
+
+    <Button
+        android:id="@+id/clear_phone"
+        style="@style/Danger"
+        android:text="@string/clear_phone" />
+</LinearLayout>

@@ -1,0 +1,328 @@
+package io.github.lujker.acpgw.lan;
+
+import static org.junit.Assert.*;
+
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.TextView;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.util.concurrent.atomic.AtomicLong;
+
+@RunWith(RobolectricTestRunner.class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = 35, qualifiers = "ru-rRU-w390dp-h844dp-mdpi")
+public final class PanelTest {
+    private ActivityController<Activity> lifecycle;
+    private Activity activity;
+    private Panel panel;
+    private PhoneStoreTest.Memory disk;
+    private PhoneStore store;
+    private PhoneStore.Profile phone;
+    private ReportControllerTest.Script pc;
+    private ReportController app;
+    private final AtomicLong elapsed = new AtomicLong(100);
+    private final ReportControllerTest.Path path = new ReportControllerTest.Path();
+
+    @Before
+    public void setup() throws Exception {
+        lifecycle = Robolectric.buildActivity(Activity.class);
+        activity = lifecycle.get();
+        activity.setTheme(R.style.Gateway);
+        lifecycle.setup();
+        panel = new Panel(activity, v -> {});
+        disk = new PhoneStoreTest.Memory();
+        store = new PhoneStore(disk, disk);
+        phone = PhoneStoreTest.start(store);
+    }
+
+    private void pair() throws Exception {
+        try (PairOffer file = PhoneStoreTest.offer(phone)) {
+            phone = store.pair(phone, file, "mini", PhoneStoreTest.HOME, 8769, "00000000");
+        }
+        pc = new ReportControllerTest.Script(disk);
+        app = new ReportController(store, phone, elapsed::get, () -> PhoneStoreTest.RECEIVED, pc);
+    }
+
+    @After
+    public void close() {
+        if (app != null) app.close();
+        if (lifecycle != null) lifecycle.pause().stop().destroy();
+    }
+
+    private boolean visible(int id) {
+        View view = activity.findViewById(id);
+        return view != null && view.isShown();
+    }
+
+    private String text(int id) {
+        return ((TextView) activity.findViewById(id)).getText().toString();
+    }
+
+    private void checkLayout(View item) {
+        if (item.getVisibility() != View.VISIBLE) return;
+        if (item instanceof TextView) {
+            TextView label = (TextView) item;
+            int width =
+                    label.getWidth()
+                            - label.getCompoundPaddingLeft()
+                            - label.getCompoundPaddingRight();
+            if (label instanceof Button) {
+                assertTrue(label.getHeight() >= 48 && label.getWidth() >= 48);
+            }
+            if (label.length() != 0) {
+                assertNotNull(label.getLayout());
+                for (int line = 0; line < label.getLineCount(); line++) {
+                    assertEquals(0, label.getLayout().getEllipsisCount(line));
+                    // The final space at a soft wrap has no ink and may extend past the edge.
+                    float painted = label.getLayout().getLineMax(line);
+                    assertTrue(
+                            label.getText() + " / " + painted + " > " + width + " px",
+                            painted <= width + 1);
+                }
+            }
+        }
+        if (item instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) item;
+            for (int i = 0; i < group.getChildCount(); i++) checkLayout(group.getChildAt(i));
+        }
+    }
+
+    private void render(String name, int width, int height) throws IOException {
+        View screen = activity.findViewById(R.id.screen);
+        screen.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        screen.layout(0, 0, width, height);
+        screen.scrollTo(0, 0);
+        checkLayout(screen);
+        String export = System.getProperty("acpgw.view.dir");
+        if (export == null) return;
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        screen.draw(new Canvas(bitmap));
+        try (FileOutputStream file = new FileOutputStream(new File(export, name + ".png"))) {
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, file));
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    @Test
+    @Config(sdk = 29, qualifiers = "en-rUS-w360dp-h800dp-mdpi")
+    public void oldestSupportedApiRendersTheSameLocalGrant() throws Exception {
+        panel.welcome();
+        render("welcome-29-en", 360, 800);
+        pair();
+        pc.flags = 9;
+        app.read(ReportTest.ID, path).execute();
+        panel.report(app);
+        panel.connection(WifiLinks.State.READY);
+        assertTrue(visible(R.id.op_ask));
+        assertFalse(visible(R.id.op_run));
+        assertFalse(visible(R.id.op_cancel));
+        render("request-29-en", 360, 800);
+    }
+
+    @Test
+    public void setupUsesTwoDifferentPinsAndDoesNotSaveEntryFields() throws Exception {
+        panel.welcome();
+        assertTrue(visible(R.id.create));
+        assertEquals("Создать ключ телефона", text(R.id.create));
+        render("welcome-ru", 390, 844);
+        panel.phone(phone);
+        assertEquals(phone.self.name, text(R.id.phone_name));
+        assertEquals(
+                ClientIdentity.display(phone.self.pin()).replace(":", ""),
+                text(R.id.phone_fingerprint).replaceAll("[^A-F0-9]", ""));
+        render("phone-ru", 390, 844);
+        panel.commands();
+        assertTrue(text(R.id.commands).contains("acpgw mesh lan-key " + phone.self.name));
+        assertFalse(text(R.id.commands).contains("PRIVATE"));
+        assertTrue(
+                text(R.id.commands)
+                        .contains("--fingerprint " + ClientIdentity.display(phone.self.pin())));
+        render("commands-ru", 390, 1100);
+        try (PairOffer file = PhoneStoreTest.offer(phone)) {
+            panel.verify(file);
+            assertFalse(activity.findViewById(R.id.suffix).isSaveEnabled());
+            assertEquals("8769", text(R.id.port));
+            assertTrue(text(R.id.pc_fingerprint).startsWith("00:00"));
+            render("verify-ru", 390, 1120);
+        }
+        pair();
+        panel.network(phone);
+        assertEquals("192.168.10.0/24", text(R.id.subnet));
+        render("network-ru", 390, 1050);
+        panel.locked();
+        assertTrue(visible(R.id.reopen));
+        assertFalse(visible(R.id.create));
+        render("locked-ru", 390, 844);
+    }
+
+    @Test
+    public void verifiedStateExpiryAndSavedCopyAreDifferentScreens() throws Exception {
+        pair();
+        panel.choose(phone);
+        panel.connection(WifiLinks.State.WAITING);
+        assertFalse(activity.findViewById(R.id.open).isEnabled());
+        panel.connection(WifiLinks.State.READY);
+        assertTrue(activity.findViewById(R.id.open).isEnabled());
+        render("choose-ru", 390, 844);
+        panel.commands();
+        assertTrue(text(R.id.commands).contains("--with " + phone.self.name));
+        assertTrue(text(R.id.commands).contains("--port 8769"));
+        app.read(ReportTest.ID, path).execute();
+        panel.report(app);
+        panel.connection(WifiLinks.State.READY);
+        assertTrue(visible(R.id.op_run));
+        assertTrue(visible(R.id.op_cancel));
+        assertFalse(visible(R.id.op_ask));
+        assertFalse(visible(R.id.counts));
+        assertFalse(visible(R.id.delivery));
+        render("ready-ru", 390, 844);
+        panel.connection(WifiLinks.State.PROTECTED);
+        assertFalse(activity.findViewById(R.id.op_run).isEnabled());
+        assertFalse(activity.findViewById(R.id.op_cancel).isEnabled());
+        elapsed.addAndGet(4000);
+        panel.tick(app);
+        assertFalse(visible(R.id.op_run));
+        assertFalse(visible(R.id.op_cancel));
+        assertEquals(activity.getString(R.string.expired_actions), text(R.id.hint));
+        pc.flags = 1;
+        pc.state = 2;
+        app.read(ReportTest.ID, path).execute();
+        panel.report(app);
+        panel.connection(WifiLinks.State.READY);
+        assertEquals("47", text(R.id.count_passed));
+        assertTrue(visible(R.id.delivery));
+        assertEquals(activity.getString(R.string.fresh), text(R.id.freshness));
+        render("result-ru", 390, 844);
+        app.pause();
+        elapsed.addAndGet(90_000);
+        panel.connection(WifiLinks.State.WAITING);
+        panel.tick(app);
+        assertEquals(activity.getString(R.string.cached), text(R.id.freshness));
+        assertFalse(activity.findViewById(R.id.refresh).isEnabled());
+        assertTrue(text(R.id.age).contains("мин"));
+        render("cached-ru", 390, 890);
+    }
+
+    @Test
+    @Config(qualifiers = "ru-rRU-w320dp-h640dp-mdpi")
+    public void enlargedTypeKeepsControlsReadableAndTheFullIdSelectable() throws Exception {
+        org.robolectric.RuntimeEnvironment.setFontScale(1.6f);
+        try {
+            panel = new Panel(activity, v -> {});
+            panel.welcome();
+            render("large-welcome-ru", 320, 1280);
+            panel.phone(phone);
+            render("large-phone-ru", 320, 1480);
+            try (PairOffer file = PhoneStoreTest.offer(phone)) {
+                panel.verify(file);
+                render("large-verify-ru", 320, 1740);
+            }
+            pair();
+            panel.choose(phone);
+            panel.connection(WifiLinks.State.WAITING);
+            render("large-choose-ru", 320, 1360);
+            pc.state = 2;
+            pc.flags = 1;
+            app.read(ReportTest.ID, path).execute();
+            panel.report(app);
+            panel.connection(WifiLinks.State.READY);
+            assertEquals(ReportTest.ID, text(R.id.result_id));
+            render("large-result-ru", 320, 1260);
+        } finally {
+            org.robolectric.RuntimeEnvironment.setFontScale(1f);
+        }
+    }
+
+    @Test
+    public void zeroAndVeryLargeSummaryDoNotOverflowTheBar() throws Exception {
+        byte[] request = ReportTest.view();
+        byte[] answer = ReportTest.sample(request, 2, 1);
+        CountBar bar = new CountBar(activity, null);
+        for (int count : new int[] {0, 1_000_000_000}) {
+            java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(answer);
+            buf.position(58);
+            buf.putInt(count).putInt(count).putInt(count);
+            bar.counts(Report.parse(request, answer));
+            assertEquals(count == 0 ? View.GONE : View.VISIBLE, bar.getVisibility());
+        }
+    }
+
+    @Test
+    public void uncertainOutcomeIsNeverHeadlinedAsReady() throws Exception {
+        pair();
+        app.read(ReportTest.ID, path).execute();
+        pc.lose = true;
+        assertThrows(
+                IOException.class, () -> app.action(Report.Op.RUN, app.live(), path).execute());
+        panel.report(app);
+        assertEquals(activity.getString(R.string.state_unknown), text(R.id.result_title));
+        assertTrue(text(R.id.hint).contains(activity.getString(R.string.state_prepared)));
+    }
+
+    @Test
+    public void lostActionOnlyOffersReconciliation() throws Exception {
+        pair();
+        pc.flags = 9;
+        app.read(ReportTest.ID, path).execute();
+        panel.report(app);
+        panel.connection(WifiLinks.State.READY);
+        assertTrue(visible(R.id.op_ask));
+        assertFalse(visible(R.id.op_run));
+        pc.lose = true;
+        assertThrows(
+                IOException.class, () -> app.action(Report.Op.ASK, app.live(), path).execute());
+        panel.report(app);
+        panel.connection(WifiLinks.State.READY);
+        assertEquals(activity.getString(R.string.uncertain), text(R.id.freshness));
+        assertEquals(activity.getString(R.string.uncertain_read), text(R.id.refresh));
+        assertFalse(visible(R.id.op_ask));
+        assertFalse(visible(R.id.choose_other));
+        render("verify-outcome-ru", 390, 844);
+    }
+
+    @Test
+    @Config(qualifiers = "en-rUS-w320dp-h640dp-mdpi")
+    public void narrowLayoutAndLongValuesRemainReadable() throws Exception {
+        panel.welcome();
+        assertEquals("Create phone key", text(R.id.create));
+        render("welcome-en", 320, 700);
+        panel.phone(phone);
+        render("phone-en", 320, 950);
+        pair();
+        panel.choose(phone);
+        panel.connection(WifiLinks.State.AMBIGUOUS);
+        render("ambiguous-en", 320, 760);
+        pc.state = 2;
+        pc.flags = 1;
+        app.read(ReportTest.ID, path).execute();
+        panel.report(app);
+        panel.connection(WifiLinks.State.READY);
+        render("result-en", 320, 720);
+        assertEquals(1, ((TextView) activity.findViewById(R.id.result_id)).getLineCount());
+        panel.connection(WifiLinks.State.PROTECTED);
+        assertFalse(activity.findViewById(R.id.refresh).isEnabled());
+        render("protected-en", 320, 820);
+        panel.network(phone);
+        render("settings-en", 320, 1080);
+    }
+}

@@ -1,0 +1,97 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Column">
+    <TextView style="@style/Label" android:text="@string/start_eyebrow" />
+
+    <TextView
+        style="@style/Heading"
+        android:text="@string/welcome_title"
+        android:textSize="31sp" />
+
+    <TextView style="@style/Copy" android:text="@string/welcome_intro" />
+
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:src="@drawable/link_art"
+        android:importantForAccessibility="no"
+        android:adjustViewBounds="true"
+        android:maxHeight="165dp" />
+
+    <LinearLayout style="@style/Card">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:src="@drawable/shield"
+                android:importantForAccessibility="no"
+                android:layout_gravity="top"
+                android:layout_marginTop="2dp" />
+
+            <LinearLayout
+                style="@style/Column"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_marginStart="12dp">
+                <TextView
+                    style="@style/Section"
+                    android:text="@string/privacy_title"
+                    android:textSize="16sp" />
+
+                <TextView
+                    style="@style/Caption"
+                    android:text="@string/privacy_body"
+                    android:layout_marginTop="4dp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <View style="@style/Divider" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="16dp">
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:src="@drawable/wifi"
+                android:importantForAccessibility="no"
+                android:layout_gravity="top"
+                android:layout_marginTop="2dp" />
+
+            <LinearLayout
+                style="@style/Column"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_marginStart="12dp">
+                <TextView
+                    style="@style/Section"
+                    android:text="@string/foreground_title"
+                    android:textSize="16sp" />
+
+                <TextView
+                    style="@style/Caption"
+                    android:text="@string/foreground_body"
+                    android:layout_marginTop="4dp" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/create"
+        style="@style/Primary"
+        android:text="@string/create"
+        android:layout_marginTop="22dp" />
+
+    <TextView
+        style="@style/Caption"
+        android:text="@string/key_note"
+        android:gravity="center"
+        android:layout_marginTop="11dp" />
+</LinearLayout>

@@ -1,0 +1,33 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Column">
+    <Button
+        android:id="@+id/setup_help"
+        style="@style/Subtle"
+        android:text="@string/setup_help" />
+
+    <LinearLayout
+        style="@style/Card"
+        android:id="@+id/instructions"
+        android:layout_marginTop="4dp"
+        android:visibility="gone">
+        <TextView
+            android:id="@+id/command_info"
+            style="@style/Copy"
+            android:text="@string/commands_intro"
+            android:layout_marginTop="0dp" />
+
+        <TextView
+            android:id="@+id/commands"
+            style="@style/Value"
+            android:textSize="13sp"
+            android:textColor="@color/blue"
+            android:layout_marginTop="14dp"
+            android:textIsSelectable="true" />
+
+        <TextView
+            android:id="@+id/command_tail"
+            style="@style/Caption"
+            android:text="@string/commands_tail"
+            android:layout_marginTop="14dp" />
+    </LinearLayout>
+</LinearLayout>

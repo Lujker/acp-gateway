@@ -1,0 +1,57 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Column">
+    <TextView style="@style/Label" android:text="@string/step_phone" />
+
+    <TextView style="@style/Heading" android:text="@string/phone_heading" />
+
+    <TextView style="@style/Copy" android:text="@string/phone_info" />
+
+    <LinearLayout style="@style/Card">
+        <TextView
+            style="@style/Caption"
+            android:text="@string/phone_id"
+            android:layout_marginTop="0dp" />
+
+        <TextView
+            android:id="@+id/phone_name"
+            style="@style/Value"
+            android:textIsSelectable="true" />
+
+        <TextView
+            style="@style/Caption"
+            android:text="@string/phone_pin"
+            android:layout_marginTop="14dp" />
+
+        <TextView
+            android:id="@+id/phone_fingerprint"
+            style="@style/Fingerprint"
+            android:textIsSelectable="true" />
+
+        <Button
+            android:id="@+id/export_file"
+            style="@style/Primary"
+            android:text="@string/export_file"
+            android:layout_marginTop="17dp" />
+    </LinearLayout>
+
+    <TextView
+        style="@style/Section"
+        android:text="@string/pc_setup"
+        android:layout_marginTop="24dp" />
+
+    <TextView style="@style/Copy" android:text="@string/pc_how" />
+
+    <include layout="@layout/instructions" />
+
+    <Button
+        android:id="@+id/pair_file"
+        style="@style/Action"
+        android:text="@string/pair_file" />
+
+    <Button
+        android:id="@+id/clear_phone"
+        style="@style/Subtle"
+        android:text="@string/clear_phone"
+        android:textColor="@color/pink"
+        android:layout_marginTop="16dp" />
+</LinearLayout>

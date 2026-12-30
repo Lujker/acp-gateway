@@ -1,0 +1,40 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Column">
+    <include layout="@layout/network_summary" />
+
+    <TextView
+        style="@style/Heading"
+        android:text="@string/get_title"
+        android:layout_marginTop="20dp" />
+
+    <TextView style="@style/Copy" android:text="@string/get_info" />
+
+    <TextView
+        style="@style/FieldLabel"
+        android:text="@string/report_id"
+        android:labelFor="@+id/task_id" />
+
+    <EditText
+        android:id="@+id/task_id"
+        style="@style/Field"
+        android:hint="@string/id_hint"
+        android:inputType="textNoSuggestions|textMultiLine"
+        android:imeOptions="flagNoPersonalizedLearning|actionDone"
+        android:maxLines="3"
+        android:scrollHorizontally="false"
+        android:maxLength="65" />
+
+    <Button
+        android:id="@+id/open"
+        style="@style/Primary"
+        android:text="@string/open"
+        android:layout_marginTop="18dp" />
+
+    <Button
+        android:id="@+id/back_report"
+        style="@style/Subtle"
+        android:text="@string/back_report"
+        android:visibility="gone" />
+
+    <include layout="@layout/instructions" />
+</LinearLayout>

@@ -1,0 +1,20 @@
+<resources>
+    <color name="night">#090f1a</color>
+    <color name="surface">#111b2b</color>
+    <color name="raised">#182538</color>
+    <color name="border">#30445d</color>
+    <color name="soft">#b1c2d9</color>
+    <color name="text">#f0f5ff</color>
+    <color name="mint">#78f3cc</color>
+    <color name="blue">#a1caff</color>
+    <color name="amber">#ffce87</color>
+    <color name="pink">#ff9fba</color>
+    <color name="ink">#07241f</color>
+    <color name="mint_bg">#102e2e</color>
+    <color name="mint_border">#245451</color>
+    <color name="warn_bg">#34291e</color>
+    <color name="danger_bg">#351d2c</color>
+    <color name="chip">#162b43</color>
+    <color name="sky">#132139</color>
+    <color name="transparent">#00000000</color>
+</resources>
