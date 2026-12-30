@@ -61,6 +61,9 @@ class JournalLayout:
     schema: str
     versions: tuple[int, ...]
     marker: bytes
+    # SQLite readers can briefly delay a commit. The separate exclusive
+    # writer lease is always nonblocking, including for groups.
+    reader_wait: float = 0
 
 
 _TASKS = JournalLayout("offline", "tasks", _SCHEMA, (1, 2), b"acpgw-offline-v1:")
@@ -246,7 +249,10 @@ def _open_store(directory, *, fresh, existing_table=None, layout=_TASKS):
             conn = stack.enter_context(
                 closing(
                     sqlite3.connect(
-                        db.as_uri() + "?mode=rw", uri=True, isolation_level="IMMEDIATE", timeout=0
+                        db.as_uri() + "?mode=rw",
+                        uri=True,
+                        isolation_level="IMMEDIATE",
+                        timeout=layout.reader_wait,
                     )
                 )
             )

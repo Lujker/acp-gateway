@@ -47,7 +47,11 @@ CREATE TABLE membership (
 PRAGMA user_version=1;
 COMMIT;
 """
-_LAYOUT = JournalLayout("groups", "membership", _SCHEMA, (1, 2), b"acpgw-membership-v1:")
+# A live connector rechecks a changed grant with one short read-only query.
+# Wait up to 100 ms for that lock. An unresolved writer still fails closed.
+_LAYOUT = JournalLayout(
+    "groups", "membership", _SCHEMA, (1, 2), b"acpgw-membership-v1:", reader_wait=0.1
+)
 
 
 def now():
