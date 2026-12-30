@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager, suppress
 from functools import partial
 from time import monotonic
 
+from acp_gateway.adapters.runtime_inventory import wait_for_cleanup
 from acp_gateway.connectors import offline, offline_access, offline_wire
 from acp_gateway.connectors.mesh_lan import Discovery, Responder
 from acp_gateway.connectors.mesh_lan_protocol import Rate
@@ -214,7 +215,10 @@ class _Listener:
                 return await asyncio.shield(worker)
             except asyncio.CancelledError:
                 self.grant.close()
-                await asyncio.gather(worker, return_exceptions=True)
+                # A second link change or shutdown may cancel us again.
+                # Preserve the original cancellation and keep the slot until
+                # the journal owner actually exits, even if it then raises.
+                await wait_for_cleanup(asyncio.gather(worker, return_exceptions=True))
                 raise
 
     async def decide(self, question, *, approve: bool):

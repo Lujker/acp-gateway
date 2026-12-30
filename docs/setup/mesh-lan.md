@@ -157,9 +157,22 @@ admissions and preserves established streams.
 
 Background diagnostics do not issue discovery queries. Upgrade the hops
 preceding a dynamic segment to enable explicit checks of that segment.
-The relay periodically refreshes its local interface inventory. Losing
-an address can interrupt a route. Conversation recovery depends on the
-dispatcher retaining the session. Commands are never replayed automatically.
+
+### If the listener changes address
+
+While LAN reception is enabled, the listener checks its local interfaces
+four seconds after the last check. On Windows and Linux an OS notification
+can bring this check forward. The listener groups events for 50 ms and
+allows up to two early checks in two seconds, enough for separate removal
+and replacement notices. The normal timer remains available if notifications
+are missing. The listener rechecks the selected interfaces and current
+pairs. The notification itself never starts discovery or sends a command.
+
+Losing an address can interrupt a route. Conversation recovery depends on
+the dispatcher retaining the session. Commands are never replayed automatically.
+If the controller missed a reply, wait for the selected network to return
+and check the **same ID**.
+Do not start a second job because the reply was lost.
 
 ## When the neighbor cannot find the listener
 

@@ -297,3 +297,33 @@ async def test_background_probe_cannot_trigger_discovery_at_a_later_hop(tmp_path
                     writer.close()
                     await writer.wait_closed()
             assert island.sent == [ports["mini"]] and seen == [b"only-on-wire"]
+
+
+async def test_lan_notice_rebinds_before_timer_without_triggering_a_probe(
+    tmp_path, stores, island, monkeypatch
+):
+    from acp_gateway.connectors import mesh_lan, network_change
+
+    source = network_change.Changes(lambda: None)
+    monkeypatch.setattr(network_change, "listen", lambda: source)
+    monkeypatch.setattr(mesh_lan, "_REFRESH", 4)
+    async with (
+        relay_ports("mini", island=island, moves=("127.0.0.3",)) as ports,
+        tls_echo(tmp_path) as (url, trust, seen),
+    ):
+        client, relay = network(stores, ports["mini"], url)
+        async with relay.forwarding():
+            first = island.servers[0]
+            island.responder = None
+            source.changed()
+            async with asyncio.timeout(1.5):
+                await until(lambda: first.fileno() < 0)
+            island.responder = "127.0.0.3"
+            island.client = "127.0.0.4"
+            source.changed()
+            async with asyncio.timeout(1.5):
+                await until(lambda: len(island.servers) == 2)
+            assert not island.sent and not seen
+            await exchange(SimpleNamespace(mesh=client, trust=trust))
+            assert island.sent == [ports["mini"]] and seen == [b"only-on-wire"]
+        assert all(sock.fileno() < 0 for sock in island.servers)

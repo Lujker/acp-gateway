@@ -12,6 +12,7 @@ import socket
 from dataclasses import dataclass
 from time import monotonic
 
+from acp_gateway.connectors import network_change
 from acp_gateway.connectors.mesh_lan_keys import Pair, load_pairs
 from acp_gateway.connectors.mesh_lan_links import Link, links
 from acp_gateway.connectors.mesh_lan_protocol import Gate, Rate, query, reply, verified
@@ -246,6 +247,7 @@ class Responder:
         self._udp = None
         self._reader = None
         self._watcher = None
+        self._changes = None
         self._streams = {}
         self._confirmed = False
         self._reported = set()
@@ -392,15 +394,27 @@ class Responder:
         self._status(issues)
 
     async def _watch(self):
-        while True:
-            await asyncio.sleep(_REFRESH)
-            await self._refresh()
+        try:
+            while True:
+                await self._changes.wait(_REFRESH)
+                await self._refresh()
+        finally:
+            self._changes.close()
 
     async def start(self):
-        await self._refresh()
-        self._watcher = asyncio.create_task(self._watch())
+        # Subscribe before the first snapshot so a move during startup
+        # cannot leave the listener on an old address for a full interval.
+        self._changes = network_change.LocalRefresh()
+        try:
+            await self._refresh()
+            self._watcher = asyncio.create_task(self._watch())
+        except BaseException:
+            self._changes.close()
+            raise
 
     async def close(self):
+        if self._changes is not None:
+            self._changes.close()  # The watcher may not have run yet.
         self._confirmed = False
         self.gate.retain(())
         if self._watcher:

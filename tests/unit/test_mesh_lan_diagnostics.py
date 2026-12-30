@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from acp_gateway.connectors import mesh
+from acp_gateway.connectors import mesh, network_change
 from acp_gateway.connectors import mesh_lan as lan
 
 PRIVATE = "PRIVATE-NODE-192.168.10.3:8768"
@@ -86,6 +86,7 @@ def lab(monkeypatch):
 
     responder = lan.Responder(discovery, 8768, start, lambda: True)
     state.listener = responder
+    monkeypatch.setattr(network_change, "listen", lambda: None)
     monkeypatch.setattr(lan, "links", lambda _: state.links)
     monkeypatch.setattr(lan, "_listen", listen)
     monkeypatch.setattr(lan, "_join", join)
@@ -289,3 +290,82 @@ async def test_mesh_does_not_announce_active_when_no_link_is_listening(lab):
         assert not network._responder.listening and network._admitting
     assert lab.events == [wait("no-matching-interface")]
     assert not network._admitting
+
+
+async def test_lan_notice_during_first_snapshot_is_not_lost(lab, monkeypatch):
+    # A change between enumerating the interfaces and opening the first
+    # socket must be seen even before the background task gets to run.
+    closed = []
+    opened = asyncio.Event()
+    register = []
+    listener = lab.listener
+    start = listener._start
+
+    def subscribe():
+        source = network_change.Changes(lambda: closed.append(True))
+        register.append(source)
+        return source
+
+    async def move(host):
+        if host == PRIMARY.host:
+            lab.links = [SECOND]
+            for source in register:
+                source.changed()
+        else:
+            opened.set()
+        return await start(host)
+
+    monkeypatch.setattr(listener, "_start", move)
+    monkeypatch.setattr(network_change, "listen", subscribe)
+    try:
+        await listener.start()
+        assert listener.listening and lab.starts == [PRIMARY.host]
+        await asyncio.wait_for(opened.wait(), 1.5)
+        assert lab.starts == [PRIMARY.host, SECOND.host]
+        assert len(register) == 1
+    finally:
+        await listener.close()
+    assert closed == [True]
+
+
+@pytest.mark.parametrize("failure", [OSError, asyncio.CancelledError, None])
+async def test_lan_notice_closed_even_if_watcher_never_runs(lab, monkeypatch, failure):
+    listener = lab.listener
+    closed = []
+    source = network_change.Changes(lambda: closed.append(True))
+    monkeypatch.setattr(network_change, "listen", lambda: source)
+    if failure:
+
+        async def fail():
+            raise failure()
+
+        monkeypatch.setattr(listener, "_refresh", fail)
+        with pytest.raises(failure):
+            await listener.start()
+    else:
+        await listener.start()
+        await listener.close()
+    assert closed == [True]
+    await listener.close()
+    assert closed == [True]
+    source.changed()
+    assert source.latest is None
+
+
+async def test_lan_notice_rechecks_current_consent_before_opening(lab, monkeypatch):
+    source = network_change.Changes(lambda: None)
+    monkeypatch.setattr(network_change, "listen", lambda: source)
+    listener = lab.listener
+    try:
+        await listener.start()
+        sock = listener._udp
+        lab.current = False
+        lab.links = [SECOND]
+        await asyncio.to_thread(source.changed)
+        async with asyncio.timeout(1.5):
+            while not sock.closed:
+                await asyncio.sleep(0.01)
+        assert not listener.listening and not listener._servers
+        assert lab.starts == [PRIMARY.host] and lab.events == [wait("no-current-pair")]
+    finally:
+        await listener.close()

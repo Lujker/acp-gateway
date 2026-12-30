@@ -152,7 +152,7 @@ def local_island(monkeypatch):
     import ipaddress
     from types import SimpleNamespace
 
-    from acp_gateway.connectors import mesh_lan
+    from acp_gateway.connectors import mesh_lan, network_change
     from acp_gateway.connectors.mesh_lan_links import Link
 
     def loopback(host):
@@ -186,6 +186,7 @@ def local_island(monkeypatch):
         active.sent.append(port)
         return ("127.0.0.9" if active.drops else active.responder, port)
 
+    monkeypatch.setattr(network_change, "listen", lambda: None)
     monkeypatch.setattr(mesh_lan, "links", links)
     monkeypatch.setattr(mesh_lan, "_listen", listen)
     monkeypatch.setattr(mesh_lan, "_destination", dest)

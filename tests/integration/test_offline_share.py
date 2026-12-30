@@ -726,3 +726,70 @@ async def test_short_report_frames_and_optional_socket_hint(
     assert len(seen) == 1
     if not unsupported:
         assert seen == [1]
+
+
+@pytest.mark.parametrize("again", ["notice", "shutdown"])
+async def test_repeated_loss_keeps_request_until_journal_thread_finishes(
+    pcs, job, island, monkeypatch, again
+):
+    from threading import Event
+
+    from acp_gateway.connectors import mesh_lan, network_change
+    from acp_gateway.connectors.offline_share import share
+
+    source = network_change.Changes(lambda: None)
+    monkeypatch.setattr(network_change, "listen", lambda: source)
+    monkeypatch.setattr(mesh_lan, "_REFRESH", 4)
+    grant = offer(pcs, job)
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    updated = asyncio.Event()
+    release = Event()
+    finished = Event()
+
+    def hold(self, peer, command, task, **kw):
+        assert self is grant and command == "show" and task == job
+        loop.call_soon_threadsafe(started.set)
+        if not release.wait(10):
+            raise TimeoutError
+        finished.set()
+        raise ValueError("the grant was closed")
+
+    monkeypatch.setattr(Grant, "perform", hold)
+    async with task_port() as port, share(grant, pcs.local, port) as listener:
+        refresh = listener.lan._refresh
+
+        async def watch():
+            await refresh()
+            updated.set()
+
+        monkeypatch.setattr(listener.lan, "_refresh", watch)
+        client = asyncio.create_task(remote(pcs, port, "show", job))
+        try:
+            await asyncio.wait_for(started.wait(), 6)
+            current = listener.current
+            island.responder = None
+            source.changed()
+            await asyncio.wait_for(updated.wait(), 2)
+            async with asyncio.timeout(2):
+                while grant.live():
+                    await asyncio.sleep(0)
+            assert listener.current is current and listener.serial.locked()
+            if again == "notice":
+                updated.clear()
+                source.changed()
+                await asyncio.wait_for(updated.wait(), 2)
+            else:
+                await listener.lan.close()
+            # Allow cancellation to propagate through the waiting task.
+            for _ in range(5):
+                await asyncio.sleep(0)
+            held = listener.current is current and listener.serial.locked()
+            assert not finished.is_set()
+        finally:
+            release.set()
+            (result,) = await asyncio.gather(client, return_exceptions=True)
+        assert held and finished.is_set()
+        assert isinstance(result, ValueError) and "verified" in str(result)
+        assert not listener.serial.locked() and listener.current is None
+    assert offline.execute(pcs.mini, "show", task_id=job)["state"] == "prepared"

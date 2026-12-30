@@ -69,6 +69,15 @@ def bind(f, cfg):
 
 @pytest.fixture
 async def adaptive_group(fleet, tmp_path, monkeypatch, capsys):
+    from time import monotonic, time
+
+    from acp_gateway.connectors import mesh_group_store
+
+    # These tests vary reachability, not the host's wall clock. Advance
+    # group UTC with elapsed time across the three temporary profiles.
+    # Rollback and expiry are injected separately in test_mesh_group_lan.
+    epoch, origin = time(), monotonic()
+    monkeypatch.setattr(mesh_group_store, "now", lambda: int(epoch + (monotonic() - origin)))
     f = fleet
     lan = local_island(monkeypatch)
     snapshots = []

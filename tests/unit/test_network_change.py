@@ -157,3 +157,129 @@ def test_native_apis_are_optional_until_needed(monkeypatch):
     monkeypatch.setattr(mesh_adaptive, "sys", windows)
     assert network_change.listen() is None
     assert mesh_adaptive.awake() is None
+
+
+async def test_lan_notice_flood_from_worker_queues_once_then_rearms(monkeypatch):
+    import asyncio
+
+    from acp_gateway.connectors import network_change as changes
+
+    api, callbacks = fake_api()
+    source = changes.unicast(api, lambda fn: fn)
+    monkeypatch.setattr(changes, "listen", lambda: source)
+    refresh = changes.LocalRefresh()
+    dispatch = Mock(wraps=refresh._loop.call_soon_threadsafe)
+    monkeypatch.setattr(refresh._loop, "call_soon_threadsafe", dispatch)
+
+    def storm():
+        for index in range(5000):
+            callbacks[0](None, object(), index % 3)
+
+    def count():
+        return sum(call.args[0] == refresh._event.set for call in dispatch.call_args_list)
+
+    try:
+        callbacks[0](None, object(), 3)
+        assert count() == 0
+        for expected in [1, 2]:
+            await asyncio.to_thread(storm)
+            await asyncio.wait_for(refresh.wait(4), 1)
+            assert count() == expected
+        # Both quick updates used. A shorter ordinary interval must still
+        # take precedence over the next early slot.
+        await asyncio.to_thread(storm)
+        async with asyncio.timeout(1):
+            await refresh.wait(0.01)
+        assert count() == 3 and not refresh._event.is_set()
+    finally:
+        refresh.close()
+    original = source.latest
+    await asyncio.to_thread(storm)
+    assert source.latest == original and count() == 3
+    api.CancelMibChangeNotify2.assert_called_once()
+
+
+async def test_lan_notice_netlink_queued_at_registration_and_source_loss(monkeypatch):
+    import asyncio
+
+    from acp_gateway.connectors import network_change as changes
+
+    sock, loop = FakeNetlink(), Mock()
+    source = changes.netlink(sock, loop)
+    _, receive = loop.add_reader.call_args.args
+    sock.items.extend([(2, 1), (0, 0), (0, 0x10)])
+    receive()
+    monkeypatch.setattr(changes, "listen", lambda: source)
+    refresh = changes.LocalRefresh()
+    try:
+        await asyncio.wait_for(refresh.wait(4), 1)
+        assert not refresh._event.is_set()
+        sock.items.extend([(2, 0x10), (0, 0), OSError("gone")])
+        receive()
+        assert sock.closed
+        async with asyncio.timeout(1):
+            await refresh.wait(0.01)
+        assert len(refresh._recent) == 1
+    finally:
+        refresh.close()
+    loop.remove_reader.assert_called_once_with(34)
+
+
+@pytest.mark.parametrize(
+    "error", [None, RuntimeError, OSError, NotImplementedError, AttributeError]
+)
+async def test_lan_notice_optional_subscription_keeps_timer(monkeypatch, error):
+    from unittest.mock import AsyncMock
+
+    from acp_gateway.connectors import network_change as changes
+
+    subscribe = Mock(return_value=None, side_effect=error)
+    monkeypatch.setattr(changes, "listen", subscribe)
+    sleep = AsyncMock()
+    monkeypatch.setattr(changes.asyncio, "sleep", sleep)
+    refresh = changes.LocalRefresh()
+    await refresh.wait(4)
+    await refresh.wait(4)
+    refresh.close()
+    subscribe.assert_called_once_with()
+    assert [call.args for call in sleep.await_args_list] == [(4,), (4,)]
+
+
+async def test_lan_notice_failure_to_cancel_detaches_loop(monkeypatch):
+    import asyncio
+    import weakref
+
+    from acp_gateway.connectors import network_change as changes
+
+    monkeypatch.setattr(changes, "_retained", [])
+    api, callbacks = fake_api()
+    source = changes.unicast(api, lambda fn: fn)
+    api.CancelMibChangeNotify2.return_value = 5
+    monkeypatch.setattr(changes, "listen", lambda: source)
+    refresh = changes.LocalRefresh()
+    link = weakref.ref(refresh)
+    refresh.close()
+    refresh.close()
+    del refresh
+    await asyncio.to_thread(callbacks[0], None, None, 2)
+    assert link() is None and source.latest is None
+    assert changes._retained == callbacks
+    api.CancelMibChangeNotify2.assert_called_once()
+
+
+async def test_lan_notice_limits_repeated_early_refreshes(monkeypatch):
+    from acp_gateway.connectors import network_change as changes
+
+    monkeypatch.setattr(changes, "listen", lambda: None)
+    refresh = changes.LocalRefresh()
+    # Removal and replacement each get an early turn. A third event
+    # immediately afterwards is held until the oldest slot expires.
+    assert refresh._due(10) == pytest.approx(10.05)
+    refresh._recent.append(10.05)
+    assert refresh._due(10.1) == pytest.approx(10.15)
+    refresh._recent.append(10.15)
+    assert refresh._due(10.2) == pytest.approx(12.05)
+    refresh._recent.append(12.05)
+    assert refresh._due(12.06) == pytest.approx(12.15)
+    assert refresh._due(16) == pytest.approx(16.05)
+    refresh.close()
