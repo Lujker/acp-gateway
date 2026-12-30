@@ -1,0 +1,151 @@
+package io.github.lujker.acpgw.lan;
+
+import static org.junit.Assert.*;
+
+import org.junit.Test;
+
+import java.io.IOException;
+import java.net.*;
+
+import javax.crypto.spec.SecretKeySpec;
+
+public final class LinkTest {
+    @Test
+    public void absoluteDeadlineClosesTheSocketEvenWithABlockedWorker() throws Exception {
+        ClientIdentity local = PairTest.device("phone");
+        java.util.concurrent.atomic.AtomicLong elapsed =
+                new java.util.concurrent.atomic.AtomicLong();
+        java.util.concurrent.atomic.AtomicBoolean interrupted =
+                new java.util.concurrent.atomic.AtomicBoolean();
+        Gone blocked =
+                new Gone() {
+                    @Override
+                    public void check() {}
+
+                    @Override
+                    public void bind(MulticastSocket socket) {
+                        long start = System.nanoTime();
+                        while (!socket.isClosed() && System.nanoTime() - start < 2_000_000_000L) {
+                            java.util.concurrent.locks.LockSupport.parkNanos(2_000_000L);
+                        }
+                        interrupted.set(socket.isClosed());
+                    }
+                };
+        // Load the provider outside the small remaining window.
+        local.sockets("mini", new byte[32]);
+        ReportSession session = new ReportSession(ReportTest.ID, elapsed::get);
+        try (LocalExchange e =
+                new LocalExchange(
+                        blocked,
+                        local,
+                        binding(local),
+                        "mini",
+                        8769,
+                        session.read(),
+                        elapsed::get)) {
+            elapsed.set(13500);
+            assertThrows(IOException.class, e::exchange);
+            assertTrue(interrupted.get());
+            assertFalse(session.busy());
+            assertFalse(session.uncertain());
+        }
+    }
+
+    static class Gone implements LocalExchange.Route {
+        int uses;
+
+        @Override
+        public void check() throws IOException {
+            uses++;
+            throw new IOException("link ended");
+        }
+
+        @Override
+        public InetAddress destination() {
+            throw new AssertionError();
+        }
+
+        @Override
+        public boolean permits(InetAddress host) {
+            throw new AssertionError();
+        }
+
+        @Override
+        public void bind(MulticastSocket socket) {
+            throw new AssertionError();
+        }
+
+        @Override
+        public void bind(Socket socket) {
+            throw new AssertionError();
+        }
+    }
+
+    private static LanPair binding(ClientIdentity local) throws IOException {
+        return new LanPair(
+                local.pin(), new byte[32], new SecretKeySpec(new byte[32], "HmacSHA256"));
+    }
+
+    @Test
+    public void brokenNetworkCannotFallBackToAnotherInterfaceOrReuseThisCall() throws Exception {
+        ClientIdentity local = PairTest.device("phone");
+        Gone wifi = new Gone();
+        ReportSession session = new ReportSession(ReportTest.ID, () -> 100L);
+        try (LocalExchange e =
+                new LocalExchange(
+                        wifi, local, binding(local), "mini", 8769, session.read(), () -> 100L)) {
+            assertThrows(IOException.class, e::exchange);
+            assertFalse(session.busy());
+            assertTrue(session.stale());
+            assertThrows(IOException.class, e::exchange);
+            assertEquals(1, wifi.uses);
+        }
+    }
+
+    @Test
+    public void aClosedAttemptCannotSendDiscovery() throws Exception {
+        ClientIdentity local = PairTest.device("phone");
+        Gone wifi = new Gone();
+        ReportSession session = new ReportSession(ReportTest.ID, () -> 100L);
+        LocalExchange e =
+                new LocalExchange(
+                        wifi, local, binding(local), "mini", 8769, session.read(), () -> 100L);
+        e.close();
+        assertThrows(IOException.class, e::exchange);
+        assertFalse(session.busy());
+        assertEquals(0, wifi.uses);
+    }
+
+    @Test
+    public void malformedEndpointsAndUnrelatedKeysStopBeforeNetworking() throws Exception {
+        ClientIdentity local = PairTest.device("phone");
+        Gone wifi = new Gone();
+        Object[][] cases = {
+            {"phone", 8769, binding(local)},
+            {"Bad", 8769, binding(local)},
+            {"pc", 443, binding(local)},
+            {"pc", 65536, binding(local)},
+            {"pc", 8769, binding(PairTest.device("unrelated"))}
+        };
+        for (Object[] test : cases) {
+            ReportSession session = new ReportSession(ReportTest.ID, () -> 100L);
+            assertThrows(
+                    IOException.class,
+                    () -> {
+                        try (LocalExchange e =
+                                new LocalExchange(
+                                        wifi,
+                                        local,
+                                        (LanPair) test[2],
+                                        (String) test[0],
+                                        (int) test[1],
+                                        session.read(),
+                                        () -> 100L)) {
+                            e.exchange();
+                        }
+                    });
+            assertFalse(session.busy());
+            assertEquals(0, wifi.uses);
+        }
+    }
+}
