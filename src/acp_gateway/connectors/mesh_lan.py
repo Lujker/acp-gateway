@@ -134,11 +134,7 @@ class Discovery:
         ordinary = wanted - grouped.keys()
         pairs = load_pairs(identity, ordinary, contexts) if ordinary else {}
         if group_source is not None:
-            for peer, (group, as_relay) in grouped.items():
-                try:
-                    pairs[peer] = group_source.load(identity, contexts, group, peer, as_relay)
-                except (ValueError, OSError):
-                    continue
+            pairs.update(group_source.load_pairs(identity, contexts, grouped))
         # Revoking discovery must leave the direct dispatcher route available.
         for name in sorted(wanted - pairs.keys()):
             get_logger(__name__).warning("LAN discovery key unavailable", neighbor=name)

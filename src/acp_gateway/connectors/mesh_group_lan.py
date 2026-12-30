@@ -13,6 +13,7 @@ from pathlib import Path
 
 from acp_gateway import setup_state
 from acp_gateway.connectors import mesh_group_store as groups
+from acp_gateway.connectors import mesh_identity as certificates
 from acp_gateway.connectors import mesh_link_exchange as exchange
 from acp_gateway.connectors import mesh_link_store as store
 from acp_gateway.connectors import offline, offline_clock, offline_storage
@@ -243,55 +244,137 @@ class Source:
             return None
         return cls(cfg, launch, offline.enrollment(launch, credential)[1])
 
-    def load(self, identity, contexts, name, peer, as_relay):
+    def load_pairs(self, identity, contexts, grouped):
+        """One private journal visit per group, with separate grants per neighbor."""
         if identity.root != self.cfg.settings.resolved_data_dir().absolute() / "mesh":
-            raise ValueError("wrong discovery store")
+            return {}
+        batches = {}
+        for peer, (name, as_relay) in grouped.items():
+            batches.setdefault(name, {})[peer] = as_relay
+        pairs = {}
+        for name, directions in batches.items():
+            try:
+                pairs.update(self._group(identity, contexts, name, directions))
+            except (OSError, ValueError):
+                continue
+        return {peer: pair for peer, pair in pairs.items() if pair.current()}
+
+    def _group(self, identity, contexts, name, directions):
+        data = self.cfg.settings.resolved_data_dir()
         files = (
             self.cfg.config_path,
             self.cfg.config_path.parent / setup_state.STATE,
             self.launch.token_file,
             identity.public_path,
             identity.key_path,
-            identity._peer_path(peer),
         )
-        stamps = tuple((p, _stamp(p)) for p in files)
-        with exchange._endpoint(self.cfg, name, peer) as pc:
-            scope = pc.scope(as_relay)
-            row = pc.record()
-            store.require(row, scope, "ready")
-            store.unpack(row, pc.grant, now=pc.ledger.utc)
-            local = identity.current()
-            other = identity.peer(peer)
+        with groups.open_groups(data) as ledger:
+            grant = exchange._grant(ledger, "member", name)
+
+            def local():
+                try:
+                    return exchange._identity(self.cfg, ledger, grant, None)
+                except (ValueError, OSError):
+                    for peer in directions:
+                        store.revoke(ledger, name, peer, missing_ok=True)
+                    raise
+
+            stamps = tuple((path, _stamp(path)) for path in files)
+            device, signer = local()
+            pin = bytes.fromhex(device.tls)
+            scope = self.binding + pin
+            binding = ledger.db.execute("SELECT scope FROM policy WHERE id=1").fetchone()[0]
             if (
-                self.launch.computer_id != pc.local
-                or local.computer != pc.local
-                or local.fingerprint != contexts.local_fingerprint
-                or other.fingerprint != contexts.fingerprints[peer]
+                device.computer != self.launch.computer_id
+                or pin != bytes.fromhex(contexts.local_fingerprint.replace(":", ""))
+                or not isinstance(binding, bytes)
+                or not hmac.compare_digest(binding, scope)
             ):
-                raise ValueError("group and loaded certificates differ")
-            membership = pc.ledger.get("member", name)
-            root = identity.root.parent / "groups"
+                raise ValueError("group and loaded identity differ")
+            # A changed pin also fences a pending agreement, even when the
+            # configured direction would not use that record for discovery.
+            members = [
+                peer
+                for peer in directions
+                if peer != device.computer and grant.body.find(peer) is not None
+            ]
+            before = _pins(identity, contexts, ledger, grant, members)
+            candidates = {}
+            for peer in before:
+                try:
+                    pc = exchange._Endpoint(ledger, grant, signer, device.computer, peer)
+                    row = pc.record()
+                    store.require(row, pc.scope(directions[peer]), "ready")
+                    store.unpack(row, grant, now=ledger.utc)
+                except ValueError:
+                    continue
+                candidates[peer] = row["material"]
+            if not candidates:
+                return {}
+
+            # Check the pins again after the durable clock boundary. A
+            # missing file stops its pair and leaves siblings alone.
+            store.current(ledger, "member", name, grant.offer.code, commit=True)
+            observed, _ = local()
+            if observed != device:
+                raise ValueError("group identity changed")
+            after = _pins(identity, contexts, ledger, grant, before)
+            store.current(ledger, "member", name, grant.offer.code)
+            membership = ledger.get("member", name)
+            root = data / "groups"
             parent = offline_storage._private(root, directory=True)
-            guard = _Guard(
-                root,
-                name,
-                peer,
-                scope.code,
-                self.binding + _pin(local),
-                membership["valid_until"],
-                membership["tick_until"],
-                pc.ledger.utc,
-                pc.ledger.tick,
-                (parent.st_dev, parent.st_ino),
-            )
-            pair = _GroupPair(
-                _pin(local),
-                _pin(other),
-                row["material"],
-                min(local.expires.timestamp(), other.expires.timestamp()),
-                stamps,
-                guard,
-            )
-        if not pair.current():
-            raise ValueError("discovery group changed")
-        return pair
+            active = {}
+            for peer, (path, stamp, remote) in after.items():
+                if before[peer] != after[peer]:
+                    store.revoke(ledger, name, peer, missing_ok=True)
+                    continue
+                if peer not in candidates:
+                    continue
+                guard = _Guard(
+                    root,
+                    name,
+                    peer,
+                    grant.offer.code,
+                    scope,
+                    membership["valid_until"],
+                    membership["tick_until"],
+                    ledger.utc,
+                    ledger.tick,
+                    (parent.st_dev, parent.st_ino),
+                )
+                active[peer] = _GroupPair(
+                    pin,
+                    remote,
+                    candidates[peer],
+                    min(contexts.certificate, contexts.neighbor_certificates[peer]),
+                    (*stamps, (path, stamp)),
+                    guard,
+                )
+        return active
+
+
+def _pins(identity, contexts, ledger, grant, peers):
+    if not peers:
+        return {}
+    paths = {p: identity._peer_path(p) for p in peers}
+    try:
+        certificates._private(identity.root, *paths.values())
+        bundled = True
+    except (OSError, ValueError):
+        bundled = False
+    good = {}
+    for peer, path in paths.items():
+        try:
+            stamp = _stamp(path)
+            public = identity._match(peer, path) if bundled else identity.peer(peer)
+            if (
+                _pin(public) != bytes.fromhex(grant.body.find(peer).device.tls)
+                or _stamp(path) != stamp
+            ):
+                raise ValueError("group pin changed")
+        except (OSError, ValueError):
+            store.revoke(ledger, grant.body.group, peer, missing_ok=True)
+            continue
+        if public.fingerprint == contexts.fingerprints.get(peer):
+            good[peer] = (path, stamp, _pin(public))
+    return good
