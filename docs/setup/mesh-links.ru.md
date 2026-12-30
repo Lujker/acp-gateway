@@ -1,6 +1,6 @@
 # Отдельный ключ поиска для двух своих компьютеров
 
-[English](mesh-links.md) · [Группы устройств](mesh-groups.ru.md) · [Настройка LAN](mesh-lan.ru.md)
+[English](mesh-links.md) · [Группы устройств](mesh-groups.ru.md) · [Рабочий ПК и посредник](mesh-group-lan.ru.md) · [Настройка LAN](mesh-lan.ru.md)
 
 Ветка `feature/dynamic-mesh`. Команды `mesh link` подготавливают **одну
 направленную пару** по явному решению на обоих ПК. Клиент ищет выбранного

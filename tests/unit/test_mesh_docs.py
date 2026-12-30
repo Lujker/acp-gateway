@@ -235,10 +235,35 @@ def test_group_lan_examples_select_the_approved_direction_and_do_not_mix_manual_
     assert desktop.peers["pc_mini"].port == mini.listen.port == 8768
     assert desktop.lan_interfaces[0].network == mini.lan_interfaces[0].network
     assert not desktop.leaf_id and not mini.leaf_id
-    assert [c.mesh_action for c in commands] == ["group", "interfaces", "check", "check", "link"]
-    invite, _, check, probe, stop = commands
-    assert invite.group_action == "invite" and invite.name == stop.name == "home"
-    assert invite.member == [["exchange/desk.reg", "worker"], ["exchange/mini.reg", "relay"]]
+    assert [c.mesh_action for c in commands] == ["group"] * 9 + [
+        "interfaces",
+        "check",
+        "check",
+        "link",
+    ]
+    desk, relay, invite, view, vote, consent, finish, apply, status, _, check, probe, stop = (
+        commands
+    )
+    assert [c.group_action for c in commands[:9]] == [
+        "identity",
+        "identity",
+        "invite",
+        "inspect",
+        "accept",
+        "accept",
+        "finish",
+        "apply",
+        "status",
+    ]
+    assert invite.name == finish.name == status.name == stop.name == "home"
+    assert invite.member == [[desk.out.as_posix(), "worker"], [relay.out.as_posix(), "relay"]]
+    assert invite.out == view.offer == vote.offer == consent.offer
+    assert vote.compare == consent.compare == "CODE"
+    assert (vote.roles, consent.roles) == ("worker", "relay")
+    assert vote.ttl == invite.ttl and consent.ttl == 1800
+    assert finish.vote == [vote.out, consent.out] and finish.out == apply.document
+    outputs = [c.out for c in commands if hasattr(c, "out")]
+    assert len(set(outputs)) == len(outputs) and all(f.parent == Path("exchange") for f in outputs)
     assert invite.ttl == 3600 and not check.dispatcher_url and check.probe is None
     assert probe.probe == 1 and not probe.dispatcher_url
     assert stop.link_action == "revoke" and stop.peer == "pc_mini"

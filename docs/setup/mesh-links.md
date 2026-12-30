@@ -1,6 +1,6 @@
 # Give two of your own computers a separate discovery key
 
-[Русский](mesh-links.ru.md) · [Device groups](mesh-groups.md) · [LAN settings](mesh-lan.md)
+[Русский](mesh-links.ru.md) · [Device groups](mesh-groups.md) · [Desktop and relay](mesh-group-lan.md) · [LAN settings](mesh-lan.md)
 
 On `feature/dynamic-mesh`, use `mesh link` to prepare **one directed
 pair** with explicit consent on both PCs. A client looks for a particular

@@ -24,22 +24,68 @@ dispatcher, [separately enabled local actions](offline.md) remain available.
    on each PC with the same dispatcher WSS address. Initial enrollment cannot
    use this mode. Use the actual registered IDs without a `leaf_id` alias.
    [Verify and pin each other's certificates](mesh.md).
-2. In your [group invitation](mesh-groups.md) give the second PC the
-   `relay` role. This example replaces the laptop controller in that guide
-   with a mini PC. On the mini PC, save its registration as `exchange/mini.reg`.
-   Use the following invitation on the dispatcher in place of the controller example.
+2. Prepare [private transfer directories](mesh-groups.md) on each device.
+   In this example the mini PC acts as a relay. If the group is already
+   active with these roles, skip to pair consent.
+
+### Form a group for this route
+
+Run the first command on the desktop and the second on the mini PC.
+Give both files only to your dispatcher.
+
+```console
+acpgw mesh group identity --out exchange/desk.reg
+acpgw mesh group identity --out exchange/mini.reg
+```
+
+On the **dispatcher**, issue a one-hour invitation. Send the same file to
+both participants. Starting at issuance, you have **ten minutes** to
+approve and apply the result on both computers.
 
 ```console
 acpgw mesh group invite home --member exchange/desk.reg worker --member exchange/mini.reg relay --ttl 3600 --out exchange/home.invite
 ```
 
-3. Compare roles and the verification code, approve the roster and apply
-   the final document on both computers. [Exchange pair consents](mesh-links.md)
-   for `pc_desk → pc_mini`. Check for `ready` on each side. You do not need a
-   separate `lan-*.key` file. No discovery starts during these steps.
-4. List the interface names locally on each PC. Substitute **your own** IDs,
-   interface names and exact shared network. A Windows interface may need a
-   quoted GUID. Edit the existing `connector.mesh` section.
+On **each PC**, check the roster, fingerprints, roles and expiry. Compare
+all 64 characters of the code with the dispatcher over an independent channel.
+Stop if they differ.
+
+```console
+acpgw mesh group inspect exchange/home.invite
+```
+
+Replace `CODE` with the verified code. Run the first command on the **desktop**
+and the second on the **mini PC**. The second command limits the relay's
+local permission to half an hour from approval. Send both votes to the
+dispatcher.
+
+```console
+acpgw mesh group accept exchange/home.invite --compare CODE --roles worker --out exchange/desk.vote
+acpgw mesh group accept exchange/home.invite --compare CODE --roles relay --ttl 1800 --out exchange/mini.vote
+```
+
+On the **dispatcher**, collect both votes. Copy the result to both PCs.
+
+```console
+acpgw mesh group finish home --vote exchange/desk.vote --vote exchange/mini.vote --out exchange/home.grant
+```
+
+On **each PC**, apply the result and look for `active`.
+
+```console
+acpgw mesh group apply exchange/home.grant
+acpgw mesh group status home
+```
+
+### Agree on discovery and select interfaces
+
+[Exchange pair consents](mesh-links.md) for `pc_desk → pc_mini`.
+Check for `ready` on each side. You do not need a separate `lan-*.key`
+file. No discovery starts during these steps.
+
+List the interface names locally on each PC. Substitute **your own** IDs,
+interface names and exact shared network. A Windows interface may need a
+quoted GUID. Edit the existing `connector.mesh` section.
 
 ```console
 acpgw mesh interfaces
@@ -105,6 +151,7 @@ acpgw mesh check --probe 1
 | No matching interface | Check the selected adapter, subnet, client isolation and multicast. Silence does not prove a withdrawal. |
 | A journal write is in progress | New requests wait for a verified state. An existing stream has a short window to recheck. |
 | Consent is withdrawn locally | The pair stops accepting new requests. A running stream closes on the next permission check, normally once per second. |
+| A fallback neighbor lacks active local permission | The current round ends. The next one starts with direct WSS again. An explicit remote denial or failure to establish trust stops the connection. |
 | Configuration changes | Check the settings and restart the connector. A new group revision or key requires fresh consent. |
 | A certificate or credential disappears, or the clock moves back | Once detected, the connector stops using the old permission. Keep the entire `groups` directory. The next local journal operation applies the stop even if the missing file returns. |
 
