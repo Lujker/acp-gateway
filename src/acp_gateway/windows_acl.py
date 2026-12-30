@@ -6,7 +6,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
 # Preserve the old verifier deadline. A native call is never made in the parent:
@@ -139,7 +139,8 @@ def _verifier_main():
 # taking the lease and reloading local policy. Only share interpreter startup.
 # Each decision still reads the current token, attributes, owner and DACL.
 _READ_STEPS = ("Offline tasks", "Offline tasks", "Computer credential")
-# A single local mesh report may inspect several credentials and pins.
+# Local preflights check a pair of paths. A mesh diagnostic can also
+# inspect several credentials and pins in the same synchronous invocation.
 # Stop sharing startup after this many native calls. Additional checks
 # use the ordinary one-shot path, as do all other purposes.
 _MESH_READ_LIMIT = 16
@@ -149,8 +150,8 @@ _scope = threading.local()
 
 
 def _offline_read_main(*, mesh=False):
-    # SHOW always has three requests. A mesh report ends with a separate
-    # close frame and an EOF, since its number of neighbors varies.
+    # SHOW always has three requests. Other local reads end with a separate
+    # close frame and EOF, since the total number of checks can vary.
     try:
         for index in range(_MESH_READ_LIMIT + 1 if mesh else len(_READ_STEPS)):
             frame = sys.stdin.buffer.readline(_READ_FRAME_LIMIT + 1)
@@ -205,7 +206,7 @@ class _ReadVerifier:
         import os
 
         step, self.step = self.step, None  # Any error invalidates the whole exchange.
-        # SHOW has a shared deadline. Local CLI checks keep the per-check
+        # SHOW has a shared deadline. Other local reads keep the per-check
         # limit so time spent outside the child cannot expire a valid pin.
         end = time.perf_counter() + _VERIFY_TIMEOUT if self.mesh else self.end
         if time.perf_counter() >= end:
@@ -303,6 +304,15 @@ def offline_read_checks(*, timeout=_VERIFY_TIMEOUT):
 
 def mesh_read_checks():
     """Only for one synchronous local mesh diagnostic, never a relay or probe."""
+    return _read_checks(_VERIFY_TIMEOUT, mesh=True)
+
+
+def preflight_checks():
+    """Share only startup during one synchronous journal or identity preflight."""
+    # A surrounding SHOW or CLI check already owns the verifier and its
+    # deadline. Do not mask an interrupted exchange by starting another one.
+    if sys.platform != "win32" or getattr(_scope, "read", None) is not None:
+        return nullcontext()
     return _read_checks(_VERIFY_TIMEOUT, mesh=True)
 
 

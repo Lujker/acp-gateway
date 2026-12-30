@@ -15,6 +15,7 @@ from acp_gateway.connectors.launch import ConnectorLaunch
 from acp_gateway.connectors.mesh_group_store import open_groups
 from acp_gateway.connectors.mesh_identity import MeshIdentity
 from acp_gateway.storage.db import DB_FILENAME, Store, _migrations
+from acp_gateway.windows_acl import preflight_checks
 
 _BINDING_ERROR = "current pairing binding required for every computer"
 
@@ -182,10 +183,11 @@ def _local(cfg, ledger, *, create=False):
     if not launch.dispatcher_url.startswith("wss://"):
         ledger.changed("member")
         raise ValueError("group membership requires a saved secure dispatcher connection")
-    credential = read_credential(launch.token_file)
-    computer, tag = offline.enrollment(launch, credential)
-    mesh = MeshIdentity(cfg.settings.resolved_data_dir())
-    cert = mesh.current()
+    with preflight_checks():
+        credential = read_credential(launch.token_file)
+        computer, tag = offline.enrollment(launch, credential)
+        mesh = MeshIdentity(cfg.settings.resolved_data_dir())
+        cert = mesh.current()
     if cert.computer != computer:
         ledger.changed("member")
         raise ValueError("mesh identity differs from local enrollment")

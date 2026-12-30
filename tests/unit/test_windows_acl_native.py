@@ -383,3 +383,47 @@ def test_bad_mesh_certificate_permissions_do_not_retire_sibling_links(
         restored = _start(desk, cert, peers)
         assert set(restored.discovery.pairs) == {a, c}
         assert all(restored.discovery.require(p).secret == keys[p] for p in (a, c))
+
+
+@WINDOWS
+def test_journal_rechecks_directory_after_acquiring_the_writer_lease(
+    tmp_path, security, monkeypatch
+):
+    from contextlib import contextmanager
+
+    from acp_gateway.connectors import offline_storage as storage
+
+    data = tmp_path / "temporary"
+    with storage.journal(data, create=True) as (_, directory):
+        pass
+    sec, sid = security
+    private = f"D:P(A;OICI;FA;;;{sid})"
+    set_dacl(directory, sec, private)
+    acquire = storage.lease
+    events = []
+    launch = subprocess.Popen
+
+    def start(args, **kw):
+        events.append(args[-1])
+        return launch(args, **kw)
+
+    @contextmanager
+    def changed(*args, **kw):
+        with acquire(*args, **kw) as fd:
+            # Add read-attributes for the null SID only on this disposable directory.
+            set_dacl(directory, sec, private + "(A;;0x80;;;S-1-0-0)")
+            events.append("lease")
+            yield fd
+
+    try:
+        with monkeypatch.context() as change:
+            change.setattr(storage, "lease", changed)
+            change.setattr(storage.sqlite3, "connect", lambda *a, **k: pytest.fail("opened DB"))
+            change.setattr(subprocess, "Popen", start)
+            with pytest.raises(ValueError, match="private Windows ACLs"), storage.journal(data):
+                pytest.fail("stale directory permissions")
+    finally:
+        set_dacl(directory, sec, private)
+    assert events == ["--mesh-read", "lease"]
+    with storage.journal(data):
+        pass

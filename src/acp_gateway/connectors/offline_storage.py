@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from acp_gateway.connectors import offline_clock
 from acp_gateway.maintenance_worker import lease
 from acp_gateway.storage.local_volume import is_local_volume
+from acp_gateway.windows_acl import preflight_checks
 
 REPORT = "test-report.json"
 _MAX_REPORT = 1024
@@ -218,34 +219,43 @@ def local_journal(data, layout, *, create=False):
         yield store
 
 
+def _lease_store(stack, lock, db, *, fresh):
+    directory = db.parent
+    identity = _private(lock)
+    _acl(directory, [lock])
+    try:
+        fd = stack.enter_context(lease(lock, exclusive=True))
+    except ValueError:
+        raise JournalBusy("offline tasks busy, check the same task again") from None
+    if not os.path.samestat(identity, os.fstat(fd)):
+        raise ValueError("offline task lock changed")
+    files = [db]
+    db_info = _private(db)
+    if not fresh and not db_info.st_size:
+        raise ValueError("empty offline journal")
+    for suffix in ("-journal", "-wal", "-shm"):
+        sidecar = directory / (db.name + suffix)
+        try:
+            _private(sidecar)
+        except FileNotFoundError:
+            continue
+        if suffix != "-journal" or fresh:
+            raise ValueError("unexpected offline journal file")
+        files.append(sidecar)
+    _acl(directory, files)
+    return fd
+
+
 @contextmanager
 def _open_store(directory, *, fresh, existing_table=None, layout=_TASKS):
     lock = directory / (layout.name + ".lock")
     db = directory / (layout.name + ".db")
     try:
-        identity = _private(lock)
-        _acl(directory, [lock])
         with ExitStack() as stack:
-            try:
-                fd = stack.enter_context(lease(lock, exclusive=True))
-            except ValueError:
-                raise JournalBusy("offline tasks busy, check the same task again") from None
-            if not os.path.samestat(identity, os.fstat(fd)):
-                raise ValueError("offline task lock changed")
-            files = [db]
-            db_info = _private(db)
-            if not fresh and not db_info.st_size:
-                raise ValueError("empty offline journal")
-            for suffix in ("-journal", "-wal", "-shm"):
-                sidecar = directory / (db.name + suffix)
-                try:
-                    _private(sidecar)
-                except FileNotFoundError:
-                    continue
-                if suffix != "-journal" or fresh:
-                    raise ValueError("unexpected offline journal file")
-                files.append(sidecar)
-            _acl(directory, files)
+            # Keep the lease through commit, but finish our own preflight
+            # before SQLite can open the database or recover a journal.
+            with preflight_checks():
+                fd = _lease_store(stack, lock, db, fresh=fresh)
             conn = stack.enter_context(
                 closing(
                     sqlite3.connect(

@@ -539,3 +539,138 @@ def test_mesh_worker_requires_exact_close_and_eof(monkeypatch, tail):
     if ok:
         response += b"closed " + end.encode() + b"\n"
     assert reply.getvalue() == response
+
+
+def watch_preflight(tmp_path, change, fault, *modules):
+    """Use real pipes and the Windows call sites on both hosts, with temporary files."""
+    import os
+
+    class WindowsPaths:
+        name = "nt"
+
+        def __getattr__(self, attr):
+            return getattr(os, attr)
+
+    for module in modules:
+        change.setattr(module, "os", WindowsPaths())
+    change.setattr(acl, "sys", SimpleNamespace(platform="win32", executable=sys.executable))
+    children = fake_child(
+        tmp_path,
+        change,
+        f"""
+fault = {fault!r}
+def reply(label, tag):
+    sys.stdout.buffer.write(label + tag.encode() + b'\\n')
+    sys.stdout.buffer.flush()
+for index, line in enumerate(sys.stdin.buffer):
+    tag, data = json.loads(line)
+    if data is None:
+        assert index == 2 and not sys.stdin.buffer.read(1)
+        reply(b'closed ', tag)
+        sys.exit(1 if fault == 'exit' else 0)
+    if fault == 'second' and index == 1:
+        sys.exit(1)
+    reply(b'private ', tag)
+""",
+        mode="--mesh-read",
+    )
+    decisions = []
+    check = acl.check_private_paths
+
+    def trace(files, **kw):
+        decisions.append(kw["purpose"])
+        return check(files, **kw)
+
+    def separate(*args, **kw):
+        pytest.fail("unexpected separate interpreter in the read pair")
+
+    change.setattr(acl, "check_private_paths", trace)
+    change.setattr(subprocess, "run", separate)
+    return decisions, children
+
+
+@pytest.mark.parametrize("fault", [None, "second", "exit"])
+def test_journal_preflight_finishes_before_open_and_keeps_lease(tmp_path, monkeypatch, fault):
+    from acp_gateway.connectors import offline_storage as storage
+
+    data = tmp_path / "data"
+    with storage.journal(data, create=True):
+        pass
+    with monkeypatch.context() as change:
+        decisions, children = watch_preflight(tmp_path, change, fault, storage)
+        acquire = storage.lease
+        connect = storage.sqlite3.connect
+        opens = []
+
+        def lease(*args, **kw):
+            assert decisions == ["Offline tasks"] and children[0].poll() is None
+            return acquire(*args, **kw)
+
+        def open_db(*args, **kw):
+            opens.append(1)
+            assert children[0].returncode == 0
+            return connect(*args, **kw)
+
+        change.setattr(storage, "lease", lease)
+        change.setattr(storage.sqlite3, "connect", open_db)
+        if fault:
+            with pytest.raises(ValueError, match="private Windows ACLs"), storage.journal(data):
+                pytest.fail("admitted before successful verification")
+        else:
+            with (
+                storage.journal(data) as (_, directory),
+                pytest.raises(ValueError, match="installation is in use"),
+                acquire(directory / "tasks.lock", exclusive=True),
+            ):
+                pytest.fail("writer lost the exclusive lease")
+        assert opens == ([] if fault else [1])
+        assert decisions == ["Offline tasks", "Offline tasks"]
+        assert len(children) == 1 and children[0].poll() is not None
+        assert children[0].stdin.closed and children[0].stdout.closed
+    # Even a failed close must release the lease and discard the verifier.
+    with storage.journal(data):
+        pass
+
+
+@pytest.mark.parametrize("fault", [None, "second", "exit"])
+def test_member_preflight_finishes_before_signing_key_access(tmp_path, monkeypatch, fault):
+    from acp_gateway.connectors import control, mesh_identity
+    from acp_gateway.connectors import mesh_membership as groups
+    from fakes.offline import enrolled
+
+    cfg = enrolled(tmp_path)
+    data = cfg.settings.resolved_data_dir()
+    mesh_identity.MeshIdentity(data).initialize("home")
+    with groups.open_groups(data, create=True) as ledger:
+        execute = ledger.db.execute
+        with monkeypatch.context() as change:
+            decisions, children = watch_preflight(tmp_path, change, fault, control, mesh_identity)
+
+            def policy(*args, **kw):
+                assert children[0].returncode == 0
+                return execute(*args, **kw)
+
+            change.setattr(ledger.db, "execute", policy)
+            if fault:
+                with pytest.raises(ValueError, match="private Windows ACLs"):
+                    groups._local(cfg, ledger, create=True)
+            else:
+                registration, _ = groups._local(cfg, ledger, create=True)
+                assert registration.device.computer == "home"
+            assert decisions == ["Computer credential", "Mesh"]
+            assert len(children) == 1 and children[0].poll() is not None
+            assert children[0].stdin.closed and children[0].stdout.closed
+        stored = execute("SELECT scope, device_key FROM policy WHERE id=1").fetchone()
+        assert all((part is None) == bool(fault) for part in stored)
+
+
+@pytest.mark.parametrize("show", [True, False])
+def test_preflight_observes_enclosing_show_and_mesh_verifier(monkeypatch, show):
+    monkeypatch.setattr(acl, "sys", SimpleNamespace(platform="win32", executable=sys.executable))
+    outer = acl.offline_read_checks() if show else acl.mesh_read_checks()
+    with outer:
+        owner = acl._scope.read
+        with acl.preflight_checks():
+            assert acl._scope.read is owner
+        assert acl._scope.read is owner
+    assert not hasattr(acl._scope, "read")
