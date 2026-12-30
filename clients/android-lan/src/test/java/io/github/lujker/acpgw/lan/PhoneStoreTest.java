@@ -253,7 +253,7 @@ public final class PhoneStoreTest {
         PhoneStore.Profile pc = linked(store);
         Report report = seen(0);
         PhoneStore.Profile before = store.observe(pc, report, RECEIVED);
-        PhoneStore.Profile pending = store.mark(before, report);
+        PhoneStore.Profile pending = store.mark(before, report).pending;
         assertTrue(pending.needsCheck);
         assertThrows(IOException.class, () -> store.mark(pending, report));
         assertThrows(IOException.class, () -> store.observe(before, seen(2), RECEIVED));
@@ -356,7 +356,7 @@ public final class PhoneStoreTest {
     public void changingLanPreservesUncertaintyAndRevokesTheOldScreen() throws Exception {
         PhoneStore.Profile pc = linked(store);
         Report report = seen(0);
-        PhoneStore.Profile marked = store.mark(store.observe(pc, report, RECEIVED), report);
+        PhoneStore.Profile marked = store.mark(store.observe(pc, report, RECEIVED), report).pending;
         PhoneStore.Profile moved = store.network(marked, Ipv4Lan.parse("10.2.0.0/16"), 4000);
         assertTrue(moved.needsCheck);
         assertEquals(ReportTest.ID, moved.last.task);

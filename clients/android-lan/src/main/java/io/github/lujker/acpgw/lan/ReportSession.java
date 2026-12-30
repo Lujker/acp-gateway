@@ -142,13 +142,28 @@ final class ReportSession {
             return current;
         }
 
+        void preflight() throws IOException {
+            synchronized (ReportSession.this) {
+                long current = live();
+                if (packet != null || (!reading() && !permitted(op, screen, current)))
+                    throw unavailable();
+            }
+        }
+
+        // Proof is local to this screen and this process. A formed packet might have reached the
+        // PC.
+        boolean stoppedBeforeWrite(Report viewed) {
+            synchronized (ReportSession.this) {
+                return !reading() && screen == viewed && active != this && packet == null;
+            }
+        }
+
         /** Call exactly at the write boundary after verifying the pinned peer. */
         byte[] take(byte[] challenge, String protocol) throws IOException {
             synchronized (ReportSession.this) {
                 if (packet != null) throw unavailable();
                 try {
-                    long current = live();
-                    if (!reading() && !permitted(op, screen, current)) throw unavailable();
+                    preflight();
                     boolean legacy = Report.V1.equals(protocol);
                     if (!Report.V2.equals(protocol) && !(reading() && legacy)) throw unavailable();
                     packet =

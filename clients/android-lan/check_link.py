@@ -53,6 +53,7 @@ def compile_device(folder, output):
     classes = (
         "ClientIdentity",
         "LocalExchange",
+        "ReportChannel",
         "LanPair",
         "Report",
         "ReportData",

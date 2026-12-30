@@ -188,10 +188,34 @@ final class PhoneStore {
     }
 
     /** Persist the need to re-read this ID before any action can reach the wire. */
-    synchronized Profile mark(Profile screen, Report seen) throws IOException {
+    synchronized Mark mark(Profile screen, Report seen) throws IOException {
         check(screen);
         require(!screen.needsCheck && screen.last != null && screen.last.same(seen));
-        return commit(new Profile(screen.self, screen.pc, screen.last, screen.checkedMillis, true));
+        Profile pending =
+                commit(
+                        new Profile(
+                                screen.self, screen.pc, screen.last, screen.checkedMillis, true));
+        return new Mark(pending, seen);
+    }
+
+    /** Not serialized. A restart cannot undo an uncertainty marker without contacting the PC. */
+    static final class Mark {
+        final Profile pending;
+        private final Report seen;
+
+        private Mark(Profile pending, Report seen) {
+            this.pending = pending;
+            this.seen = seen;
+        }
+    }
+
+    synchronized Profile unsent(Mark mark, ReportSession.Call call) throws IOException {
+        Profile expected = mark.pending;
+        check(expected);
+        require(expected.needsCheck && call.stoppedBeforeWrite(mark.seen));
+        return commit(
+                new Profile(
+                        expected.self, expected.pc, expected.last, expected.checkedMillis, false));
     }
 
     synchronized Profile observe(Profile screen, Report fresh, long wallMillis) throws IOException {
@@ -239,7 +263,7 @@ final class PhoneStore {
         }
     }
 
-    private void check(Profile screen) throws IOException {
+    synchronized void check(Profile screen) throws IOException {
         require(opened && screen != null && screen == current);
     }
 

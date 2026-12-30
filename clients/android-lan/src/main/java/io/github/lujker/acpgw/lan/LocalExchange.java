@@ -25,7 +25,7 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
 /** One foreground operation. Only discovery may make a second attempt. */
-final class LocalExchange implements Closeable {
+final class LocalExchange implements ReportChannel {
     private static final long TOTAL_MS = 14_000;
     private static final long SAMPLE_MS = 200;
     private static final int CANDIDATES = 16;
@@ -119,7 +119,8 @@ final class LocalExchange implements Closeable {
         left(TOTAL_MS);
     }
 
-    Report exchange() throws IOException, GeneralSecurityException {
+    @Override
+    public Report exchange() throws IOException, GeneralSecurityException {
         synchronized (this) {
             if (used || closed) throw unavailable();
             used = true;
