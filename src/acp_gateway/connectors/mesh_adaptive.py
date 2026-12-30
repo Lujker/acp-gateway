@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import ctypes
 import sys
 from functools import lru_cache
 from time import monotonic
@@ -18,6 +17,8 @@ SCOPE_TIMEOUT = 0.2
 
 @lru_cache(maxsize=1)
 def _working_clock():
+    import ctypes
+
     read = ctypes.WinDLL("kernel32.dll", winmode=0x800).QueryUnbiasedInterruptTime
     read.argtypes = [ctypes.POINTER(ctypes.c_ulonglong)]
     read.restype = ctypes.c_int
@@ -29,10 +30,12 @@ def awake():
     if sys.platform != "win32":
         return monotonic()
     try:
+        import ctypes
+
         ticks = ctypes.c_ulonglong()
         if _working_clock()(ctypes.byref(ticks)):
             return ticks.value / 10_000_000
-    except (AttributeError, OSError, ValueError):
+    except (AttributeError, ImportError, OSError, ValueError):
         pass
     return None
 

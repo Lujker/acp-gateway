@@ -139,3 +139,21 @@ def test_failed_windows_registration_is_inert_and_failed_cleanup_stays_safe(monk
     with pytest.raises(OSError):
         changes.unicast(api, lambda fn: fn)
     assert len(callbacks) == 1
+
+
+def test_native_apis_are_optional_until_needed(monkeypatch):
+    import runpy
+    import sys
+
+    from acp_gateway.connectors import mesh_adaptive, network_change
+
+    # Import the two modules afresh with no dynamic loader. The reconnect
+    # timer and static route order are available even without IP Helper.
+    monkeypatch.setitem(sys.modules, "ctypes", None)
+    for module in (network_change, mesh_adaptive):
+        runpy.run_path(module.__file__)
+    windows = SimpleNamespace(platform="win32")
+    monkeypatch.setattr(network_change, "sys", windows)
+    monkeypatch.setattr(mesh_adaptive, "sys", windows)
+    assert network_change.listen() is None
+    assert mesh_adaptive.awake() is None

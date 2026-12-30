@@ -201,5 +201,6 @@ def test_private_file_and_public_directory_refusal(tmp_path):
         journal.close()
     public = tmp_path / "public"
     public.mkdir(mode=0o755)
+    public.chmod(0o755)  # Keep the fixture public under a private umask, too.
     with pytest.raises(ValueError, match="private"):
         ShellJournal(public / "shell.db")

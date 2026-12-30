@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import ctypes
 import socket
 import sys
 from time import monotonic
@@ -64,6 +63,8 @@ def netlink(sock, loop):
 
 def unicast(api, callback_type):
     """Subscribe to Windows IP Helper for both address families."""
+    import ctypes
+
     if _retained:
         raise OSError("address notifications disabled after cleanup failure")
     handle = ctypes.c_void_p()
@@ -99,6 +100,11 @@ def listen():
             socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE), loop
         )
     if sys.platform == "win32":
+        try:
+            import ctypes
+        except ImportError:
+            return None
+
         ptr = ctypes.c_void_p
         callback = ctypes.WINFUNCTYPE(None, ptr, ptr, ctypes.c_int)
         api = ctypes.WinDLL("iphlpapi.dll", winmode=0x800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
